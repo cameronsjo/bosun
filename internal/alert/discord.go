@@ -119,6 +119,7 @@ func (d *DiscordProvider) Send(ctx context.Context, alert *Alert) error {
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, d.webhookURL, bytes.NewReader(body))
 	if err != nil {
+		err = redactURLError(err)
 		logger.Error().
 			Err(err).
 			Msg("Failed to send Discord alert. Error: failed to create HTTP request")
@@ -128,6 +129,7 @@ func (d *DiscordProvider) Send(ctx context.Context, alert *Alert) error {
 
 	resp, err := d.client.Do(req)
 	if err != nil {
+		err = redactURLError(err)
 		logger.Error().
 			Err(err).
 			Msg("Failed to send Discord alert. Error: HTTP request failed")

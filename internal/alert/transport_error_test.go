@@ -1,0 +1,125 @@
+package alert
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/cameronsjo/bosun/internal/log"
+)
+
+// secretPath stands in for the webhook token a Discord, Slack or generic
+// webhook URL carries in its path.
+const secretPath = "/webhooks/123456/sEcReT-tOkEn-937"
+
+// closedServerURL returns the base URL of a local server that has already
+// stopped, so every request to it is refused at the transport layer.
+func closedServerURL(t *testing.T) string {
+	t.Helper()
+	server := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	base := server.URL
+	server.Close()
+	return base
+}
+
+// TestProviders_FailedSendDoesNotLeakURL pins #937: when a send fails before
+// any response, neither the returned error nor the log line may contain the
+// configured URL's path, which is the credential for webhook providers.
+func TestProviders_FailedSendDoesNotLeakURL(t *testing.T) {
+	client := &http.Client{Timeout: 200 * time.Millisecond}
+
+	providers := map[string]func(base string) Provider{
+		"discord": func(base string) Provider {
+			return &DiscordProvider{webhookURL: base + secretPath, client: client}
+		},
+		"slack": func(base string) Provider {
+			return &SlackProvider{webhookURL: base + secretPath, client: client}
+		},
+		"webhook": func(base string) Provider {
+			p := NewWebhookProvider(WebhookConfig{URL: base + secretPath})
+			p.client = client
+			return p
+		},
+		"sendgrid": func(base string) Provider {
+			p := NewSendGrid(SendGridConfig{APIKey: "k", FromEmail: "a@example.com", ToEmails: []string{"b@example.com"}})
+			p.client = client
+			p.endpoint = base + secretPath
+			return p
+		},
+		"twilio": func(base string) Provider {
+			p := NewTwilio(TwilioConfig{AccountSID: "AC1", AuthToken: "t", FromNumber: "+15550000000", ToNumbers: []string{"+15550000001"}})
+			p.client = client
+			p.apiURL = base + secretPath
+			return p
+		},
+	}
+
+	for name, build := range providers {
+		t.Run(name, func(t *testing.T) {
+			var logs bytes.Buffer
+			log.Init(&log.Options{Format: log.FormatJSON, Output: &logs})
+			t.Cleanup(func() { log.Init(&log.Options{}) })
+
+			base := closedServerURL(t)
+			p := build(base)
+			require.True(t, p.IsConfigured(), "the provider must be configured or Send returns before any request")
+
+			err := p.Send(context.Background(), &Alert{Title: "Test", Message: "m", Source: "test", Severity: SeverityError})
+			require.Error(t, err)
+
+			require.NotEmpty(t, logs.String(), "the failure must still be logged")
+			assert.NotContains(t, err.Error(), "sEcReT", "the returned error must not carry the URL path")
+			assert.NotContains(t, logs.String(), "sEcReT", "the log must not carry the URL path")
+			host := strings.TrimPrefix(base, "http://")
+			assert.Contains(t, err.Error(), host, "the error still names the host")
+		})
+	}
+}
+
+func TestRedactURLError(t *testing.T) {
+	cause := &net.OpError{Op: "dial", Net: "tcp", Err: errors.New("connection refused")}
+
+	t.Run("cuts a url.Error down to scheme and host and keeps the cause", func(t *testing.T) {
+		in := &url.Error{Op: "Post", URL: "https://discord.example.com" + secretPath + "?k=v", Err: cause}
+		got := redactURLError(in)
+		assert.Equal(t, "Post https://discord.example.com/(path redacted): dial tcp: connection refused", got.Error())
+		var op *net.OpError
+		assert.True(t, errors.As(got, &op), "errors.As must still reach the cause")
+	})
+
+	t.Run("finds a url.Error under a wrap", func(t *testing.T) {
+		in := errors.Join(errors.New("outer"), &url.Error{Op: "Post", URL: "https://h" + secretPath, Err: cause})
+		assert.NotContains(t, redactURLError(in).Error(), "sEcReT")
+	})
+
+	t.Run("an unparseable URL is not quoted at all", func(t *testing.T) {
+		in := &url.Error{Op: "parse", URL: "https://h" + secretPath + "%zz", Err: errors.New("invalid URL escape")}
+		got := redactURLError(in).Error()
+		assert.NotContains(t, got, "sEcReT")
+		assert.Contains(t, got, "(unparseable URL)")
+	})
+
+	t.Run("keeps context errors and timeouts visible", func(t *testing.T) {
+		in := &url.Error{Op: "Post", URL: "https://h" + secretPath, Err: context.DeadlineExceeded}
+		got := redactURLError(in)
+		assert.ErrorIs(t, got, context.DeadlineExceeded)
+		var te interface{ Timeout() bool }
+		require.True(t, errors.As(got, &te))
+		assert.True(t, te.Timeout())
+	})
+
+	t.Run("other errors pass through unchanged", func(t *testing.T) {
+		in := errors.New("plain")
+		assert.Same(t, in, redactURLError(in))
+	})
+}
