@@ -108,6 +108,29 @@ func TestProviders_FailedSendDoesNotLeakURL(t *testing.T) {
 	}
 }
 
+// TestProviders_MalformedRedirectDoesNotLeak pins the redirect path: when a
+// server answers with a Location header that does not parse, net/http quotes
+// that header in a plain error under the *url.Error. A server that echoes the
+// token there must not get it into the log or the returned error.
+func TestProviders_MalformedRedirectDoesNotLeak(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Location", secretPath+"%zz")
+		w.WriteHeader(http.StatusFound)
+	}))
+	t.Cleanup(server.Close)
+
+	var logs bytes.Buffer
+	log.Init(&log.Options{Format: log.FormatJSON, Output: &logs})
+	t.Cleanup(func() { log.Init(&log.Options{}) })
+
+	p := &DiscordProvider{webhookURL: server.URL + "/webhooks/1/other", client: &http.Client{Timeout: 2 * time.Second}}
+	err := p.Send(context.Background(), &Alert{Title: "Test", Message: "m", Source: "test", Severity: SeverityError})
+	require.Error(t, err)
+	assert.NotContains(t, err.Error(), "sEcReT", "the returned error must not quote the Location header")
+	assert.NotContains(t, logs.String(), "sEcReT", "the log must not quote the Location header")
+	assert.Contains(t, err.Error(), "detail withheld")
+}
+
 func TestRedactURLError(t *testing.T) {
 	cause := &net.OpError{Op: "dial", Net: "tcp", Err: errors.New("connection refused")}
 

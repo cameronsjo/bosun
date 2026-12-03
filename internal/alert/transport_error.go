@@ -1,7 +1,13 @@
 package alert
 
 import (
+	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"errors"
+	"fmt"
+	"io"
+	"net"
 	"net/url"
 )
 
@@ -17,7 +23,44 @@ type transportError struct {
 }
 
 func (e *transportError) Error() string {
-	return e.op + " " + e.target + ": " + e.err.Error()
+	return e.op + " " + e.target + ": " + describeCause(e.err)
+}
+
+// describeCause prints a cause's text only when its type is known to name an
+// address or host at most: dial, DNS and TLS failures, context errors, EOF and
+// timeouts. Any other cause prints as its type only. The stdlib also builds
+// plain errors that quote server-supplied text, such as a redirect Location
+// header that does not parse, and that text can carry a token.
+func describeCause(err error) string {
+	var (
+		opErr   *net.OpError
+		dnsErr  *net.DNSError
+		certErr *tls.CertificateVerificationError
+		authErr x509.UnknownAuthorityError
+		hostErr x509.HostnameError
+		invErr  x509.CertificateInvalidError
+		parsed  *transportError
+	)
+	switch {
+	case errors.As(err, &parsed),
+		errors.Is(err, errUnparseableURL),
+		errors.Is(err, context.Canceled),
+		errors.Is(err, context.DeadlineExceeded),
+		errors.Is(err, io.EOF),
+		errors.Is(err, io.ErrUnexpectedEOF),
+		errors.As(err, &opErr),
+		errors.As(err, &dnsErr),
+		errors.As(err, &certErr),
+		errors.As(err, &authErr),
+		errors.As(err, &hostErr),
+		errors.As(err, &invErr):
+		return err.Error()
+	}
+	var t interface{ Timeout() bool }
+	if errors.As(err, &t) && t.Timeout() {
+		return "timeout"
+	}
+	return fmt.Sprintf("%T (detail withheld: it may quote a URL)", err)
 }
 
 // Unwrap keeps errors.Is and errors.As working on the cause, such as
