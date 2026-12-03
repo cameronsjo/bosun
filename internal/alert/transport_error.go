@@ -30,14 +30,24 @@ func (e *transportError) Timeout() bool {
 	return errors.As(e.err, &t) && t.Timeout()
 }
 
-// redactURLError returns err with every *url.Error in it replaced by a
-// transportError naming only the scheme and host. Errors without a *url.Error
-// come back unchanged. A URL that does not parse is named only as
-// "(unparseable URL)", since its text may still hold the secret.
+// errUnparseableURL replaces the cause of a failed URL parse. The stdlib parse
+// errors quote the offending fragment (an escape, a port, a host), which can be
+// part of the token.
+var errUnparseableURL = errors.New("the configured URL does not parse")
+
+// redactURLError finds the first *url.Error in err and returns a transportError
+// built from it alone, naming only the scheme and host. Anything wrapping that
+// *url.Error is dropped, so pass the direct error from http.NewRequest or
+// http.Client.Do. Errors without a *url.Error come back unchanged. A URL that
+// does not parse is named only as "(unparseable URL)", and a parse failure's
+// cause is replaced by errUnparseableURL.
 func redactURLError(err error) error {
 	var uerr *url.Error
 	if !errors.As(err, &uerr) {
 		return err
+	}
+	if uerr.Op == "parse" {
+		return &transportError{op: uerr.Op, target: "(unparseable URL)", err: errUnparseableURL}
 	}
 	return &transportError{op: uerr.Op, target: redactedTarget(uerr.URL), err: redactURLError(uerr.Err)}
 }

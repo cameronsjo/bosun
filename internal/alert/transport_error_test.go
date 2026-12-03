@@ -64,6 +64,28 @@ func TestProviders_FailedSendDoesNotLeakURL(t *testing.T) {
 		},
 	}
 
+	// A URL that fails to parse (here a trailing newline, as a pasted env var
+	// can carry) fails at http.NewRequestWithContext instead of client.Do; the
+	// stdlib parse error quotes the whole raw URL.
+	for name, build := range providers {
+		t.Run(name+"/unparseable URL", func(t *testing.T) {
+			var logs bytes.Buffer
+			log.Init(&log.Options{Format: log.FormatJSON, Output: &logs})
+			t.Cleanup(func() { log.Init(&log.Options{}) })
+
+			p := build("https://alerts.example.com" + secretPath + "\n")
+			require.True(t, p.IsConfigured())
+
+			err := p.Send(context.Background(), &Alert{Title: "Test", Message: "m", Source: "test", Severity: SeverityError})
+			require.Error(t, err)
+
+			require.NotEmpty(t, logs.String(), "the failure must still be logged")
+			assert.NotContains(t, err.Error(), "sEcReT", "the returned error must not carry the URL path")
+			assert.NotContains(t, logs.String(), "sEcReT", "the log must not carry the URL path")
+			assert.Contains(t, err.Error(), "(unparseable URL)")
+		})
+	}
+
 	for name, build := range providers {
 		t.Run(name, func(t *testing.T) {
 			var logs bytes.Buffer
@@ -97,16 +119,22 @@ func TestRedactURLError(t *testing.T) {
 		assert.True(t, errors.As(got, &op), "errors.As must still reach the cause")
 	})
 
-	t.Run("finds a url.Error under a wrap", func(t *testing.T) {
+	t.Run("a url.Error under a wrap is found, and the wrap is dropped", func(t *testing.T) {
 		in := errors.Join(errors.New("outer"), &url.Error{Op: "Post", URL: "https://h" + secretPath, Err: cause})
-		assert.NotContains(t, redactURLError(in).Error(), "sEcReT")
-	})
-
-	t.Run("an unparseable URL is not quoted at all", func(t *testing.T) {
-		in := &url.Error{Op: "parse", URL: "https://h" + secretPath + "%zz", Err: errors.New("invalid URL escape")}
 		got := redactURLError(in).Error()
 		assert.NotContains(t, got, "sEcReT")
-		assert.Contains(t, got, "(unparseable URL)")
+		assert.NotContains(t, got, "outer", "only the url.Error is kept, as the doc comment says")
+	})
+
+	t.Run("an unparseable URL and its parse cause are not quoted", func(t *testing.T) {
+		_, perr := url.Parse("https://h" + secretPath + "%zz")
+		require.Error(t, perr)
+		require.Contains(t, perr.Error(), "%zz", "precondition: the stdlib cause quotes the fragment")
+		got := redactURLError(perr)
+		assert.NotContains(t, got.Error(), "sEcReT")
+		assert.NotContains(t, got.Error(), "%zz", "the parse cause can quote part of the token")
+		assert.Contains(t, got.Error(), "(unparseable URL)")
+		assert.ErrorIs(t, got, errUnparseableURL)
 	})
 
 	t.Run("keeps context errors and timeouts visible", func(t *testing.T) {
