@@ -72,7 +72,10 @@ func describeCause(err error) string {
 }
 
 // Unwrap keeps errors.Is and errors.As working on the cause, such as
-// context.DeadlineExceeded or a *net.OpError.
+// context.DeadlineExceeded or a *net.OpError. The chain below it is NOT
+// redacted: a cause can quote server-supplied text. Render this error only
+// through Error(); never walk the chain into a log, a Sentry event
+// (CaptureException does) or user output.
 func (e *transportError) Unwrap() error { return e.err }
 
 // Timeout reports whether the cause was a timeout, as *url.Error does.

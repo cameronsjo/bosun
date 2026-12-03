@@ -3,8 +3,10 @@ package alert
 import (
 	"bytes"
 	"context"
+	"crypto/x509"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -170,13 +172,28 @@ func TestRedactURLError(t *testing.T) {
 		assert.True(t, te.Timeout())
 	})
 
-	t.Run("a wrapper around an allowed cause does not print its own text", func(t *testing.T) {
-		wrapped := fmt.Errorf("cancelled while sending to https://h%s: %w", secretPath, context.Canceled)
-		got := redactURLError(&url.Error{Op: "Post", URL: "https://h" + secretPath, Err: wrapped})
-		assert.NotContains(t, got.Error(), "sEcReT")
-		assert.Contains(t, got.Error(), "context canceled")
-		assert.ErrorIs(t, got, context.Canceled)
-	})
+	// Each allowed cause, wrapped in caller text that names the URL, prints
+	// only its own fixed words; one case per describeCause branch.
+	wrapperCases := []struct {
+		name  string
+		cause error
+		want  string
+	}{
+		{"cancellation", context.Canceled, "context canceled"},
+		{"deadline", context.DeadlineExceeded, "context deadline exceeded"},
+		{"EOF", io.EOF, "EOF"},
+		{"unexpected EOF", io.ErrUnexpectedEOF, "unexpected EOF"},
+		{"certificate", x509.UnknownAuthorityError{}, "TLS certificate verification failed"},
+	}
+	for _, tc := range wrapperCases {
+		t.Run("a wrapper around "+tc.name+" does not print its own text", func(t *testing.T) {
+			wrapped := fmt.Errorf("failed while sending to https://h%s: %w", secretPath, tc.cause)
+			got := redactURLError(&url.Error{Op: "Post", URL: "https://h" + secretPath, Err: wrapped})
+			assert.NotContains(t, got.Error(), "sEcReT")
+			assert.Contains(t, got.Error(), tc.want)
+			assert.ErrorIs(t, got, tc.cause, "the chain still reaches the cause")
+		})
+	}
 
 	t.Run("other errors pass through unchanged", func(t *testing.T) {
 		in := errors.New("plain")
