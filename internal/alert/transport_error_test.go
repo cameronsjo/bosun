@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -167,6 +168,14 @@ func TestRedactURLError(t *testing.T) {
 		var te interface{ Timeout() bool }
 		require.True(t, errors.As(got, &te))
 		assert.True(t, te.Timeout())
+	})
+
+	t.Run("a wrapper around an allowed cause does not print its own text", func(t *testing.T) {
+		wrapped := fmt.Errorf("cancelled while sending to https://h%s: %w", secretPath, context.Canceled)
+		got := redactURLError(&url.Error{Op: "Post", URL: "https://h" + secretPath, Err: wrapped})
+		assert.NotContains(t, got.Error(), "sEcReT")
+		assert.Contains(t, got.Error(), "context canceled")
+		assert.ErrorIs(t, got, context.Canceled)
 	})
 
 	t.Run("other errors pass through unchanged", func(t *testing.T) {
