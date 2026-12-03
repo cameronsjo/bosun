@@ -127,7 +127,7 @@ func TestRedactURLError(t *testing.T) {
 	})
 
 	t.Run("an unparseable URL and its parse cause are not quoted", func(t *testing.T) {
-		_, perr := url.Parse("https://h" + secretPath + "%zz")
+		_, perr := url.Parse("https://h" + secretPath + "%zz") //nolint:staticcheck // SA1007: the URL is invalid on purpose; this case tests the parse failure
 		require.Error(t, perr)
 		require.Contains(t, perr.Error(), "%zz", "precondition: the stdlib cause quotes the fragment")
 		got := redactURLError(perr)
