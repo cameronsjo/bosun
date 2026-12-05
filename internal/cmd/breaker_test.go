@@ -173,3 +173,19 @@ func TestBreakerStatus_TargetStateFile(t *testing.T) {
 	err := runBreakerStatus(breakerStatusCmd, nil)
 	require.NoError(t, err)
 }
+
+func TestBreakerCommands_RejectInvalidTarget(t *testing.T) {
+	t.Setenv("BOSUN_STATE_DIR", t.TempDir())
+
+	orig := breakerTarget
+	breakerTarget = "../escape"
+	defer func() { breakerTarget = orig }()
+
+	err := runBreakerStatus(nil, nil)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "invalid target name")
+
+	err = runBreakerReset(nil, nil)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "invalid target name")
+}

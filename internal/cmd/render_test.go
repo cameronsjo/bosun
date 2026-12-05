@@ -388,3 +388,117 @@ func TestResolveRenderTemplates_ErrorsOnMissingExplicitFile(t *testing.T) {
 		assert.Equal(t, []string{existing}, got)
 	})
 }
+
+func TestResolveRenderTemplates_Discovery(t *testing.T) {
+	tmpDir := t.TempDir()
+	require.NoError(t, os.MkdirAll(filepath.Join(tmpDir, "sub"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(tmpDir, "a.yml.tmpl"), []byte("a"), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(tmpDir, "sub", "b.yml.tmpl"), []byte("b"), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(tmpDir, "sub", "notes.txt"), []byte("n"), 0o644))
+
+	t.Run("no args walks the working directory for .tmpl files", func(t *testing.T) {
+		t.Chdir(tmpDir)
+		got, err := resolveRenderTemplates(nil)
+		require.NoError(t, err)
+		assert.ElementsMatch(t, []string{"a.yml.tmpl", filepath.Join("sub", "b.yml.tmpl")}, got)
+	})
+
+	t.Run("directory arg walks it for .tmpl files", func(t *testing.T) {
+		got, err := resolveRenderTemplates([]string{filepath.Join(tmpDir, "sub")})
+		require.NoError(t, err)
+		assert.Equal(t, []string{filepath.Join(tmpDir, "sub", "b.yml.tmpl")}, got)
+	})
+
+	t.Run("matching glob pattern returns its matches", func(t *testing.T) {
+		got, err := resolveRenderTemplates([]string{filepath.Join(tmpDir, "*.tmpl")})
+		require.NoError(t, err)
+		assert.Equal(t, []string{filepath.Join(tmpDir, "a.yml.tmpl")}, got)
+	})
+
+	t.Run("malformed glob pattern returns error", func(t *testing.T) {
+		_, err := resolveRenderTemplates([]string{filepath.Join(tmpDir, "[")})
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "invalid pattern")
+	})
+}
+
+func TestResolveRenderTemplates_WalkErrors(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root ignores directory permissions")
+	}
+	tmpDir := t.TempDir()
+	locked := filepath.Join(tmpDir, "locked")
+	require.NoError(t, os.MkdirAll(filepath.Join(locked, "inner"), 0o755))
+	require.NoError(t, os.Chmod(locked, 0o000))
+	t.Cleanup(func() { _ = os.Chmod(locked, 0o755) })
+
+	t.Run("directory arg walk error is returned", func(t *testing.T) {
+		_, err := resolveRenderTemplates([]string{tmpDir})
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "failed to walk directory")
+	})
+
+	t.Run("working directory walk error is returned", func(t *testing.T) {
+		t.Chdir(tmpDir)
+		_, err := resolveRenderTemplates(nil)
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "failed to find templates")
+	})
+}
+
+func TestRenderTemplate_OutputFaults(t *testing.T) {
+	tmpDir := t.TempDir()
+	includeDir := filepath.Join(tmpDir, "templates")
+	tmplPath := filepath.Join(tmpDir, "app.yml.tmpl")
+	require.NoError(t, os.WriteFile(tmplPath, []byte(`ok: true`), 0o644))
+
+	t.Run("rejects a template path that escapes the output directory", func(t *testing.T) {
+		workDir := filepath.Join(tmpDir, "work")
+		require.NoError(t, os.MkdirAll(workDir, 0o755))
+		require.NoError(t, os.WriteFile(filepath.Join(tmpDir, "escape.yml.tmpl"), []byte(`ok: true`), 0o644))
+		t.Chdir(workDir)
+
+		escaping := filepath.Join("..", "escape.yml.tmpl")
+		err := renderTemplate(context.Background(), escaping, map[string]any{}, "out", includeDir)
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "escapes output directory")
+		assert.NoFileExists(t, filepath.Join(workDir, "escape.yml"))
+	})
+
+	t.Run("output dir under a regular file fails to create", func(t *testing.T) {
+		blocker := filepath.Join(tmpDir, "blocker")
+		require.NoError(t, os.WriteFile(blocker, []byte("x"), 0o644))
+		err := renderTemplate(context.Background(), tmplPath, map[string]any{}, filepath.Join(blocker, "out"), includeDir)
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "failed to create output dir")
+	})
+
+	t.Run("rename onto a non-empty directory fails and removes the temp file", func(t *testing.T) {
+		outDir := filepath.Join(tmpDir, "out-rename")
+		renderedPath := filepath.Join(outDir, strings.TrimSuffix(tmplPath, ".tmpl"))
+		require.NoError(t, os.MkdirAll(filepath.Join(renderedPath, "occupied"), 0o755))
+
+		err := renderTemplate(context.Background(), tmplPath, map[string]any{}, outDir, includeDir)
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "failed to finalize output file")
+
+		leftovers, globErr := filepath.Glob(filepath.Join(filepath.Dir(renderedPath), ".bosun-render-*.tmp"))
+		require.NoError(t, globErr)
+		assert.Empty(t, leftovers)
+	})
+
+	t.Run("unwritable output dir fails to create the temp file", func(t *testing.T) {
+		if os.Geteuid() == 0 {
+			t.Skip("root ignores directory permissions")
+		}
+		outDir := filepath.Join(tmpDir, "out-readonly")
+		targetDir := filepath.Dir(filepath.Join(outDir, strings.TrimSuffix(tmplPath, ".tmpl")))
+		require.NoError(t, os.MkdirAll(targetDir, 0o755))
+		require.NoError(t, os.Chmod(targetDir, 0o555))
+		t.Cleanup(func() { _ = os.Chmod(targetDir, 0o755) })
+
+		err := renderTemplate(context.Background(), tmplPath, map[string]any{}, outDir, includeDir)
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "failed to create temp output file")
+	})
+}
