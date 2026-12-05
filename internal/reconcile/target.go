@@ -78,8 +78,8 @@ func (t Target) IsDefault() bool {
 
 // ConfigForTarget returns a shallow copy of the base config with per-target
 // fields (TargetHost, appdata paths, ProjectName, StagingDir, StateFile,
-// LockFile, CriticalContainers, PostSyncHooks, DeploySyncPaths/Exclude,
-// ComposeIgnore, PreDeployHooks)
+// LockFile, BackupDir/BackupRoot, CriticalContainers, PostSyncHooks,
+// DeploySyncPaths/Exclude, ComposeIgnore, PreDeployHooks)
 // overridden from the given Target. This lets the existing pipeline run
 // unchanged per-target - the daemon creates a ConfigForTarget copy before
 // each reconciler instantiation.
@@ -115,6 +115,11 @@ func (c *Config) ConfigForTarget(t Target) *Config {
 		cp.StagingDir = TargetStagingDir(c.StagingDir, t)
 		lockDir := filepath.Dir(c.LockFile)
 		cp.LockFile = TargetLockFile(lockDir, t)
+		// Each named target backs up under <root>/<name>, so one target can
+		// never select, prune, or archive a sibling's backups (#791). BackupRoot
+		// keeps the shared root for archive self-exclusion.
+		cp.BackupRoot = c.backupRoot()
+		cp.BackupDir = TargetBackupDir(cp.BackupRoot, t)
 	}
 
 	// Deep-copy all mutable slices so the returned config has independent backing
@@ -126,11 +131,8 @@ func (c *Config) ConfigForTarget(t Target) *Config {
 	cp.SecretsFiles = cloneSlice(cp.SecretsFiles)
 	cp.DeployPaths.Value = cloneSlice(cp.DeployPaths.Value)
 	cp.DriftIgnore.Value = cloneSlice(cp.DriftIgnore.Value)
-	if t.CriticalContainers != nil {
-		cp.CriticalContainers.Value = cloneSlice(t.CriticalContainers)
-	} else if cp.CriticalContainers.Value != nil {
-		cp.CriticalContainers.Value = cloneSlice(cp.CriticalContainers.Value)
-	}
+	applyTargetList(&cp.CriticalContainers, t.CriticalContainers,
+		c.targetFieldFromEnv(t, func(x Target) bool { return x.CriticalContainers != nil }))
 	if t.PostSyncHooks != nil && !cp.PostSyncHooks.FromEnv() {
 		if c.targetHooksFromEnv(t) {
 			// A target-specific hook list supplied by BOSUN_TARGETS is an
@@ -144,16 +146,10 @@ func (c *Config) ConfigForTarget(t Target) *Config {
 	} else if cp.PostSyncHooks.Value != nil {
 		cp.PostSyncHooks.Value = clonePostSyncHooks(cp.PostSyncHooks.Value)
 	}
-	if t.DeploySyncPaths != nil {
-		cp.DeploySyncPaths.Value = cloneSlice(t.DeploySyncPaths)
-	} else if cp.DeploySyncPaths.Value != nil {
-		cp.DeploySyncPaths.Value = cloneSlice(cp.DeploySyncPaths.Value)
-	}
-	if t.DeploySyncExclude != nil {
-		cp.DeploySyncExclude.Value = cloneSlice(t.DeploySyncExclude)
-	} else if cp.DeploySyncExclude.Value != nil {
-		cp.DeploySyncExclude.Value = cloneSlice(cp.DeploySyncExclude.Value)
-	}
+	applyTargetList(&cp.DeploySyncPaths, t.DeploySyncPaths,
+		c.targetFieldFromEnv(t, func(x Target) bool { return x.DeploySyncPaths != nil }))
+	applyTargetList(&cp.DeploySyncExclude, t.DeploySyncExclude,
+		c.targetFieldFromEnv(t, func(x Target) bool { return x.DeploySyncExclude != nil }))
 	if t.ComposeIgnore != nil {
 		if c.targetFieldFromEnv(t, func(x Target) bool { return x.ComposeIgnore != nil }) {
 			// A BOSUN_TARGETS list (explicit [] included) is env-owned, so the
@@ -182,6 +178,32 @@ func (c *Config) ConfigForTarget(t Target) *Config {
 	}
 
 	return &cp
+}
+
+// applyTargetList applies one target's list override to a per-target config
+// field, keeping the field's source honest so a later repo reload cannot undo
+// an operator's environment setting. Precedence, highest first:
+//
+//  1. A list from BOSUN_TARGETS (override from env, explicit [] included) wins
+//     over the global environment variable: both are environment, and the
+//     target's list is the more specific. The field becomes env-owned.
+//  2. A list from a file target never replaces a field already set by its
+//     global environment variable. The repo is lower trust than the operator,
+//     and an empty file list must not clear an environment blocklist.
+//  3. Otherwise the target's list replaces the value and the source is kept.
+//
+// A nil override inherits the base value. Every slice is cloned.
+func applyTargetList(dst *ConfigField[[]string], override []string, overrideFromEnv bool) {
+	switch {
+	case override == nil || (dst.FromEnv() && !overrideFromEnv):
+		if dst.Value != nil {
+			dst.Value = cloneSlice(dst.Value)
+		}
+	case overrideFromEnv:
+		*dst = EnvConfigField(cloneSlice(override))
+	default:
+		dst.Value = cloneSlice(override)
+	}
 }
 
 // targetHooksFromEnv reports whether t carries an explicit hook override from
@@ -628,6 +650,12 @@ func ValidateTargetName(name string) error {
 	if !safeTargetNamePattern.MatchString(name) {
 		return fmt.Errorf("target name %q contains unsafe characters (allowed: alphanumeric, hyphens, underscores)", name)
 	}
+	// A target directory shaped exactly like a backup would be read as one by
+	// the retention and anchor scans of the shared root (#791). Compare in lower
+	// case so a case-insensitive filesystem cannot alias a real backup name.
+	if isBackupDirName(strings.ToLower(name)) {
+		return fmt.Errorf("target name %q has the shape of a backup directory (backup-YYYYMMDD-HHMMSS), which is reserved: rename the target", name)
+	}
 	return nil
 }
 
@@ -653,6 +681,27 @@ func TargetStagingDir(baseStagingDir string, t Target) string {
 		return baseStagingDir
 	}
 	return filepath.Join(baseStagingDir, t.Name)
+}
+
+// TargetBackupDir returns the backup directory for a target.
+// The default target uses the base backup dir; named targets use <backup>/<name>/.
+// Target has no backup-directory override, so the name alone derives the path;
+// ValidateTargetName keeps it free of separators and traversal.
+func TargetBackupDir(baseBackupDir string, t Target) string {
+	if t.IsDefault() {
+		return baseBackupDir
+	}
+	return filepath.Join(baseBackupDir, t.Name)
+}
+
+// backupRoot returns the shared parent of every per-target backup directory:
+// BackupRoot when a derived config already carries one, else BackupDir. Deriving
+// from the root keeps a second ConfigForTarget call from nesting <root>/a/b.
+func (c *Config) backupRoot() string {
+	if c.BackupRoot != "" {
+		return c.BackupRoot
+	}
+	return c.BackupDir
 }
 
 // TargetLockFile returns the lock file path for a target.

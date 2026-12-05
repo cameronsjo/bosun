@@ -37,7 +37,10 @@ func isPropagatedCallerCancellation(ctx context.Context, err error) bool {
 
 func (r *Reconciler) finalizeAttempt(ctx context.Context, runErr error, snapshot *attemptBudgetSnapshot) {
 	recoverySent := r.recoverySentThisRun
-	r.recoverySentThisRun = false
+	// The flag is scoped to one run. Clear it on every exit, including after the
+	// interruption recovery sent below, which sets it again: left set, it would
+	// make the next run on this Reconciler skip a recovery it owes.
+	defer func() { r.recoverySentThisRun = false }()
 	if snapshot == nil {
 		return
 	}
@@ -56,12 +59,12 @@ func (r *Reconciler) finalizeAttempt(ctx context.Context, runErr error, snapshot
 			Timestamp: time.Now().UTC(),
 			Alerted:   priorAlerted,
 		}
-		if err := SaveState(r.config.StateFile, state); err != nil {
+		if err := r.persistState(state); err != nil {
 			logger.Error().Err(err).Str(log.FieldPath, r.config.StateFile).Msg("Failed to persist interrupted reconcile outcome")
 		}
 		if r.sendInterruptionAlert(ctx) && !priorAlerted {
 			state.LastAttemptOutcome.Alerted = true
-			if err := SaveState(r.config.StateFile, state); err != nil {
+			if err := r.persistState(state); err != nil {
 				logger.Error().Err(err).Str(log.FieldPath, r.config.StateFile).Msg("Failed to persist interruption alert delivery")
 			}
 		}
@@ -88,7 +91,7 @@ func (r *Reconciler) finalizeAttempt(ctx context.Context, runErr error, snapshot
 	}
 
 	state.LastAttemptOutcome = nil
-	if err := SaveState(r.config.StateFile, state); err != nil {
+	if err := r.persistState(state); err != nil {
 		logger.Error().Err(err).Str(log.FieldPath, r.config.StateFile).Msg("Failed to clear stale interrupted reconcile outcome")
 	}
 }
