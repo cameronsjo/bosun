@@ -162,16 +162,36 @@ jobs:
             --dir /tmp
           tar -xzf "/tmp/bosun_${VERSION}_linux_amd64.tar.gz" -C bosun/
 
+      # A push publishes :latest. A dispatch moves :latest only when it
+      # recovers the newest GitHub Release; an older tag or a failed lookup
+      # leaves :latest where it is.
       - name: Compute Docker image tags
         id: docker-tags
+        shell: bash
         env:
           VERSION: ${{ steps.version.outputs.version }}
+          TAG_NAME: ${{ needs.resolve-release-tag.outputs.tag_name }}
           EVENT_NAME: ${{ github.event_name }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
         run: |
+          set -euo pipefail
+
+          publish_latest=false
+          if [[ "$EVENT_NAME" == "push" ]]; then
+            publish_latest=true
+          elif [[ "$EVENT_NAME" == "workflow_dispatch" ]]; then
+            if ! latest_tag="$(gh api "repos/$GH_REPO/releases/latest" --jq .tag_name)"; then
+              echo "::warning::could not look up the latest release; leaving the latest image tag unchanged"
+            elif [[ -n "$latest_tag" && "$latest_tag" == "$TAG_NAME" ]]; then
+              publish_latest=true
+            fi
+          fi
+
           {
             echo "tags<<EOF"
             echo "ghcr.io/cameronsjo/bosun:${VERSION}"
-            if [ "${EVENT_NAME}" = "push" ]; then
+            if [[ "$publish_latest" == "true" ]]; then
               echo "ghcr.io/cameronsjo/bosun:latest"
             fi
             echo "EOF"

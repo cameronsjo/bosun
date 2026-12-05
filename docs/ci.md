@@ -141,6 +141,14 @@ do not already have both a Git ref and GitHub Release. It does not run Release
 Please or recreate either object. Inspect the run before treating recovery as
 complete; do not delete and recreate the tag or release.
 
+A push run publishes the container image as both `:VERSION` and `:latest`. A
+recovery dispatch always publishes `:VERSION`, and also moves `:latest` only
+when the dispatched tag is the repository's latest GitHub Release (as reported
+by `gh api repos/cameronsjo/bosun/releases/latest`). Recovering an older
+release leaves `:latest` on the newer image. If that lookup fails, the run
+warns and leaves `:latest` unchanged; dispatch the newest tag again once the
+API answers to move it.
+
 ## Debugging
 
 ### Interactive Shell
