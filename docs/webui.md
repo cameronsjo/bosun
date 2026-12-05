@@ -110,7 +110,7 @@ npm run dev
 npm run build
 ```
 
-The dev server proxies `/api/*` requests to `http://localhost:9090` by default. Set `BOSUN_API_URL` environment variable to change this.
+The dev server proxies `/api/*` requests to `http://localhost:9090` by default. Set `BOSUN_API_URL` environment variable to change this. Set `BOSUN_BEARER_TOKEN` in the dev server's environment to have the proxy attach the control token, as nginx does in production.
 
 ### Building the Docker Image
 
@@ -118,6 +118,8 @@ The dev server proxies `/api/*` requests to `http://localhost:9090` by default. 
 cd webui
 docker build -t bosun-webui .
 ```
+
+`sh docker-entrypoint.test.sh` smoke-tests the entrypoint's token checks and rendered nginx config without Docker.
 
 ## API Endpoints
 
@@ -134,7 +136,9 @@ The WebUI consumes these daemon API endpoints:
 ## Security Considerations
 
 - The WebUI runs as a non-root user inside the container
-- Bearer token is injected at runtime (not baked into the image)
+- The control token (`BOSUN_BEARER_TOKEN`) stays server-side: the entrypoint writes it into the nginx config at start, never into the image or `/config.js`, so the browser never sees it. It may contain only letters, digits and `. _ ~ + / = -`; any other character (including `$`, quotes, spaces and newlines) stops the container with an error
+- **Anyone who can reach the WebUI port gets control-API access.** nginx attaches the token to the WebUI's own `/api/` calls, so reaching port 8080 is enough to trigger a reconcile or restart a container. When `BOSUN_BEARER_TOKEN` is set, keep the port off untrusted networks and put an authenticating reverse proxy (Authelia or similar) in front of it
+- CSRF guard: nginx adds the token only to requests carrying `X-Bosun-Request: 1`, a custom header the WebUI's client sets on every API call. A cross-site page cannot send that header without a CORS preflight, so a forged form POST reaches the daemon without the token and is rejected with `401`. This does not stop DNS rebinding, where the attacking page is same-origin; restricting reachability or authenticating in front of the WebUI does
 - Security headers are set by nginx (X-Frame-Options, X-Content-Type-Options, etc.)
 - For production, place the WebUI behind a reverse proxy with TLS
 - Consider using Authelia or similar for user authentication

@@ -62,26 +62,16 @@ export class APIError extends Error {
   }
 }
 
-// Get bearer token from window config (injected at runtime)
-function getBearerToken(): string {
-  // In production, this is injected by the nginx entrypoint
-  // In development, use env var or empty string
-  const windowConfig = (window as unknown as { BOSUN_CONFIG?: { bearerToken?: string } }).BOSUN_CONFIG;
-  return windowConfig?.bearerToken || '';
-}
-
-// API fetch wrapper with auth
+// API fetch wrapper. The browser never holds the control token: the nginx
+// proxy (or the Vite dev proxy) attaches it, and only to requests carrying
+// X-Bosun-Request, a custom header a cross-site page cannot send without a
+// CORS preflight. Every API call must go through here to keep that header.
 async function apiFetch<T>(path: string, options: RequestInit = {}): Promise<T> {
-  const token = getBearerToken();
-
   const headers: HeadersInit = {
     'Content-Type': 'application/json',
     ...options.headers,
+    'X-Bosun-Request': '1',
   };
-
-  if (token) {
-    (headers as Record<string, string>)['Authorization'] = `Bearer ${token}`;
-  }
 
   const response = await fetch(path, {
     ...options,
