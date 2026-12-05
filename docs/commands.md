@@ -812,6 +812,17 @@ Creates files in `systemd/`:
 cd systemd && sudo ./install.sh
 ```
 
+**Socket path:** the unit runs the daemon with `RuntimeDirectory=bosun`
+(mode `0700`), and `bosund.env.example` sets
+`BOSUN_SOCKET_PATH=/run/bosun/bosun.sock`. Client commands default to
+`/var/run/bosun.sock` and do not read that service environment file, so pass
+the socket explicitly, as root:
+
+```bash
+sudo bosun trigger --socket /run/bosun/bosun.sock
+sudo bosun daemon-status --socket /run/bosun/bosun.sock
+```
+
 ## GitOps Command
 
 ### reconcile

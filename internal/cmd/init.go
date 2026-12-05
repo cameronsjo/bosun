@@ -459,8 +459,13 @@ secrets.yaml
 secrets.yml
 *.secrets.yaml
 *.secrets.yml
+secrets.json
+secrets.ini
+.env
+*.env
 !*.sops.yaml
 !*.sops.yml
+!*.sops.env
 age-key.txt
 
 # Python
@@ -697,9 +702,11 @@ Group=bosun
 # Environment file with secrets
 EnvironmentFile=/etc/bosun/bosund.env
 
-# Runtime directory for Unix control socket (/run/bosun/bosun.sock)
+# Runtime directory for the Unix control socket (/run/bosun/bosun.sock) and the
+# reconcile lock (/var/run/bosun resolves here). The lock refuses any final
+# directory mode other than owner-only 0700.
 RuntimeDirectory=bosun
-RuntimeDirectoryMode=0750
+RuntimeDirectoryMode=0700
 
 # Main daemon process
 ExecStart=/usr/local/bin/bosun daemon
@@ -786,7 +793,6 @@ echo "Creating directories..."
 mkdir -p /etc/bosun
 mkdir -p /var/lib/bosun
 mkdir -p /var/log/bosun
-mkdir -p /var/run
 
 # Set permissions
 chown bosun:bosun /var/lib/bosun
@@ -821,6 +827,6 @@ echo ""
 echo "Commands:"
 echo "  sudo systemctl status bosund        # Check status"
 echo "  sudo journalctl -u bosund -f        # Follow logs"
-echo "  bosun trigger                       # Trigger reconciliation"
-echo "  bosun daemon-status                 # Check daemon status"
+echo "  sudo bosun trigger --socket /run/bosun/bosun.sock        # Trigger reconciliation"
+echo "  sudo bosun daemon-status --socket /run/bosun/bosun.sock  # Check daemon status"
 `

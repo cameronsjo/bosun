@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"regexp"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -345,6 +346,9 @@ func TestStarterGitignore_DoesNotIgnoreBosunYAML(t *testing.T) {
 	assert.NotContains(t, starterGitignore, "\n*.yaml\n", "starter .gitignore must not ignore bosun.yaml")
 	assert.Contains(t, starterGitignore, "secrets.yaml")
 	assert.Contains(t, starterGitignore, "!*.sops.yaml")
+	for _, pattern := range []string{".env", "*.env", "secrets.json", "secrets.ini"} {
+		assert.Regexp(t, `(?m)^`+regexp.QuoteMeta(pattern)+`$`, starterGitignore)
+	}
 }
 
 func TestSystemdTemplateConstants(t *testing.T) {
@@ -352,6 +356,8 @@ func TestSystemdTemplateConstants(t *testing.T) {
 		assert.Contains(t, systemdServiceUnit, "bosun daemon")
 		assert.Contains(t, systemdServiceUnit, "Restart=on-failure")
 		assert.Contains(t, systemdServiceUnit, "RuntimeDirectory=bosun")
+		// The reconcile lock lives in this directory and requires exactly 0700.
+		assert.Regexp(t, `(?m)^RuntimeDirectoryMode=0700$`, systemdServiceUnit)
 	})
 
 	t.Run("env file template", func(t *testing.T) {
@@ -362,5 +368,9 @@ func TestSystemdTemplateConstants(t *testing.T) {
 	t.Run("install script template", func(t *testing.T) {
 		assert.Contains(t, systemdInstallScript, "systemctl")
 		assert.NotContains(t, systemdInstallScript, "bosund.socket")
+		assert.NotContains(t, systemdInstallScript, "mkdir -p /var/run")
+		// Clients default to /var/run/bosun.sock; the unit's socket is elsewhere.
+		assert.Contains(t, systemdInstallScript, "bosun trigger --socket /run/bosun/bosun.sock")
+		assert.Contains(t, systemdInstallScript, "bosun daemon-status --socket /run/bosun/bosun.sock")
 	})
 }

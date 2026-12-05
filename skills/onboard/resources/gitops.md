@@ -1023,6 +1023,17 @@ sudo systemctl start bosund
 sudo systemctl status bosund
 ```
 
+**Socket path:** the unit runs the daemon with `RuntimeDirectory=bosun`
+(mode `0700`), and `bosund.env.example` sets
+`BOSUN_SOCKET_PATH=/run/bosun/bosun.sock`. Client commands default to
+`/var/run/bosun.sock` and do not read that service environment file, so pass
+the socket explicitly, as root:
+
+```bash
+sudo bosun trigger --socket /run/bosun/bosun.sock
+sudo bosun daemon-status --socket /run/bosun/bosun.sock
+```
+
 ## Upgrading Bosun Itself
 
 Bosun deploys everything except its own container. A reconcile syncs bosun's own compose file to the host but never recreates the running daemon. So a new bosun release changes nothing until someone recreates the container. Two rules make that safe:
