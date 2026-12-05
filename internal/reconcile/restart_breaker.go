@@ -719,8 +719,52 @@ func RunRestartBreaker(
 			Msg("Restart breaker: tripped container no longer exists and no container replaced it; clearing its entry without a resolved alert")
 	}
 
+	// Stop tripped containers (best-effort: attempt all, collect errors). Stop
+	// by the full ID that was inspected and ownership-checked: a name can be
+	// reused by a different container between the inspect and the stop.
 	trippedKeys := result.Tripped
-	result.Tripped = serviceNames(keyed, trippedKeys)
+	sort.Strings(trippedKeys)
+	var stopErrs []error
+	stoppedKeys := make([]string, 0, len(trippedKeys))
+	for _, key := range trippedKeys {
+		service := keyed[key].Service
+		containerName := keyed[key].ContainerName
+		containerID := keyed[key].Obs.FullID
+		if containerID == "" {
+			logger.Error().
+				Str(log.FieldContainer, containerName).
+				Str("service", service).
+				Msg("Restart circuit breaker tripped but not stopping container. Reason: inspect returned no container ID to target")
+			stopErrs = append(stopErrs, fmt.Errorf("stop container for service %s: inspect returned no container ID", service))
+			revertFailedTrip(result.Updated, state.RestartTracking, key)
+			continue
+		}
+
+		logger.Warn().
+			Str(log.FieldContainer, containerName).
+			Str("container_id", containerID).
+			Str("service", service).
+			Int("threshold", threshold).
+			Msg("Restart circuit breaker tripped: stopping container")
+
+		if err := client.StopContainer(ctx, containerID, 10); err != nil {
+			logger.Error().
+				Str(log.FieldContainer, containerName).
+				Str("container_id", containerID).
+				Str("service", service).
+				Err(err).
+				Msg("Failed to stop restart-looping container. The trip is reverted and retried on the next check")
+			stopErrs = append(stopErrs, fmt.Errorf("stop container %s (%s): %w", containerName, containerID, err))
+			revertFailedTrip(result.Updated, state.RestartTracking, key)
+			continue
+		}
+		stoppedKeys = append(stoppedKeys, key)
+	}
+
+	// Only a container the breaker actually stopped counts as tripped: a failed
+	// stop was reverted above so the next check retries it, and its service is
+	// neither alerted as tripped nor kept from resolving by it.
+	result.Tripped = serviceNames(keyed, stoppedKeys)
 
 	// A service is resolved only when none of its containers is still tripped:
 	// one replica recovering must not report a service resolved while another
@@ -766,43 +810,20 @@ func RunRestartBreaker(
 	sort.Strings(resolved)
 	result.Resolved = resolved
 
-	// Stop tripped containers (best-effort: attempt all, collect errors). Stop
-	// by the full ID that was inspected and ownership-checked: a name can be
-	// reused by a different container between the inspect and the stop.
-	sort.Strings(trippedKeys)
-	var stopErrs []error
-	for _, key := range trippedKeys {
-		service := keyed[key].Service
-		containerName := keyed[key].ContainerName
-		containerID := keyed[key].Obs.FullID
-		if containerID == "" {
-			logger.Error().
-				Str(log.FieldContainer, containerName).
-				Str("service", service).
-				Msg("Restart circuit breaker tripped but not stopping container. Reason: inspect returned no container ID to target")
-			stopErrs = append(stopErrs, fmt.Errorf("stop container for service %s: inspect returned no container ID", service))
-			continue
-		}
-
-		logger.Warn().
-			Str(log.FieldContainer, containerName).
-			Str("container_id", containerID).
-			Str("service", service).
-			Int("threshold", threshold).
-			Msg("Restart circuit breaker tripped: stopping container")
-
-		if err := client.StopContainer(ctx, containerID, 10); err != nil {
-			logger.Error().
-				Str(log.FieldContainer, containerName).
-				Str("container_id", containerID).
-				Err(err).
-				Msg("Failed to stop restart-looping container")
-			stopErrs = append(stopErrs, fmt.Errorf("stop container %s (%s): %w", containerName, containerID, err))
-		}
-	}
-
 	if len(stopErrs) > 0 {
 		return result, errors.Join(stopErrs...)
 	}
 	return result, nil
+}
+
+// revertFailedTrip restores a tracking entry to its pre-trip state when
+// stopping its container failed, so it is not persisted as Tripped (which
+// would skip future stop attempts) while other containers' successful stops
+// are persisted normally.
+func revertFailedTrip(updated, prior map[string]RestartTrackingEntry, key string) {
+	if prev, exists := prior[key]; exists {
+		updated[key] = prev
+	} else {
+		delete(updated, key)
+	}
 }

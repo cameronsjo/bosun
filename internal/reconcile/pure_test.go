@@ -374,6 +374,18 @@ func TestResolveTargetHost(t *testing.T) {
 			want:       "",
 		},
 		{
+			name:       "returns empty when unraid_ip is blank",
+			configHost: "",
+			secrets:    map[string]any{"network": map[string]any{"unraid_ip": "  "}},
+			want:       "",
+		},
+		{
+			name:       "trims whitespace around unraid_ip",
+			configHost: "",
+			secrets:    map[string]any{"network": map[string]any{"unraid_ip": " 10.0.0.5 \n"}},
+			want:       "root@10.0.0.5",
+		},
+		{
 			name:       "handles unraid_ip with non-string value",
 			configHost: "",
 			secrets:    map[string]any{"network": map[string]any{"unraid_ip": 12345}},
@@ -948,14 +960,12 @@ func TestBuildSSHKeyPaths(t *testing.T) {
 			},
 		},
 		{
-			name:    "empty home dir still produces paths",
+			name:    "empty home dir omits relative ssh paths",
 			envKey:  "",
 			homeDir: "",
 			want: []string{
 				"/config/deploy-key",
 				"/config/ssh-key",
-				".ssh/id_ed25519",
-				".ssh/id_rsa",
 			},
 		},
 	}

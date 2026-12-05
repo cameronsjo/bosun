@@ -1192,18 +1192,19 @@ func (r *Reconciler) verifyPostDeploy(ctx context.Context, state *DeployState, c
 		return nil
 	}
 
+	interval := r.healthCheckInterval()
 	logger.Debug().
 		Int("service_count", len(r.declaredServices)).
 		Dur("timeout", r.config.HealthCheckTimeout).
-		Dur("interval", r.config.HealthCheckInterval).
+		Dur("interval", interval).
 		Msg("Preparing to verify container health")
 
 	ui.Info("Verifying container health (timeout: %s, interval: %s)...",
-		r.config.HealthCheckTimeout, r.config.HealthCheckInterval)
+		r.config.HealthCheckTimeout, interval)
 
-	result, err := pollContainerHealth(
+	result, err := pollContainerHealthWithBaseline(
 		ctx, client, r.declaredServices, r.config.ProjectName,
-		r.config.HealthCheckTimeout, r.config.HealthCheckInterval,
+		r.config.HealthCheckTimeout, interval, r.preDeployUnhealthy,
 	)
 
 	// Record health verdict in state file.
@@ -1214,35 +1215,11 @@ func (r *Reconciler) verifyPostDeploy(ctx context.Context, state *DeployState, c
 	}
 
 	if err != nil {
-		// A container already unhealthy before this deploy touched anything
-		// is a pre-existing casualty from some unrelated cause, not something
-		// this reconcile broke — don't fail the whole target over it (#392).
-		// Containers absent from the baseline (newly unhealthy, or missing
-		// entirely) always count. Guarded on len(result.Unhealthy) > 0 so a
-		// non-classification failure (context cancellation, Docker API
-		// errors surfacing as an empty Unhealthy list) is never mistaken for
-		// "every unhealthy container was pre-existing" and swallowed.
+		// The baseline-aware poll only fails when a container outside the
+		// pre-deploy baseline is still unhealthy (or nothing was classified:
+		// context cancellation, persistent Docker API errors), so a pre-existing
+		// casualty alone never reaches this branch — it passes below (#392).
 		blocking := blockingUnhealthy(result.Unhealthy, r.preDeployUnhealthy)
-		if len(result.Unhealthy) > 0 && len(blocking) == 0 {
-			logger.Warn().
-				Strs("pre_existing_unhealthy", result.Unhealthy).
-				Int("declared_services", len(r.declaredServices)).
-				Msg("Post-deploy health check found only pre-existing unhealthy containers unrelated to this deploy, not failing reconcile")
-			ui.Warning("Health verification: ignoring %d pre-existing unhealthy container(s) not caused by this deploy: %s",
-				len(result.Unhealthy), strings.Join(result.Unhealthy, ", "))
-			state.HealthVerificationPassed = true
-
-			actual, collectErr := CollectActualState(ctx, client, r.config.ProjectName)
-			if collectErr == nil {
-				report := CompareDrift(r.declaredServices, actual)
-				state.DriftCheckedAt = report.CheckedAt
-				state.DriftItems = report.Items
-			}
-			if saveErr := r.persistState(state); saveErr != nil {
-				logger.Warn().Err(saveErr).Str(log.FieldPath, r.config.StateFile).Msg("Failed to save state after health verification")
-			}
-			return nil
-		}
 
 		// If some (but not all) unhealthy containers are pre-existing, don't
 		// let them dilute the reported failure — the propagated error should
@@ -1278,13 +1255,33 @@ func (r *Reconciler) verifyPostDeploy(ctx context.Context, state *DeployState, c
 		return returnErr
 	}
 
+	// A passing poll may still list services that were already unhealthy before
+	// this deploy (#392): they don't fail the target, but say so rather than
+	// claiming every declared service is healthy.
+	preExisting := result.Unhealthy
+	if len(preExisting) > 0 {
+		logger.Warn().
+			Strs("pre_existing_unhealthy", preExisting).
+			Int("declared_services", len(r.declaredServices)).
+			Msg("Post-deploy health check found pre-existing unhealthy containers unrelated to this deploy, not failing reconcile")
+		ui.Warning("Health verification: ignoring %d pre-existing unhealthy container(s) not caused by this deploy: %s",
+			len(preExisting), strings.Join(preExisting, ", "))
+	}
+
 	logger.Info().
 		Int("declared_services", len(r.declaredServices)).
+		Int("pre_existing_unhealthy", len(preExisting)).
 		Int("iterations", result.Iterations).
 		Int64(log.FieldDurationMS, result.Duration.Milliseconds()).
 		Msg("Successfully verified post-deploy health")
-	ui.Success("Health verification passed: all %d declared services healthy (%s)",
-		len(r.declaredServices), result.Duration.Round(time.Second))
+	if len(preExisting) > 0 {
+		ui.Success("Health verification passed: %d of %d declared services healthy, %d pre-existing unhealthy exempted (%s)",
+			len(r.declaredServices)-len(preExisting), len(r.declaredServices), len(preExisting),
+			result.Duration.Round(time.Second))
+	} else {
+		ui.Success("Health verification passed: all %d declared services healthy (%s)",
+			len(r.declaredServices), result.Duration.Round(time.Second))
+	}
 
 	// Run drift check for state consistency.
 	actual, collectErr := CollectActualState(ctx, client, r.config.ProjectName)
@@ -1843,7 +1840,12 @@ func (r *Reconciler) buildRollbackSet(deployResult *DeployResult) RollbackSet {
 // already unhealthy before the deploy — a pre-existing casualty). Returns nil
 // when every unhealthy service was pre-existing, or when all are healthy.
 func (r *Reconciler) checkDeclaredHealth(ctx context.Context, client *docker.Client, timeout time.Duration) error {
-	result, err := pollContainerHealth(ctx, client, r.declaredServices, r.config.ProjectName, timeout, r.healthCheckInterval())
+	// Poll against the pre-deploy baseline so a service already unhealthy before
+	// this deploy passes on the first iteration instead of holding the gate for
+	// the full timeout (#812). Run() snapshots r.preDeployUnhealthy before
+	// compose up, ahead of this gate.
+	result, err := pollContainerHealthWithBaseline(ctx, client, r.declaredServices, r.config.ProjectName,
+		timeout, r.healthCheckInterval(), r.preDeployUnhealthy)
 	if err == nil {
 		return nil
 	}
@@ -1851,13 +1853,9 @@ func (r *Reconciler) checkDeclaredHealth(ctx context.Context, client *docker.Cli
 		return err
 	}
 
-	blocking := blockingUnhealthy(result.Unhealthy, r.preDeployUnhealthy)
-	if len(result.Unhealthy) > 0 && len(blocking) == 0 {
-		// Every unhealthy service was already unhealthy before this deploy (#392);
-		// not this deploy's fault, so no rollback.
-		return nil
-	}
-	if len(blocking) > 0 {
+	// A baseline-aware timeout means some unhealthy service is outside the
+	// baseline, or nothing was classified at all.
+	if blocking := blockingUnhealthy(result.Unhealthy, r.preDeployUnhealthy); len(blocking) > 0 {
 		return fmt.Errorf("declared health gate failed: unhealthy containers: %s", strings.Join(blocking, ", "))
 	}
 	// No container was ever classified (a persistent Docker error timed the poll

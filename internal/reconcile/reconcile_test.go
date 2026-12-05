@@ -1948,10 +1948,18 @@ func TestVerifyPostDeploy(t *testing.T) {
 		client := docker.NewClientWithAPI(mockAPI)
 		state := &DeployState{}
 
-		err := r.verifyPostDeploy(context.Background(), state, client)
+		var logs bytes.Buffer
+		logger := zerolog.New(&logs).Level(zerolog.WarnLevel)
+		ctx := logpkg.WithContext(context.Background(), &logger)
+
+		err := r.verifyPostDeploy(ctx, state, client)
 		assert.NoError(t, err)
 		assert.True(t, state.HealthVerificationPassed)
 		assert.False(t, state.HealthVerifiedAt.IsZero())
+		// The pass is not reported as "all healthy": the exempted casualty is
+		// named in a warning (#812).
+		assert.Contains(t, logs.String(), "pre-existing unhealthy containers unrelated to this deploy")
+		assert.Contains(t, logs.String(), `"pre_existing_unhealthy":["chronic-svc"]`)
 	})
 
 	t.Run("newly unhealthy container still fails even with an unrelated pre-existing casualty", func(t *testing.T) {
