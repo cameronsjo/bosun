@@ -185,6 +185,41 @@ func TestRunHealthGate_DeclaredScope_PreExistingUnhealthyExempt(t *testing.T) {
 	assert.Equal(t, 0, alerter.rollbackSuccessCalls+alerter.rollbackFailureCalls, "no rollback, no rollback alert")
 }
 
+// TestCheckDeclaredHealth_UsesPreDeployBaseline pins #812 for the declared gate:
+// a service already unhealthy before the deploy passes on the first poll instead
+// of holding the gate for the full timeout, while a service outside the baseline
+// still fails it by name.
+func TestCheckDeclaredHealth_UsesPreDeployBaseline(t *testing.T) {
+	newGateReconciler := func(baseline map[string]bool) (*Reconciler, *docker.Client, *int) {
+		cfg := &Config{ProjectName: "test", HealthCheckInterval: 10 * time.Second}
+		r := NewReconciler(cfg)
+		r.declaredServices = []DeclaredService{{Name: "stub", Image: "alpine:latest"}}
+		r.preDeployUnhealthy = baseline
+		calls := 0
+		mockAPI := newReconcileMockDockerAPI()
+		mockAPI.containerListFunc = func(ctx context.Context, opts client.ContainerListOptions) (client.ContainerListResult, error) {
+			calls++
+			return dockerListEmpty(ctx, opts)
+		}
+		return r, docker.NewClientWithAPI(mockAPI), &calls
+	}
+
+	t.Run("pre-existing unhealthy passes on the first poll", func(t *testing.T) {
+		r, dockerClient, calls := newGateReconciler(map[string]bool{"stub": true})
+		start := time.Now()
+		require.NoError(t, r.checkDeclaredHealth(context.Background(), dockerClient, 30*time.Second))
+		assert.Equal(t, 1, *calls, "the gate must not poll past the first iteration")
+		assert.Less(t, time.Since(start), 5*time.Second, "the gate must not wait out its timeout")
+	})
+
+	t.Run("service outside the baseline fails the gate by name", func(t *testing.T) {
+		r, dockerClient, _ := newGateReconciler(nil)
+		err := r.checkDeclaredHealth(context.Background(), dockerClient, 20*time.Millisecond)
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "declared health gate failed: unhealthy containers: stub")
+	})
+}
+
 func TestRunHealthGate_CriticalScope_IgnoresDeclaredUnhealthy(t *testing.T) {
 	// Regression pin: with the default "critical" scope and NO critical
 	// containers configured, an unhealthy declared-but-non-critical service must
