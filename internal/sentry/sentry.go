@@ -39,6 +39,10 @@ type Options struct {
 
 	// TracesSampleRate controls what fraction of transactions are sent (0.0-1.0).
 	TracesSampleRate float64
+
+	// transport overrides the SDK's HTTP transport. Tests set it to record
+	// events; nil keeps the default.
+	transport sentry.Transport
 }
 
 var errFlushTimeout = errors.New("flush Sentry events: timeout")
@@ -74,23 +78,18 @@ func Init(opts Options) error {
 			"^GET /ready",
 		},
 		BeforeSend: beforeSend,
+		Transport:  opts.transport,
 	})
 	if err != nil {
 		return err
 	}
 
-	// Create the zerolog writer for log-level integration.
-	writer, err := sentryzerolog.New(sentryzerolog.Config{
-		ClientOptions: sentry.ClientOptions{
-			Dsn:         opts.DSN,
-			Environment: opts.Environment,
-			Release:     opts.Release,
-		},
-		Options: sentryzerolog.Options{
-			Levels:          []zerolog.Level{zerolog.ErrorLevel, zerolog.FatalLevel},
-			FlushTimeout:    3 * time.Second,
-			WithBreadcrumbs: true,
-		},
+	// Reuse the global hub initialized above so zerolog events inherit
+	// IgnoreErrors, BeforeSend, and share breadcrumbs with panics/transactions.
+	writer, err := sentryzerolog.NewWithHub(sentry.CurrentHub(), sentryzerolog.Options{
+		Levels:          []zerolog.Level{zerolog.ErrorLevel, zerolog.FatalLevel},
+		FlushTimeout:    3 * time.Second,
+		WithBreadcrumbs: true,
 	})
 	if err != nil {
 		return err
@@ -99,8 +98,9 @@ func Init(opts Options) error {
 	state.mu.Lock()
 	state.enabled = true
 	state.writer = writer
-	// Bind cleanup to the client initialized above. A later SDK reconfiguration
-	// must not redirect this integration's shutdown flush to a different hub.
+	// The writer holds the live global hub, so after a second Init its captures
+	// and writer.Close follow the new client (which keeps breadcrumbs shared).
+	// Only the shutdown flush stays bound to the client initialized above.
 	state.flusher = sentry.CurrentHub().Clone().Flush
 	state.closer = writer.Close
 	state.mu.Unlock()
@@ -111,22 +111,35 @@ func Init(opts Options) error {
 // beforeSend filters out noisy events before they reach Sentry.
 func beforeSend(event *sentry.Event, hint *sentry.EventHint) *sentry.Event {
 	if hint != nil && hint.OriginalException != nil {
-		msg := hint.OriginalException.Error()
-		// Drop "already up to date" from git operations - this is normal.
-		if strings.Contains(strings.ToLower(msg), "already up to date") {
+		if shouldDropSentryMessage(hint.OriginalException.Error()) {
 			return nil
 		}
 	}
 
 	// Filter by exception message as fallback.
 	for _, exc := range event.Exception {
-		lower := strings.ToLower(exc.Value)
-		if strings.Contains(lower, "already up to date") {
+		if shouldDropSentryMessage(exc.Value) {
 			return nil
 		}
 	}
 
+	// Filter by message: sentryzerolog puts the log message in event.Message
+	// and the error field in event.Exception, checked above.
+	if shouldDropSentryMessage(event.Message) {
+		return nil
+	}
+
 	return event
+}
+
+func shouldDropSentryMessage(msg string) bool {
+	if msg == "" {
+		return false
+	}
+	lower := strings.ToLower(msg)
+	return strings.Contains(lower, "already up to date") ||
+		lower == "context canceled" ||
+		lower == "context deadline exceeded"
 }
 
 // Close flushes pending Sentry events and shuts down the writer. It clears the

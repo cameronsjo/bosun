@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/getsentry/sentry-go"
+	"github.com/rs/zerolog"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -410,4 +411,100 @@ func TestStartSpan_NoParentTransaction(t *testing.T) {
 	// Should return same context (no parent to attach to).
 	assert.Equal(t, ctx, newCtx)
 	finish(nil)
+}
+
+func TestBeforeSend_FiltersZerologMessage(t *testing.T) {
+	t.Run("drops event.Message matching already up to date", func(t *testing.T) {
+		ev := &sentry.Event{Message: "git pull failed: already up to date"}
+		assert.Nil(t, beforeSend(ev, nil))
+	})
+
+	t.Run("drops event.Message matching context canceled", func(t *testing.T) {
+		ev := &sentry.Event{Message: "context canceled"}
+		assert.Nil(t, beforeSend(ev, nil))
+	})
+
+	t.Run("keeps genuine error event", func(t *testing.T) {
+		ev := &sentry.Event{
+			Message:   "compose up failed",
+			Exception: []sentry.Exception{{Value: "exit status 1"}},
+		}
+		assert.Same(t, ev, beforeSend(ev, nil))
+	})
+}
+
+// recordingTransport is a sentry.Transport that keeps every event it is
+// handed instead of sending it.
+type recordingTransport struct {
+	mu     sync.Mutex
+	events []*sentry.Event
+}
+
+func (r *recordingTransport) Flush(time.Duration) bool              { return true }
+func (r *recordingTransport) FlushWithContext(context.Context) bool { return true }
+func (r *recordingTransport) Configure(sentry.ClientOptions)        {}
+func (r *recordingTransport) Close()                                {}
+func (r *recordingTransport) SendEvent(event *sentry.Event) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.events = append(r.events, event)
+}
+
+func (r *recordingTransport) sent() []*sentry.Event {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return append([]*sentry.Event(nil), r.events...)
+}
+
+// TestInit_ZerologEventsUseGlobalHubFilters checks that Writer() captures
+// through the client Init configures, so IgnoreErrors and beforeSend drop
+// zerolog error events for context cancellation while real errors still
+// reach the transport (#811).
+func TestInit_ZerologEventsUseGlobalHubFilters(t *testing.T) {
+	resetSentryState(t)
+
+	hub := sentry.CurrentHub()
+	prevClient := hub.Client()
+	t.Cleanup(func() {
+		hub.BindClient(prevClient)
+		hub.Scope().ClearBreadcrumbs()
+	})
+
+	tests := []struct {
+		name     string
+		err      error
+		wantSent bool
+	}{
+		{name: "context canceled is dropped", err: context.Canceled, wantSent: false},
+		{name: "context deadline exceeded is dropped", err: context.DeadlineExceeded, wantSent: false},
+		{name: "real error is sent", err: errors.New("compose up: exit status 1"), wantSent: true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			transport := &recordingTransport{}
+			require.NoError(t, Init(Options{
+				DSN:         "https://key@sentry.io/123",
+				Environment: "test",
+				transport:   transport,
+			}))
+
+			w := Writer()
+			require.NotNil(t, w)
+			logger := zerolog.New(w)
+			logger.Error().Err(tt.err).Msg("reconcile failed")
+
+			require.NoError(t, Close(time.Second))
+
+			sent := transport.sent()
+			if !tt.wantSent {
+				assert.Empty(t, sent)
+				return
+			}
+			require.Len(t, sent, 1)
+			require.NotEmpty(t, sent[0].Exception)
+			assert.Equal(t, tt.err.Error(), sent[0].Exception[0].Value)
+			assert.Equal(t, "reconcile failed", sent[0].Message)
+		})
+	}
 }
