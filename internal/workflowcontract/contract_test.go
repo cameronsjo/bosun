@@ -25,6 +25,8 @@ const (
 	privateKey       = "${{ secrets.RELEASE_APP_PRIVATE_KEY }}"
 	releaseTagOutput = "${{ steps.release-tag.outputs.tag_name }}"
 	checkoutAction   = "actions/checkout@v7"
+	dockerTagsOutput = "${{ steps.docker-tags.outputs.tags }}"
+	latestImageTag   = "ghcr.io/cameronsjo/bosun:latest"
 )
 
 type workflow struct {
@@ -209,6 +211,28 @@ func validateReleasePlease(data []byte) error {
 		if jobReferences(goreleaserJob, "needs.release-please.outputs.tag_name") {
 			problems = append(problems, errors.New("goreleaser must not bypass the resolved tag output"))
 		}
+		tagsStep, tagsErr := exactlyOneNamedStep(goreleaserJob.Steps, "Compute Docker image tags")
+		if tagsErr != nil {
+			problems = append(problems, tagsErr)
+		} else {
+			if tagsStep.ID != "docker-tags" || tagsStep.Shell != "bash" {
+				problems = append(problems, errors.New("Compute Docker image tags must use the docker-tags Bash step"))
+			}
+			if tagsStep.Env["EVENT_NAME"] != "${{ github.event_name }}" ||
+				tagsStep.Env["TAG_NAME"] != resolvedTag {
+				problems = append(problems, errors.New("Compute Docker image tags must receive the event name and resolved tag"))
+			}
+			latestLines, gatedLatestLines := conditionalLinesContaining(tagsStep.Run, latestImageTag)
+			if latestLines != 1 || gatedLatestLines != 1 {
+				problems = append(problems, errors.New("Compute Docker image tags must emit the latest tag exactly once, inside a conditional"))
+			}
+		}
+		pushStep, pushErr := exactlyOneNamedStep(goreleaserJob.Steps, "Build and push Docker image")
+		if pushErr != nil {
+			problems = append(problems, pushErr)
+		} else if pushStep.With["tags"] != dockerTagsOutput {
+			problems = append(problems, errors.New("Build and push Docker image must use only the computed docker-tags output"))
+		}
 	}
 
 	mergePaths := workflowMergePaths(parsed.Jobs)
@@ -365,6 +389,30 @@ func activeShellLines(run string) []string {
 		active = append(active, trimmed)
 	}
 	return active
+}
+
+// conditionalLinesContaining counts the active shell lines that contain
+// needle, and how many of those sit inside a multi-line if block. It tracks
+// nesting by lines that open with "if" and lines that are "fi"; that covers the
+// workflow's own style, not every shell construct.
+func conditionalLinesContaining(run, needle string) (total, gated int) {
+	depth := 0
+	for _, line := range activeShellLines(run) {
+		if strings.Contains(line, needle) {
+			total++
+			if depth > 0 {
+				gated++
+			}
+		}
+		fields := strings.Fields(line)
+		switch {
+		case len(fields) > 0 && fields[0] == "if":
+			depth++
+		case line == "fi" && depth > 0:
+			depth--
+		}
+	}
+	return total, gated
 }
 
 func lineRunsGHPRMerge(line string) bool {
