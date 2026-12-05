@@ -171,7 +171,7 @@ Recipient variables (`SENDGRID_TO_EMAILS`, `TWILIO_TO_NUMBERS` and their `BOSUN_
 
 Webhook headers resolve together with the webhook URL. `BOSUN_WEBHOOK_URL` with `BOSUN_WEBHOOK_HEADERS` (a JSON object, for example `{"Authorization":"Bearer ..."}`) replaces both the URL and the headers from `bosun.yaml`. Without `BOSUN_WEBHOOK_URL`, the URL and headers come from `bosun.yaml` and `BOSUN_WEBHOOK_HEADERS` is ignored, so a header from the environment never goes to a URL it was not set for.
 
-**Upgrade note:** an environment-only `BOSUN_WEBHOOK_HEADERS` used with a webhook URL from `bosun.yaml` is no longer sent. Before this resolver the variable applied to a file URL too. Bosun logs a warning at start naming `BOSUN_WEBHOOK_HEADERS` (never its value) when it drops the headers. To keep sending them, set `BOSUN_WEBHOOK_URL` as well, or move the headers into `webhook_headers` in `bosun.yaml`.
+**Upgrade note:** an environment-only `BOSUN_WEBHOOK_HEADERS` used with a webhook URL from `bosun.yaml` is no longer sent. Before this resolver the variable applied to a file URL too. Bosun logs a warning naming `BOSUN_WEBHOOK_HEADERS` (never its value) each time it drops the headers: once at start, then on every reconcile, because the daemon reloads its alert configuration each cycle. To keep sending them, set `BOSUN_WEBHOOK_URL` as well, or move the headers into `webhook_headers` in `bosun.yaml`.
 
 Without a project config (no `bosun.yaml` found), `bosun alert status` and `bosun alert test` resolve from the environment alone, with the same names and the same defaults for `on_failure` and `on_recovery` (true).
 

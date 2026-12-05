@@ -521,7 +521,7 @@ post_sync_hooks:
 | Field | Required | Description |
 |-------|----------|-------------|
 | `paths` | Yes | Glob patterns matched against changed deploy paths (relative to the staging root). Supports `**` for recursive matching |
-| `action` | No | Action to perform: `restart` (default when omitted) or `exec`. An omitted action always restarts; a `command` alone never turns it into `exec` |
+| `action` | No | Action to perform: `restart` (default when omitted) or `exec`. An omitted action always restarts; a `command` alone never turns it into `exec`. Any other value, such as a typo like `restat`, is rejected during configuration validation |
 | `container` | Yes | Container name to act on |
 | `command` | For `exec` | Command and arguments to run inside the container. An `exec` hook without a non-empty command is rejected during configuration validation |
 | `delay` | No | Pause before executing this hook (e.g., `"5s"`). Default: `0` (no delay) |
