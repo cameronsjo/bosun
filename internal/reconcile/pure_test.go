@@ -380,6 +380,12 @@ func TestResolveTargetHost(t *testing.T) {
 			want:       "",
 		},
 		{
+			name:       "trims whitespace around unraid_ip",
+			configHost: "",
+			secrets:    map[string]any{"network": map[string]any{"unraid_ip": " 10.0.0.5 \n"}},
+			want:       "root@10.0.0.5",
+		},
+		{
 			name:       "handles unraid_ip with non-string value",
 			configHost: "",
 			secrets:    map[string]any{"network": map[string]any{"unraid_ip": 12345}},

@@ -94,8 +94,10 @@ func resolveTargetHost(configHost string, secrets map[string]any) string {
 	}
 
 	if network, ok := secrets["network"].(map[string]any); ok {
-		if ip, ok := network["unraid_ip"].(string); ok && strings.TrimSpace(ip) != "" {
-			return "root@" + ip
+		if ip, ok := network["unraid_ip"].(string); ok {
+			if ip = strings.TrimSpace(ip); ip != "" {
+				return "root@" + ip
+			}
 		}
 	}
 

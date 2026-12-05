@@ -2051,6 +2051,7 @@ func (d *Daemon) runRestartBreaker(ctx context.Context, client *docker.Client, s
 	if err != nil {
 		logger.Error().
 			Err(err).
+			Str("target", targetName).
 			Msg("Restart breaker action failed")
 		if result == nil {
 			return

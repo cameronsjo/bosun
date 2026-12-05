@@ -751,8 +751,9 @@ func RunRestartBreaker(
 			logger.Error().
 				Str(log.FieldContainer, containerName).
 				Str("container_id", containerID).
+				Str("service", service).
 				Err(err).
-				Msg("Failed to stop restart-looping container")
+				Msg("Failed to stop restart-looping container. The trip is reverted and retried on the next check")
 			stopErrs = append(stopErrs, fmt.Errorf("stop container %s (%s): %w", containerName, containerID, err))
 			revertFailedTrip(result.Updated, state.RestartTracking, key)
 			continue
