@@ -803,7 +803,6 @@ Creates files in `systemd/`:
 | File | Description |
 |------|-------------|
 | `bosund.service` | Systemd service unit |
-| `bosund.socket` | Socket activation unit |
 | `bosund.env.example` | Environment template |
 | `install.sh` | Installation script |
 

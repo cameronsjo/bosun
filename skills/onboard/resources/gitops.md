@@ -1011,7 +1011,6 @@ bosun init --systemd
 
 This generates:
 - `systemd/bosund.service` -- systemd service unit
-- `systemd/bosund.socket` -- socket activation unit
 - `systemd/bosund.env.example` -- environment variable template
 - `systemd/install.sh` -- installation script
 
