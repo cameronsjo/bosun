@@ -1233,11 +1233,23 @@ bosun mayday --list
 bosun mayday --rollback interactive
 
 # Rollback to specific snapshot
-bosun mayday --rollback snapshot-2024-01-15-120000
+bosun mayday --rollback snapshot-20240115-120000.000000000
 
 # Using pirate mode
 bosun mutiny --list
 ```
+
+**Snapshots:**
+
+Snapshots live under `<manifest>/.bosun/snapshots/`, which must be git-ignored (`bosun init` adds `.bosun/` to `.gitignore`). `bosun provision` saves a snapshot of the current output before every write that overwrites it, and stops without writing if the snapshot fails. The newest 20 snapshots are kept.
+
+A rollback first saves the current output as `pre-rollback-<timestamp>` in the same directory. Those copies are also capped at 20 and do not appear in `--list`. To restore one by hand:
+
+```bash
+cp -a .bosun/snapshots/pre-rollback-<timestamp>/. output/
+```
+
+Rollback accepts only a `snapshot-*` name from `--list`; a symlinked snapshot directory is refused.
 
 **Exit Codes:**
 
@@ -1327,6 +1339,8 @@ bosun restore [backup-name]
 
 Restores infrastructure configs from a previous backup created by the reconcile command. Backups contain tarball archives of configuration files.
 
+The backup name must be a `backup-*` directory shown by `--list`, and its `configs.tar.gz` must be a regular file inside the backup directory. Path separators, `..`, unprefixed names, and symlinked backup directories or archives are refused.
+
 **Arguments:**
 
 | Argument | Required | Description |
@@ -1343,7 +1357,7 @@ Restores infrastructure configs from a previous backup created by the reconcile 
 
 | Variable | Description |
 |----------|-------------|
-| `BACKUP_DIR` | Custom backup directory location |
+| `BACKUP_DIR` | Custom backup directory location. A named target in a multi-target deployment backs up under `<dir>/<target>`, so point this at that directory to list or restore its backups |
 | `LOCAL_APPDATA` | Local appdata path for restore target |
 
 **Examples:**
@@ -1410,7 +1424,7 @@ Executes the complete GitOps reconciliation workflow:
 | `SECRETS_FILES` | `""` | Comma-separated list of SOPS secret files |
 | `REPO_DIR` | `/app/repo` | Local repo directory |
 | `STAGING_DIR` | `/app/staging` | Staging directory |
-| `BACKUP_DIR` | `/app/backups` | Backup directory |
+| `BACKUP_DIR` | `/app/backups` | Backup directory; named targets use `<dir>/<target>` |
 | `LOG_DIR` | `/app/logs` | Log directory |
 | `LOCAL_APPDATA` | `/mnt/appdata` | Local appdata path |
 | `REMOTE_APPDATA` | `/mnt/user/appdata` | Remote appdata path |

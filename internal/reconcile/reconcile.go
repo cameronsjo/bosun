@@ -70,6 +70,10 @@ type Config struct {
 	StagingDir string
 	// BackupDir is the directory for configuration backups.
 	BackupDir string
+	// BackupRoot is the shared parent of every named target's BackupDir. Set by
+	// ConfigForTarget for named targets; empty means BackupDir is the root. The
+	// archive excludes it so a target never archives a sibling's backups (#791).
+	BackupRoot string
 	// LogDir is the directory for log files.
 	LogDir string
 	// LockFile is the path to the reconciliation lock file.
@@ -672,7 +676,7 @@ func (r *Reconciler) Run(ctx context.Context) (runErr error) {
 				if clearFailureState {
 					state.LastAlertedAttempt = 0
 				}
-				if err := SaveState(r.config.StateFile, state); err != nil {
+				if err := r.persistState(state); err != nil {
 					logger.Error().Err(err).Str(log.FieldPath, r.config.StateFile).Msg("Failed to reset breaker state after confirmed skip")
 				}
 			}
@@ -690,7 +694,11 @@ func (r *Reconciler) Run(ctx context.Context) (runErr error) {
 	// from a previously failed deploy are still considered deploy-relevant.
 	// When there is no prior successful deploy, skip this check entirely —
 	// everything is deploy-relevant on first run.
-	if len(r.config.DeployPaths.Value) > 0 && changed && !r.config.Force && state.LastDeployedCommit != "" {
+	// A pending redeploy bypasses the check too: the failed deploy synced files
+	// that LastDeployedCommit does not describe, so a later commit that reverts
+	// its changes shows no deploy-relevant path while those files are still on
+	// disk. Skipping would clear the marker and strand them.
+	if len(r.config.DeployPaths.Value) > 0 && changed && !r.config.Force && !state.NeedsRedeploy && state.LastDeployedCommit != "" {
 		changedFiles, err := r.git.DiffFiles(ctx, state.LastDeployedCommit, after)
 		if err != nil {
 			if errors.Is(err, ErrCommitUnavailable) {
@@ -721,7 +729,7 @@ func (r *Reconciler) Run(ctx context.Context) (runErr error) {
 			if clearFailureState {
 				state.LastAlertedAttempt = 0
 			}
-			if err := SaveState(r.config.StateFile, state); err != nil {
+			if err := r.persistState(state); err != nil {
 				logger.Error().Err(err).Msg("Failed to save state after path-aware skip")
 			}
 			return nil
@@ -743,7 +751,7 @@ func (r *Reconciler) Run(ctx context.Context) (runErr error) {
 
 	// Track this attempt before executing the pipeline.
 	state.LastAttemptedCommit, state.AttemptCount = nextAttemptState(state.LastAttemptedCommit, after, state.AttemptCount)
-	if err := SaveState(r.config.StateFile, state); err != nil {
+	if err := r.persistState(state); err != nil {
 		logger.Error().Err(err).Str(log.FieldPath, r.config.StateFile).Msg("Failed to save attempt tracking state")
 	}
 
@@ -844,7 +852,7 @@ func (r *Reconciler) Run(ctx context.Context) (runErr error) {
 			telemetry.SpanError(otelHookSpan, hookErr)
 			otelHookSpan.End()
 			if r.config.DryRun {
-				r.undoDryRunAttempt(ctx, state, attemptSnapshot)
+				// Nothing to undo: a dry run persists no attempt count.
 				return fmt.Errorf("dry run: pre-deploy hooks would block the deploy: %w", hookErr)
 			}
 			r.sendThrottledFailureAlert(ctx, state, hookErr.Error(), hookErr)
@@ -922,7 +930,7 @@ func (r *Reconciler) Run(ctx context.Context) (runErr error) {
 	// Mark NeedsRedeploy before deploy starts so partial failures
 	// (configs synced but compose up failed) trigger a retry next cycle.
 	state.NeedsRedeploy = true
-	if err := SaveState(r.config.StateFile, state); err != nil {
+	if err := r.persistState(state); err != nil {
 		logger.Error().Err(err).Str(log.FieldPath, r.config.StateFile).Msg("Failed to save pre-deploy state")
 		return fmt.Errorf("failed to persist pre-deploy redeploy marker: %w", err)
 	}
@@ -1029,7 +1037,7 @@ func (r *Reconciler) Run(ctx context.Context) (runErr error) {
 	// has completed. A verified non-dry-run removes it before success is recorded;
 	// dry-run secures its one-slot render before the same success boundary. Do not
 	// leave dry-run protection solely to the deferred finalizer: a protect-plus-
-	// delete failure must abort before state and alerts report success.
+	// delete failure must abort before the success alert reports success.
 	if r.config.DryRun {
 		if _, err := protectOrDeleteStaging(ctx, r.config.TargetName, r.config.StagingDir, r.stagingOps, "dry_run"); err != nil {
 			return fmt.Errorf("finalize dry-run staging evidence: %w", err)
@@ -1084,13 +1092,13 @@ func (r *Reconciler) Run(ctx context.Context) (runErr error) {
 	// Persist this deploy's manifest so the next reconcile prunes only files
 	// bosun itself wrote. Both modes now return a manifest (remote seeds it from
 	// the local staging walk, #334). A dry-run still populates ManagedFiles (the
-	// source walk runs regardless of whether files were written), so guard
-	// against seeding the manifest from a dry-run — otherwise the next real
-	// reconcile could prune untouched paths.
+	// source walk runs regardless of whether files were written), so keep that
+	// manifest out of the in-memory state too. persistState already drops the
+	// write on a dry run; the guard keeps the two defenses independent.
 	if deployResult != nil && !r.config.DryRun {
 		state.DeployedFiles = deployResult.ManagedFiles
 	}
-	if err := SaveState(r.config.StateFile, state); err != nil {
+	if err := r.persistState(state); err != nil {
 		logger.Error().
 			Err(err).
 			Str(log.FieldPath, r.config.StateFile).
@@ -1110,6 +1118,22 @@ func (r *Reconciler) Run(ctx context.Context) (runErr error) {
 	r.sendSuccessAlert(ctx)
 
 	return nil
+}
+
+// persistState writes the deploy state file, except on a dry run. A dry run must
+// leave the configured state file exactly as it found it (#792): the daemon runs
+// Reconciler.Run against its production state path, and a dry run that recorded
+// an attempt, a redeploy marker, or a deployed commit would make the next real
+// run skip or throttle a deploy that never happened. Decisions inside the run
+// still see its in-memory state; only the write is dropped.
+//
+// Every state write in a Reconciler method goes through here. A direct
+// SaveState(r.config.StateFile, ...) in one re-opens the bug.
+func (r *Reconciler) persistState(state *DeployState) error {
+	if r.config.DryRun {
+		return nil
+	}
+	return SaveState(r.config.StateFile, state)
 }
 
 // recordSyncFailureAttempt tracks a consecutive-failure attempt for a
@@ -1143,7 +1167,7 @@ func (r *Reconciler) recordSyncFailureAttempt(ctx context.Context, state *Deploy
 	}
 
 	state.LastAttemptedCommit, state.AttemptCount = nextAttemptState(state.LastAttemptedCommit, commit, state.AttemptCount)
-	if saveErr := SaveState(r.config.StateFile, state); saveErr != nil {
+	if saveErr := r.persistState(state); saveErr != nil {
 		logger.Error().Err(saveErr).Str(log.FieldPath, r.config.StateFile).Msg("Failed to save attempt tracking state")
 	}
 	return nil
@@ -1214,7 +1238,7 @@ func (r *Reconciler) verifyPostDeploy(ctx context.Context, state *DeployState, c
 				state.DriftCheckedAt = report.CheckedAt
 				state.DriftItems = report.Items
 			}
-			if saveErr := SaveState(r.config.StateFile, state); saveErr != nil {
+			if saveErr := r.persistState(state); saveErr != nil {
 				logger.Warn().Err(saveErr).Str(log.FieldPath, r.config.StateFile).Msg("Failed to save state after health verification")
 			}
 			return nil
@@ -1247,7 +1271,7 @@ func (r *Reconciler) verifyPostDeploy(ctx context.Context, state *DeployState, c
 			state.DriftItems = report.Items
 		}
 
-		if saveErr := SaveState(r.config.StateFile, state); saveErr != nil {
+		if saveErr := r.persistState(state); saveErr != nil {
 			logger.Warn().Err(saveErr).Str(log.FieldPath, r.config.StateFile).Msg("Failed to save state after health verification failure")
 		}
 
@@ -1273,7 +1297,7 @@ func (r *Reconciler) verifyPostDeploy(ctx context.Context, state *DeployState, c
 		logger.Warn().Err(collectErr).Msg("Failed to collect actual state for post-verification drift check")
 	}
 
-	if saveErr := SaveState(r.config.StateFile, state); saveErr != nil {
+	if saveErr := r.persistState(state); saveErr != nil {
 		logger.Warn().Err(saveErr).Str(log.FieldPath, r.config.StateFile).Msg("Failed to save state after health verification")
 	}
 
@@ -1899,7 +1923,7 @@ func (r *Reconciler) sendGateFailureAlerts(ctx context.Context, state *DeploySta
 	}
 
 	state.LastAlertedAttempt = state.AttemptCount
-	if err := SaveState(r.config.StateFile, state); err != nil {
+	if err := r.persistState(state); err != nil {
 		logger.Warn().Err(err).Msg("Failed to persist alert throttle state")
 	}
 }
@@ -2177,6 +2201,12 @@ func (r *Reconciler) createBackup(ctx context.Context, secrets map[string]any, l
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
+	// Named targets back up under <root>/<name>; anything an earlier release left
+	// directly under the root is never used, so say so once per run (#791).
+	if r.config.BackupRoot != "" {
+		warnLegacySharedBackups(ctx, r.config.BackupRoot)
+	}
+
 	// Discover targets from staging to know what to back up.
 	stagingSubDir := filepath.Join(r.config.StagingDir, r.config.InfraSubDir)
 	targets, err := discoverDeployTargets(stagingSubDir, r.config.DeploySyncPaths.Value, r.config.DeploySyncExclude.Value)
@@ -2216,13 +2246,20 @@ func (r *Reconciler) createBackup(ctx context.Context, secrets map[string]any, l
 		}
 	}
 
+	// The archive excludes the shared root, not just this target's directory, so
+	// a full-appdata fallback never swallows a sibling target's backups (#791).
+	excludeRoot := r.config.BackupRoot
+	if excludeRoot == "" {
+		excludeRoot = r.config.BackupDir
+	}
+
 	if local {
 		logger.Debug().Int("path_count", len(paths)).Msg("Creating local backup")
-		backupName, err = r.deploy.Backup(ctx, r.config.BackupDir, paths)
+		backupName, err = r.deploy.backupExcluding(ctx, excludeRoot, r.config.BackupDir, paths)
 	} else {
 		host := r.getTargetHost(secrets)
 		logger.Debug().Str(log.FieldTarget, host).Int("path_count", len(paths)).Msg("Creating remote backup")
-		backupName, err = r.deploy.BackupRemote(ctx, host, r.config.BackupDir, paths)
+		backupName, err = r.deploy.backupRemoteExcluding(ctx, host, excludeRoot, r.config.BackupDir, paths)
 	}
 
 	if err != nil {
@@ -2664,7 +2701,7 @@ func (r *Reconciler) deployRemote(ctx context.Context, secrets map[string]any) (
 	// TargetHost is re-read from the watched repo after every pull, so a
 	// repo-push attacker controls it; an unvalidated value like
 	// `-oProxyCommand=<cmd>` would reach ssh as an option and execute on the
-	// daemon. Every other ssh/scp boundary validates first; this restores that
+	// daemon. Every other ssh boundary validates first; this restores that
 	// invariant for the whole deployRemote scope.
 	if err := validateHost(host); err != nil {
 		return nil, fmt.Errorf("invalid SSH host: %w", err)
@@ -2696,10 +2733,8 @@ func (r *Reconciler) deployRemote(ctx context.Context, secrets map[string]any) (
 				return nil, err
 			}
 		} else {
-			targetDir := path.Dir(dst)
-			if err := r.deploy.EnsureRemoteDir(ctx, host, targetDir); err != nil {
-				return nil, fmt.Errorf("ensure remote deploy directory %q: %w", targetDir, err)
-			}
+			// DeployRemoteFile ensures the parent directory itself and names it in
+			// the error, so no separate ssh round-trip is needed here.
 			if err := r.deploy.DeployRemoteFile(ctx, src, host, dst); err != nil {
 				return nil, err
 			}
@@ -2725,6 +2760,8 @@ func (r *Reconciler) deployRemote(ctx context.Context, secrets map[string]any) (
 
 	// Sync to Compose Manager (Unraid-specific, remote-only) only when compose is a deploy target.
 	// This is optional — failure is non-fatal because not all hosts have the Compose Manager plugin.
+	// The Unraid flash is FAT, so DeployRemoteFile tolerates and logs a failed
+	// mode change under composeManagerMirrorPrefix, and only there.
 	composeManagerDir := "/boot/config/plugins/compose.manager/projects/core"
 	if hasTarget(targets, "compose") {
 		ui.Info("  Syncing core compose to Compose Manager...")

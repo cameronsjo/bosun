@@ -237,7 +237,7 @@ The daemon resolves target identity, host, and paths from its startup configurat
 
 Per-target secrets scoping: when `secrets_scope` is set, keys under `targets.<scope>.*` in the decrypted secrets override top-level keys for that target.
 
-Override via environment: `BOSUN_TARGETS` (JSON array) completely replaces the config file targets. It accepts the same snake_case fields as YAML, including `state_file` and `staging_dir`: `[{"name":"nas","target_host":"user@host","project_name":"homelab","state_file":"/var/lib/bosun/nas-state.json","staging_dir":"/app/staging/nas-slot"}]`. Setting `BOSUN_TARGETS=[]` explicitly clears all targets (falls back to implicit default). A target-specific `post_sync_hooks` list supplied through `BOSUN_TARGETS` remains environment-owned during repo reload, including an explicit empty list.
+Override via environment: `BOSUN_TARGETS` (JSON array) completely replaces the config file targets. It accepts the same snake_case fields as YAML, including `state_file` and `staging_dir`: `[{"name":"nas","target_host":"user@host","project_name":"homelab","state_file":"/var/lib/bosun/nas-state.json","staging_dir":"/app/staging/nas-slot"}]`. Setting `BOSUN_TARGETS=[]` explicitly clears all targets (falls back to implicit default). A target-specific `post_sync_hooks` list supplied through `BOSUN_TARGETS` remains environment-owned during repo reload, including an explicit empty list. The same holds for a target's `critical_containers`, `deploy_sync_paths`, and `deploy_sync_exclude` lists. For these three lists the order is: a `BOSUN_TARGETS` list, then the global variable (`BOSUN_CRITICAL_CONTAINERS`, `BOSUN_DEPLOY_SYNC_PATHS`, `BOSUN_DEPLOY_SYNC_EXCLUDE`), then the repo file. A target declared in `bosun.yaml` never replaces a list the global variable set, so an empty file list cannot clear an environment blocklist. Under `BOSUN_TARGETS`, a repo `targets:` entry with the same name still supplies the lists the environment target omits, while hooks do not consult repo targets in that mode. One difference: a global `BOSUN_POST_SYNC_HOOKS` beats `BOSUN_TARGETS` hooks, the reverse of these three lists.
 
 **Constraints:** Target names must be alphanumeric with hyphens/underscores (no dots, spaces, or path separators). The name `"default"` is reserved for a lone explicit default target; it cannot appear in a multi-target list. An empty or unsafe name or a duplicate name (case-insensitive) rejects the complete target set; Bosun never skips the bad descriptor and continues with a sibling or synthesized default. Effective state-file paths must be distinct. Two targets may intentionally use the same host only when their effective `project_name` and deploy path are both distinct. Bosun rejects targets that resolve to the same host plus Compose project or the same host plus local/remote appdata path; an omitted project name uses Compose's derived `compose` namespace, and equivalent paths with `.` segments or trailing slashes count as the same destination. YAML and `BOSUN_TARGETS` use the same fail-closed validation.
 
@@ -360,7 +360,7 @@ Used by `bosun daemon` and `bosun reconcile`:
 | `BOSUN_SSH_INSECURE_HOST_KEY` | `false` | Explicit bootstrap opt-out from SSH host-key verification; strict matching is otherwise fail closed |
 | `REPO_DIR` | `/app/repo` | Local clone directory |
 | `STAGING_DIR` | `/app/staging` | Secret-bearing rendered staging and single-slot failure evidence directory; target-effective paths must be disjoint |
-| `BACKUP_DIR` | `/app/backups` | Backup directory |
+| `BACKUP_DIR` | `/app/backups` | Backup directory; named targets back up under `<dir>/<target>` |
 | `LOG_DIR` | `/app/logs` | Log directory |
 | `LOCAL_APPDATA` | `/mnt/appdata` | Local appdata path |
 | `REMOTE_APPDATA` | `/mnt/user/appdata` | Remote appdata path |
@@ -402,7 +402,7 @@ it disables verification on both channels.
 | `BOSUN_ALLOW_UNAUTHENTICATED_SOCKET` | Opt out of fail-closed Unix socket peer-credential auth (default: `false`; strict `== "true"`). Required for `/trigger` and `/config` when peer credentials are unavailable, including non-Linux platforms; logged at startup and per accepted request |
 | `BOSUN_REMOVE_ORPHANS` | Pass `--remove-orphans` to docker compose up (default: `true`; overrides config file). Set to `false` in shared environments where Bosun doesn't own all containers |
 | `BOSUN_GIT_FETCH_DEPTH` | Positive shallow clone/fetch history depth (default: `1`). Increase when deploy-path or hook diffs regularly span multiple commits; unavailable history still fails safe to a full deploy/all hooks |
-| `BOSUN_CRITICAL_CONTAINERS` | JSON array of container names that must be healthy after deploy (overrides config file) |
+| `BOSUN_CRITICAL_CONTAINERS` | JSON array of container names that must be healthy after deploy (overrides config file, including `targets:` entries in it; a `BOSUN_TARGETS` list overrides it for that target) |
 | `BOSUN_HEALTH_GATE_TIMEOUT` | Health gate polling timeout (default: `60s`; `0` disables the gate). Accepts Go duration strings or bare seconds |
 | `BOSUN_BACKUP_TIMEOUT` | Timeout applied independently to pre-deploy backup creation + verification and post-success retention verification + cleanup (default: `5m`). Accepts Go duration strings or bare seconds. A pre-deploy timeout may fall back to an older verified rollback anchor; a retention timeout warns, preserves remaining backups, and does not revoke deploy success |
 | `BOSUN_DRIFT_INTERVAL` | Drift sampling interval (default: `5m`; `0` disables periodic drift checks). Configuration load and `bosun doctor` warn when this exceeds `BOSUN_RESTART_WINDOW` |
@@ -413,9 +413,10 @@ it disables verification on both channels.
 | `BOSUN_SECRETS_FILE` | Default secrets file for `bosun render` |
 | `BOSUN_ALLOW_EMPTY_DECLARED_STATE` | Allow reconcile to continue when the staging compose dir contains no declared services (default: `false` — strict). Set to `true` for genuinely empty repos. The dir-missing case is always fatal. |
 | `BOSUN_SKIP_DEPLOY_INVARIANT` | Bypass the post-deploy created/written path existence, type, fresh-mtime, and no-file-write content checks (default: `false`). Set to `true` for diagnostic deploys where silent-sync failures are acceptable. Logged at `Warn` with `override=true` when enabled. |
-| `WEBHOOK_SECRET` | HMAC secret for daemon webhook endpoints. Required for webhook triggers — with no secret the endpoints fail closed (reject with `403`) |
+| `WEBHOOK_SECRET` | HMAC secret for daemon webhook endpoints. Required for webhook triggers — with no secret the endpoints fail closed (reject with `403`). Read before `GITHUB_WEBHOOK_SECRET`; `change-me` counts as unset; if both are set to different values every trigger is rejected with `403`, even with the opt-out |
 | `BOSUN_ALLOW_UNAUTHENTICATED_WEBHOOK` | Opt out of fail-closed webhook auth (default: `false`; strict `== "true"` match). Applies to daemon HTTP endpoints and the standalone webhook receiver. Accepts unauthenticated triggers on trusted networks; logs a security warning at startup and per accepted request |
 | `BOSUN_LISTEN_ADDR` | Host/IP the daemon HTTP server binds to (default: empty = all interfaces, so container-side callers like Traefik and Prometheus can reach it over the docker bridge) |
+| `SOPS_AGE_KEY` | Inline Age identity content; takes precedence over the file settings. Checked with SOPS's rules for this variable: whitespace-separated keys, `#` comment lines. A value SOPS would reject fails startup (naming the variable, never its value) even beside a valid key file; a blank or comment-only value counts as unset; a passphrase-encrypted value is accepted with a warning |
 | `SOPS_AGE_KEY_FILE` | Path to a regular, non-empty, parseable Age identity file (default: `~/.config/sops/age/keys.txt`); `SOPS_AGE_KEY` takes precedence. When secrets files are configured, daemon and one-shot startup validate the identity before Git, and the daemon binds no listeners on failure |
 
 ## Tunnel Configuration
@@ -450,6 +451,8 @@ tunnel:
   health_endpoint: https://bosun.example.com/health
 ```
 
+`bosun radio status` and `bosun doctor` pass these three keys to the Cloudflare provider. With `tunnel_name` set, the status comes from `cloudflared tunnel info` (falling back to `health_endpoint` if that command fails); otherwise `health_endpoint` is requested and a `200` counts as connected; with neither, bosun looks for a running `cloudflared` process. `hostname` is the name shown in the status output.
+
 ## Alert Configuration
 
 Bosun can notify you when deployments succeed or fail.
@@ -475,6 +478,8 @@ alerts:
 ```
 
 Alerts include: deploy status, commit hash, changed files, error details (on failure), and duration.
+
+**Which source wins.** Every alert setting resolves the same way in the daemon, `bosun reconcile`, `bosun alert status` and `bosun alert test`: the `BOSUN_` environment variable (`BOSUN_SENDGRID_API_KEY`), then the legacy variable (`SENDGRID_API_KEY`), then `bosun.yaml`. Credentials, senders and recipients resolve on their own, so a key from the environment is used with the recipients in `bosun.yaml`. Recipient variables (`SENDGRID_TO_EMAILS`, `TWILIO_TO_NUMBERS` and their `BOSUN_` forms) are comma-separated; a value with no address in it counts as unset and falls through to the next source. `BOSUN_WEBHOOK_HEADERS` (a JSON object) applies only together with `BOSUN_WEBHOOK_URL`; with the URL from `bosun.yaml`, the headers come from `bosun.yaml` too, and Bosun logs a warning naming the variable when it drops them. An environment-only `BOSUN_WEBHOOK_HEADERS` used with a `bosun.yaml` URL is therefore no longer sent; set `BOSUN_WEBHOOK_URL` too, or move the headers into `webhook_headers`.
 
 Discord embeds are bounded to the provider's component limits and 6000-unit
 aggregate so verbose deploy errors remain deliverable. Twilio sends only error
@@ -516,7 +521,7 @@ post_sync_hooks:
 | Field | Required | Description |
 |-------|----------|-------------|
 | `paths` | Yes | Glob patterns matched against changed deploy paths (relative to the staging root). Supports `**` for recursive matching |
-| `action` | Yes | Action to perform: `restart` or `exec` |
+| `action` | No | Action to perform: `restart` (default when omitted) or `exec`. An omitted action always restarts; a `command` alone never turns it into `exec`. Any other value, such as a typo like `restat`, is rejected during configuration validation |
 | `container` | Yes | Container name to act on |
 | `command` | For `exec` | Command and arguments to run inside the container. An `exec` hook without a non-empty command is rejected during configuration validation |
 | `delay` | No | Pause before executing this hook (e.g., `"5s"`). Default: `0` (no delay) |

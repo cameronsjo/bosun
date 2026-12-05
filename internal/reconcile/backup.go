@@ -9,8 +9,8 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -40,7 +40,7 @@ const MaxVerifyDecompressedBytes int64 = 10 << 30 // 10 GiB
 var ErrBackupTooLarge = errors.New("backup archive exceeds maximum verifiable decompressed size")
 
 // VerifyBackup checks that a backup archive is valid and non-empty.
-// The archive listing runs under ctx so a caller deadline or cancellation
+// The archive read runs under ctx so a caller deadline or cancellation
 // aborts verification rather than blocking on a large/growing archive (#319).
 func (d *DeployOps) VerifyBackup(ctx context.Context, backupPath string) error {
 	logger := log.ComponentCtx(ctx, log.ComponentDeploy)
@@ -65,32 +65,25 @@ func (d *DeployOps) VerifyBackup(ctx context.Context, backupPath string) error {
 		return fmt.Errorf("backup archive is empty: %s", tarFile)
 	}
 
-	// Fast pre-check: the archive lists. Runs under ctx so a caller deadline or
-	// cancellation aborts here before the full read-through (#319).
-	cmd := exec.CommandContext(ctx, "tar", "-tzf", tarFile)
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
-
-	if err := cmd.Run(); err != nil {
-		logger.Error().Err(err).Str(log.FieldPath, tarFile).Msg("Failed to verify backup. Reason: archive is corrupted")
-		return fmt.Errorf("backup archive is corrupted: %w: %s", err, stderr.String())
-	}
-
-	// Check archive has at least one file
-	if strings.TrimSpace(stdout.String()) == "" {
-		logger.Error().Str(log.FieldPath, tarFile).Msg("Failed to verify backup. Reason: archive contains no files")
-		return fmt.Errorf("backup archive contains no files: %s", tarFile)
-	}
-
-	// Integrity check: fully decompress and read every entry to EOF. `tar -tzf`
-	// reads member headers but some tar implementations list a truncated archive
-	// (all headers present, trailing data lost) without error — a truncated
-	// stream a rollback would then trust. Reading through gzip+tar surfaces that
-	// truncation (io.ErrUnexpectedEOF) the listing alone misses (#240).
+	// One in-process pass: list every entry, read each body to EOF, then drain the
+	// gzip stream to its end so its checksum and trailer are checked. A header-only
+	// listing can accept a truncated archive whose headers are intact, so the body
+	// read is what proves the stream complete (#240). Rollback extraction reads the
+	// archive with the same Go gzip and tar packages and drains to the same gzip
+	// EOF, but it also enforces entry-name and link containment, which verification
+	// does not, so a verified archive can still be refused at extraction.
 	if err := verifyArchiveIntegrity(ctx, tarFile, MaxVerifyDecompressedBytes); err != nil {
-		logger.Error().Err(err).Str(log.FieldPath, tarFile).Msg("Failed to verify backup. Reason: archive integrity check failed")
-		return fmt.Errorf("backup archive failed integrity check: %w", err)
+		switch {
+		case errors.Is(err, errBackupNoEntries):
+			logger.Error().Str(log.FieldPath, tarFile).Msg("Failed to verify backup. Reason: archive contains no files")
+			return fmt.Errorf("backup archive contains no files: %s", tarFile)
+		case errors.Is(err, ErrBackupTooLarge) || ctx.Err() != nil:
+			logger.Error().Err(err).Str(log.FieldPath, tarFile).Msg("Failed to verify backup. Reason: archive integrity check failed")
+			return fmt.Errorf("backup archive failed integrity check: %w", err)
+		default:
+			logger.Error().Err(err).Str(log.FieldPath, tarFile).Msg("Failed to verify backup. Reason: archive is corrupted")
+			return fmt.Errorf("backup archive is corrupted: %w", err)
+		}
 	}
 
 	logger.Debug().Str(log.FieldPath, tarFile).Int64("size_bytes", info.Size()).Msg("Backup archive verified")
@@ -104,10 +97,16 @@ func (d *DeployOps) verifyBackup(ctx context.Context, backupPath string) error {
 	return d.VerifyBackup(ctx, backupPath)
 }
 
+// errBackupNoEntries is returned when a gzip-compressed tar archive reads
+// cleanly but holds no entries.
+var errBackupNoEntries = errors.New("backup archive contains no entries")
+
 // verifyArchiveIntegrity fully reads a gzip-compressed tar archive, decompressing
-// and consuming every entry's data to EOF. Unlike `tar -tzf`, which only needs the
-// member headers, this forces decompression of every byte so a truncated data
-// stream fails with io.ErrUnexpectedEOF instead of being silently accepted (#240).
+// and consuming every entry's data to EOF, then draining the gzip stream so its
+// CRC-32 and size trailer are validated. Unlike a header-only listing, this forces
+// decompression of every byte so a truncated data stream fails with
+// io.ErrUnexpectedEOF and a damaged trailer with gzip.ErrChecksum instead of being
+// silently accepted (#240). An archive with no entries returns errBackupNoEntries.
 //
 // Two bounds keep a malicious archive from wedging verification (#240):
 //   - a TOTAL decompressed-byte budget (maxBytes): each entry is read through an
@@ -132,6 +131,7 @@ func verifyArchiveIntegrity(ctx context.Context, tarFile string, maxBytes int64)
 
 	tr := tar.NewReader(gz)
 	remaining := maxBytes
+	entries := 0
 	for {
 		if ctx.Err() != nil {
 			return ctx.Err()
@@ -143,6 +143,7 @@ func verifyArchiveIntegrity(ctx context.Context, tarFile string, maxBytes int64)
 		if err != nil {
 			return fmt.Errorf("cannot read archive entry header: %w", err)
 		}
+		entries++
 		// Consume the entry body to force decompression; a truncated stream fails
 		// here rather than being skipped over by a header-only listing. Cap the
 		// read at remaining+1 so a bomb is halted one byte past budget instead of
@@ -156,6 +157,23 @@ func verifyArchiveIntegrity(ctx context.Context, tarFile string, maxBytes int64)
 		if remaining < 0 {
 			return fmt.Errorf("%w: %s (limit %d bytes)", ErrBackupTooLarge, tarFile, maxBytes)
 		}
+	}
+	// tar.Reader stops at the two end-of-archive blocks, and gzip validates its
+	// CRC-32 and size trailer only when it is read to its true EOF, an error the
+	// tar reader drops when it arrives with a full block. Drain the rest of the
+	// gzip stream so a bad checksum or a cut trailer fails here, as it does in
+	// safeExtractBackup. The drain is charged to the same budget and checks ctx
+	// per chunk.
+	n, err := copyCtx(ctx, io.Discard, io.LimitReader(gz, remaining+1))
+	if err != nil {
+		return fmt.Errorf("cannot finish archive stream: %w", err)
+	}
+	remaining -= n
+	if remaining < 0 {
+		return fmt.Errorf("%w: %s (limit %d bytes)", ErrBackupTooLarge, tarFile, maxBytes)
+	}
+	if entries == 0 {
+		return errBackupNoEntries
 	}
 	return nil
 }
@@ -199,8 +217,32 @@ func resolveBackupFile(root, originalPath string) (string, bool) {
 	return candidate, true
 }
 
-// Backup creates a timestamped tar.gz backup of the specified paths.
+// backupDirNamePattern is the exact name Backup and BackupRemote give a backup
+// directory: backup-YYYYMMDD-HHMMSS. Scans of a backup root match on it, not on
+// the bare "backup-" prefix, because a named target's own directory under the
+// root (for example backup-pi) shares that prefix and is not a backup (#791).
+var backupDirNamePattern = regexp.MustCompile(`^backup-[0-9]{8}-[0-9]{6}$`)
+
+// isBackupDirName reports whether name is a backup directory name.
+func isBackupDirName(name string) bool {
+	return backupDirNamePattern.MatchString(name)
+}
+
+// backupAbs resolves the archive exclusion path. It is a package variable so a
+// test can inject the failure filepath.Abs only returns when the working
+// directory is unreadable.
+var backupAbs = filepath.Abs
+
+// Backup creates a timestamped tar.gz backup of the specified paths. The
+// archive excludes backupDir itself.
 func (d *DeployOps) Backup(ctx context.Context, backupDir string, paths []string) (string, error) {
+	return d.backupExcluding(ctx, backupDir, backupDir, paths)
+}
+
+// backupExcluding creates the backup under backupDir and keeps excludeDir out of
+// the archive. They differ for a named target: backupDir is <root>/<name> and
+// excludeDir is the shared root, so the archive holds no sibling's backups (#791).
+func (d *DeployOps) backupExcluding(ctx context.Context, excludeDir, backupDir string, paths []string) (string, error) {
 	start := time.Now()
 	logger := log.ComponentCtx(ctx, log.ComponentDeploy)
 
@@ -219,9 +261,9 @@ func (d *DeployOps) Backup(ctx context.Context, backupDir string, paths []string
 	// (#319). Resolving it is load-bearing for that safeguard, so failure is
 	// fatal — and it resolves BEFORE MkdirAll so no partial directory is left
 	// behind on this path.
-	absBackupDir, absErr := filepath.Abs(backupDir)
+	absBackupDir, absErr := backupAbs(excludeDir)
 	if absErr != nil {
-		logger.Error().Err(absErr).Str(log.FieldPath, backupDir).
+		logger.Error().Err(absErr).Str(log.FieldPath, excludeDir).
 			Msg("Failed to create backup. Reason: cannot resolve backup destination for self-exclusion")
 		return "", fmt.Errorf("failed to resolve backup destination: %w", absErr)
 	}
@@ -492,8 +534,15 @@ func (zeroReader) Read(p []byte) (int, error) {
 }
 
 // BackupRemote creates a backup from a remote host via SSH.
-// Retries on transient SSH errors with exponential backoff.
+// Retries on transient SSH errors with exponential backoff. The archive excludes
+// backupDir itself.
 func (d *DeployOps) BackupRemote(ctx context.Context, host, backupDir string, remotePaths []string) (string, error) {
+	return d.backupRemoteExcluding(ctx, host, backupDir, backupDir, remotePaths)
+}
+
+// backupRemoteExcluding is BackupRemote with the tar exclusion decoupled from the
+// destination: excludeDir is the shared backup root for a named target (#791).
+func (d *DeployOps) backupRemoteExcluding(ctx context.Context, host, excludeDir, backupDir string, remotePaths []string) (string, error) {
 	start := time.Now()
 	logger := log.ComponentCtx(ctx, log.ComponentDeploy)
 
@@ -532,14 +581,14 @@ func (d *DeployOps) BackupRemote(ctx context.Context, host, backupDir string, re
 	// nested backups subtree (#319), mirroring the local Backup() behavior.
 	// A remote path can only be resolved on the remote host — filepath.Abs here
 	// would resolve against the LOCAL cwd, which is wrong — so require an absolute
-	// backupDir for the exclude to match the path tar walks; skip (with a warning)
+	// excludeDir for the exclude to match the path tar walks; skip (with a warning)
 	// otherwise rather than emit an exclude that silently matches nothing.
 	var sshCmd string
-	if filepath.IsAbs(backupDir) {
+	if filepath.IsAbs(excludeDir) {
 		sshCmd = fmt.Sprintf("tar -czf - --exclude %s %s",
-			shellquote.Join(backupDir), shellquote.Join(remotePaths...))
+			shellquote.Join(excludeDir), shellquote.Join(remotePaths...))
 	} else {
-		logger.Warn().Str(log.FieldPath, backupDir).
+		logger.Warn().Str(log.FieldPath, excludeDir).
 			Msg("Remote backup destination is not absolute; self-exclusion skipped")
 		sshCmd = fmt.Sprintf("tar -czf - %s", shellquote.Join(remotePaths...))
 	}
@@ -619,7 +668,7 @@ func (d *DeployOps) LatestVerifiedBackup(ctx context.Context, backupDir string) 
 
 	var backups []string
 	for _, e := range entries {
-		if e.IsDir() && strings.HasPrefix(e.Name(), "backup-") {
+		if e.IsDir() && isBackupDirName(e.Name()) {
 			backups = append(backups, e.Name())
 		}
 	}
@@ -675,7 +724,7 @@ func (d *DeployOps) CleanupBackups(ctx context.Context, backupDir string, keep i
 	// than left to litter the directory and re-trip the eviction.
 	var valid, invalid []string
 	for _, e := range entries {
-		if !e.IsDir() || !strings.HasPrefix(e.Name(), "backup-") {
+		if !e.IsDir() || !isBackupDirName(e.Name()) {
 			continue
 		}
 		if err := ctx.Err(); err != nil {

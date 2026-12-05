@@ -2311,7 +2311,13 @@ func TestIsTransientSSHError(t *testing.T) {
 		{"i/o timeout", fmt.Errorf("dial tcp: i/o timeout"), true},
 		{"temporary failure", fmt.Errorf("temporary failure in name resolution"), true},
 		{"operation timed out", fmt.Errorf("operation timed out"), true},
+		{"broken pipe", fmt.Errorf("client_loop: send disconnect: Broken pipe"), true},
+		{"connection closed", fmt.Errorf("ssh: Connection closed by 192.0.2.10 port 22"), true},
+		{"closed by remote host", fmt.Errorf("ssh: Connection to host closed by remote host"), true},
+		{"server not responding", fmt.Errorf("ssh: Timeout, server host not responding"), true},
 		{"permission denied", fmt.Errorf("permission denied (publickey)"), false},
+		{"host key then scp connection closed", fmt.Errorf("scp failed: exit status 1: Host key verification failed.\nscp: Connection closed"), false},
+		{"auth then scp connection closed", fmt.Errorf("scp failed: exit status 1: Permission denied (publickey).\nscp: Connection closed"), false},
 		{"authentication failure", fmt.Errorf("authentication failed"), false},
 		{"file not found", fmt.Errorf("file not found"), false},
 		{"generic error", fmt.Errorf("some other error"), false},
@@ -3459,7 +3465,8 @@ func TestDeployOps_CleanupBackups_RemovesOldest(t *testing.T) {
 
 	// Create 5 valid backup directories.
 	for i := 0; i < 5; i++ {
-		name := fmt.Sprintf("backup-2024-01-0%d", i+1)
+		// Real backup names are backup-YYYYMMDD-HHMMSS; retention matches that shape only.
+		name := fmt.Sprintf("backup-20240101-00000%d", i+1)
 		makeBackupDir(t, tmpDir, name, true)
 	}
 

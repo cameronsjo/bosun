@@ -204,6 +204,14 @@ func TestDedupeHooksByContainer(t *testing.T) {
 			},
 			want: 1,
 		},
+		{
+			name: "empty action and restart are the same hook",
+			hooks: []PostSyncHook{
+				{Container: "traefik"},
+				{Container: "traefik", Action: "restart"},
+			},
+			want: 1,
+		},
 	}
 
 	for _, tt := range tests {
@@ -245,7 +253,46 @@ func TestExecutePostSyncHooks(t *testing.T) {
 		assert.Equal(t, []string{"traefik"}, restarted)
 	})
 
-	t.Run("unsupported action is skipped with no error", func(t *testing.T) {
+	t.Run("empty action defaults to restart", func(t *testing.T) {
+		var restarted []string
+		mockAPI := newReconcileMockDockerAPI()
+		mockAPI.containerRestartFunc = func(ctx context.Context, containerID string, _ client.ContainerRestartOptions) (client.ContainerRestartResult, error) {
+			restarted = append(restarted, containerID)
+			return client.ContainerRestartResult{}, nil
+		}
+		client := docker.NewClientWithAPI(mockAPI)
+
+		hooks := []PostSyncHook{
+			{Paths: []string{"traefik/**"}, Container: "traefik"},
+		}
+
+		require.NoError(t, ExecutePostSyncHooks(context.Background(), client, hooks, 0))
+		assert.Equal(t, []string{"traefik"}, restarted, "an omitted action is documented as restart")
+	})
+
+	t.Run("empty action with a command restarts and never infers exec", func(t *testing.T) {
+		var restarted, execed []string
+		mockAPI := newReconcileMockDockerAPI()
+		mockAPI.containerRestartFunc = func(ctx context.Context, containerID string, _ client.ContainerRestartOptions) (client.ContainerRestartResult, error) {
+			restarted = append(restarted, containerID)
+			return client.ContainerRestartResult{}, nil
+		}
+		mockAPI.containerExecCreateFunc = func(ctx context.Context, containerID string, _ client.ExecCreateOptions) (client.ExecCreateResult, error) {
+			execed = append(execed, containerID)
+			return client.ExecCreateResult{ID: "mock-exec-id"}, nil
+		}
+		client := docker.NewClientWithAPI(mockAPI)
+
+		hooks := []PostSyncHook{
+			{Container: "x", Command: []string{"sh", "-c", "id"}},
+		}
+
+		require.NoError(t, ExecutePostSyncHooks(context.Background(), client, hooks, 0))
+		assert.Equal(t, []string{"x"}, restarted)
+		assert.Empty(t, execed, "a command alone must not turn an omitted action into exec")
+	})
+
+	t.Run("unsupported action is rejected before any hook runs", func(t *testing.T) {
 		mockAPI := newReconcileMockDockerAPI()
 		restartCalled := false
 		mockAPI.containerRestartFunc = func(ctx context.Context, containerID string, _ client.ContainerRestartOptions) (client.ContainerRestartResult, error) {
@@ -259,7 +306,8 @@ func TestExecutePostSyncHooks(t *testing.T) {
 		}
 
 		err := ExecutePostSyncHooks(context.Background(), client, hooks, 0)
-		assert.NoError(t, err)
+		require.ErrorIs(t, err, ErrInvalidPostSyncHooks)
+		assert.Contains(t, err.Error(), `unsupported action "reload"`)
 		assert.False(t, restartCalled)
 	})
 
@@ -399,7 +447,7 @@ func TestExecutePostSyncHooks(t *testing.T) {
 		assert.Equal(t, []string{"traefik", "gatus", "prometheus"}, restarted)
 	})
 
-	t.Run("mix of restart and unsupported actions", func(t *testing.T) {
+	t.Run("one unsupported action rejects the whole hook set", func(t *testing.T) {
 		var mu sync.Mutex
 		restarted := []string{}
 
@@ -419,11 +467,12 @@ func TestExecutePostSyncHooks(t *testing.T) {
 		}
 
 		err := ExecutePostSyncHooks(context.Background(), client, hooks, 0)
-		require.NoError(t, err)
+		require.ErrorIs(t, err, ErrInvalidPostSyncHooks)
+		assert.Contains(t, err.Error(), "post_sync_hooks[1]")
 
 		mu.Lock()
 		defer mu.Unlock()
-		assert.Equal(t, []string{"traefik", "gatus"}, restarted)
+		assert.Empty(t, restarted, "validation must fail before any hook runs")
 	})
 
 	t.Run("exec hook calls ExecContainer", func(t *testing.T) {
@@ -607,4 +656,49 @@ func TestDedupeHooksByContainerWithExec(t *testing.T) {
 		result := dedupeHooksByContainer(hooks)
 		assert.Len(t, result, 1)
 	})
+}
+
+func TestValidatePostSyncHooks(t *testing.T) {
+	tests := []struct {
+		name    string
+		hooks   []PostSyncHook
+		wantErr string
+	}{
+		{name: "no hooks"},
+		{name: "omitted action", hooks: []PostSyncHook{{Container: "a"}}},
+		{name: "restart", hooks: []PostSyncHook{{Action: "restart", Container: "a"}}},
+		{name: "exec with command", hooks: []PostSyncHook{{Action: "exec", Container: "a", Command: []string{"true"}}}},
+		{
+			name:    "exec without command",
+			hooks:   []PostSyncHook{{Action: "exec", Container: "a"}},
+			wantErr: "requires a non-empty command",
+		},
+		{
+			name:    "typo action",
+			hooks:   []PostSyncHook{{Action: "restart", Container: "a"}, {Action: "restat", Container: "b"}},
+			wantErr: `post_sync_hooks[1]: unsupported action "restat"`,
+		},
+		{
+			name:    "case differs",
+			hooks:   []PostSyncHook{{Action: "Restart", Container: "a"}},
+			wantErr: `unsupported action "Restart"`,
+		},
+		{
+			name:    "whitespace only",
+			hooks:   []PostSyncHook{{Action: " ", Container: "a"}},
+			wantErr: `unsupported action " "`,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := ValidatePostSyncHooks(tt.hooks)
+			if tt.wantErr == "" {
+				assert.NoError(t, err)
+				return
+			}
+			require.ErrorIs(t, err, ErrInvalidPostSyncHooks)
+			assert.Contains(t, err.Error(), tt.wantErr)
+		})
+	}
 }
