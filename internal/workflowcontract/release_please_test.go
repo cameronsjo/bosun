@@ -107,6 +107,32 @@ func TestReleasePleaseWorkflowContractRejectsUnsafeMutations(t *testing.T) {
 			replacement: "          TAG_NAME: ${{ needs.release-please.outputs.tag_name }}",
 			expected:    "version extraction must use the resolved tag",
 		},
+		{
+			name: "latest image tag is unconditional",
+			old: "            if [[ \"$publish_latest\" == \"true\" ]]; then\n" +
+				"              echo \"ghcr.io/cameronsjo/bosun:latest\"\n" +
+				"            fi\n",
+			replacement: "            echo \"ghcr.io/cameronsjo/bosun:latest\"\n",
+			expected:    "must emit the latest tag exactly once, inside a conditional",
+		},
+		{
+			name:        "latest image tag added beside the gated one",
+			old:         "            echo \"ghcr.io/cameronsjo/bosun:${VERSION}\"\n",
+			replacement: "            echo \"ghcr.io/cameronsjo/bosun:${VERSION}\"\n            echo \"ghcr.io/cameronsjo/bosun:latest\"\n",
+			expected:    "must emit the latest tag exactly once, inside a conditional",
+		},
+		{
+			name:        "image push bypasses computed tags",
+			old:         "          tags: ${{ steps.docker-tags.outputs.tags }}",
+			replacement: "          tags: |\n            ${{ steps.docker-tags.outputs.tags }}\n            ghcr.io/cameronsjo/bosun:latest",
+			expected:    "must use only the computed docker-tags output",
+		},
+		{
+			name:        "image tags bypass resolved tag",
+			old:         "          TAG_NAME: ${{ needs.resolve-release-tag.outputs.tag_name }}\n          EVENT_NAME: ${{ github.event_name }}",
+			replacement: "          TAG_NAME: ${{ needs.release-please.outputs.tag_name }}\n          EVENT_NAME: ${{ github.event_name }}",
+			expected:    "must receive the event name and resolved tag",
+		},
 	}
 
 	for _, tt := range tests {
