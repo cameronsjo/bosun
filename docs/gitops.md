@@ -126,7 +126,7 @@ Enable periodic reconciliation with `--poll-interval`:
 bosun daemon --poll-interval 3600  # Check every hour
 ```
 
-Set to `0` to disable polling (webhook-only mode).
+Set to `0` to disable polling (webhook-only mode). `BOSUN_POLL_INTERVAL=0` does the same (an explicit `0` is honored, not treated as unset); the value is bare seconds or a Go duration such as `90s`, and a negative or invalid value warns and keeps the 1h default.
 
 ### Concurrency
 
@@ -326,7 +326,7 @@ Drift detection compares **declared state** (services defined in rendered compos
 
 | Type | Severity | Condition |
 |------|----------|-----------|
-| `missing` | Critical | Service not running, or running but state is not `running` (e.g., exited) |
+| `missing` | Critical | The service's observed container is not running or restarting (e.g., exited); see [Container Matching](#container-matching) for which container that is |
 | `unhealthy` | Critical | Service running but Docker health check reports `unhealthy` |
 | `image_mismatch` | Warning | Running image tag differs from declared (e.g., `nginx:1.24` vs `nginx:1.25`) |
 
@@ -338,6 +338,8 @@ Containers are matched to declared services using Docker Compose v2 labels:
 - `com.docker.compose.service` — the service name within the project
 
 Labels are preferred because they are authoritative and unambiguous. For containers without labels, a name-based fallback parses the `<project>-<service>-<replica>` convention.
+
+A service can match several containers (replicas, a stopped leftover). Bosun observes one per service for drift, the skip check, and the post-deploy health poll: a running or restarting container wins over a stopped one, then the oldest container, then the smallest container ID. Health and a crash-looping replica's restarting/running alternation never change the pick, so a stopped leftover beside a running replica is not reported as `missing`. An unhealthy replica that is not the selected one is not reported ([#853](https://github.com/cameronsjo/bosun/issues/853)). The restart breaker does not use this pick; it watches every running or restarting container of the service (see [Restart Circuit Breaker](#restart-circuit-breaker)).
 
 ### Image Comparison
 
@@ -363,7 +365,7 @@ Set `BOSUN_DRIFT_INTERVAL=0` to disable periodic drift checks.
 
 #### Restart Circuit Breaker
 
-The restart circuit breaker samples container identity and restart counts during each local target's drift check, reusing that check's container listing; every candidate is re-inspected before it is evaluated, and a container created after the listing is evaluated on the next drift check. Once restart counts begin increasing, Bosun preserves the earliest unresolved baseline until a clean sample observes no new restarts, so sustained slow loops still accumulate toward `BOSUN_RESTART_THRESHOLD` even when checks are farther apart than `BOSUN_RESTART_WINDOW`. A deploy can recreate a container and reset Docker's restart count; Bosun treats the changed identity as recreation, keeps an existing trip active, and resolves it only after the same container identity has no additional restarts across the next drift-check interval. Missing containers retain the trip but restart the stability grace when they return; transient inspect failures preserve the last persisted observation and cannot count as recovery. The breaker stops containers only within the effective Compose project for the target being checked. Each candidate must carry Compose labels naming that project and its service; a container matched only by a `<project>-` name prefix is never stopped. A named local target without `project_name` uses the existing `compose` fallback, and because any stack started from a directory named `compose` gets that name, the breaker then also requires the container's `com.docker.compose.project.working_dir` label to be the target's `<local appdata>/compose` directory (symlinks on either path are resolved before comparing); a trip stops the container by the ID that was inspected, not by name; an implicit default target with no project name fails closed before inspection or stopping and preserves its restart tracking. When the breaker is enabled in that unresolved implicit-default condition, daemon startup emits one warning and `bosun doctor` reports the same condition; set `project_name` on the implicit default target (a target named `default` in `bosun.yaml`) or in `BOSUN_TARGETS` to restore protection from startup. A root-level `project_name` in `bosun.yaml` scopes the breaker only after a reconcile loads it from the repository; until then the breaker stops nothing, and startup and `bosun doctor` still warn and say why. Multiple targets keep independent project scopes and state files. Keep `BOSUN_DRIFT_INTERVAL` at or below `BOSUN_RESTART_WINDOW` for timely detection; daemon configuration and `bosun doctor` warn when the sampling interval is longer.
+The restart circuit breaker samples container identity and restart counts during each local target's drift check, reusing that check's container listing; every candidate is re-inspected before it is evaluated, and a container created after the listing is evaluated on the next drift check. A service with several replicas has every running or restarting container evaluated, each with its own baseline keyed by container ID, and each one that reaches the threshold is stopped; a container the breaker stopped stays tripped, with no resolved alert, while a sibling runs, and resolves only after that container, or the container that replaces it, runs stably. Once restart counts begin increasing, Bosun preserves the earliest unresolved baseline until a clean sample observes no new restarts, so sustained slow loops still accumulate toward `BOSUN_RESTART_THRESHOLD` even when checks are farther apart than `BOSUN_RESTART_WINDOW`. A deploy can recreate a container and reset Docker's restart count; Bosun treats the changed identity as recreation, keeps an existing trip active, and resolves it only after the same container identity has no additional restarts across the next drift-check interval. A tripped container that is stopped (including one the breaker stopped) or that was not observed in a sample retains the trip and restarts the stability grace when it runs again; a tripped container that no longer exists, and that no container with the same Compose container number replaced, clears its entry without a resolved alert and is logged at info level, so the next deploy starts from a fresh baseline; a service is reported resolved only when none of its containers is still tripped, and it is reported once: when the last tripped container recovers, or, when the last one instead goes away and clears quietly, if another container of the service recovered after the trip alert (remembered across drift checks as `recovered_since_alert` in the state file, and reset when the service trips again), while clearing every tripped container with no recovery reports nothing; transient inspect failures preserve the last persisted observation and cannot count as recovery. The breaker stops containers only within the effective Compose project for the target being checked. Each candidate must carry Compose labels naming that project and its service; a container matched only by a `<project>-` name prefix is never stopped. A named local target without `project_name` uses the existing `compose` fallback, and because any stack started from a directory named `compose` gets that name, the breaker then also requires the container's `com.docker.compose.project.working_dir` label to be the target's `<local appdata>/compose` directory (symlinks on either path are resolved before comparing); a trip stops the container by the ID that was inspected, not by name; an implicit default target with no project name fails closed before inspection or stopping and preserves its restart tracking. When the breaker is enabled in that unresolved implicit-default condition, daemon startup emits one warning and `bosun doctor` reports the same condition; set `project_name` on the implicit default target (a target named `default` in `bosun.yaml`) or in `BOSUN_TARGETS` to restore protection from startup. A root-level `project_name` in `bosun.yaml` scopes the breaker only after a reconcile loads it from the repository; until then the breaker stops nothing, and startup and `bosun doctor` still warn and say why. Multiple targets keep independent project scopes and state files. Keep `BOSUN_DRIFT_INTERVAL` at or below `BOSUN_RESTART_WINDOW` for timely detection; daemon configuration and `bosun doctor` warn when the sampling interval is longer.
 
 #### Drift Self-Heal Breaker
 
@@ -437,7 +439,7 @@ Status values: `clean` (no drift), `drifted` (items detected), `unknown` (no dep
 | `BOSUN_SSH_KEY` | No | conventional SSH paths | Private key fallback for SSH Git URLs; the SSH agent takes precedence |
 | `REPO_DIR` | No | `/app/repo` | Local clone directory |
 | `STAGING_DIR` | No | `/app/staging` | Secret-bearing rendered staging and single-slot failure evidence directory |
-| `BACKUP_DIR` | No | `/app/backups` | Configuration backups |
+| `BACKUP_DIR` | No | `/app/backups` | Configuration backups; named targets use `<dir>/<target>` |
 | `LOG_DIR` | No | `/app/logs` | Log files directory |
 | `LOCAL_APPDATA` | No | `/mnt/appdata` | Local appdata path |
 | `REMOTE_APPDATA` | No | `/mnt/user/appdata` | Remote appdata path |
@@ -452,7 +454,7 @@ Status values: `clean` (no drift), `drifted` (items detected), `unknown` (no dep
 | `BOSUN_RESTART_WINDOW` | No | `10m` | Restart observation window; keep at least as long as the drift interval |
 | `BOSUN_DRIFT_ALERT_COOLDOWN` | No | `1h` | Cooldown between repeated drift alerts per item |
 | `BOSUN_DRIFT_ALERT_DEBOUNCE` | No | `0` | Debounce window before first drift alert (0 = disabled) |
-| `BOSUN_DRIFT_RESOLVE_ALERTS` | No | `true` | Send "drift resolved" notifications |
+| `BOSUN_DRIFT_RESOLVE_ALERTS` | No | `true` | Send "drift resolved" notifications. A resolved item is always retired from the alerted state, whether or not a notification is sent |
 | `BOSUN_HEALTH_GATE_TIMEOUT` | No | `60s` | Health gate polling timeout (`0` disables the gate) |
 
 Private HTTPS repositories use `BOSUN_GIT_USERNAME` and `BOSUN_GIT_TOKEN` as
@@ -499,7 +501,7 @@ Both SSH channels resolve configured trust files in this order:
 2. `/config/known_hosts` (container convention)
 
 Git fails closed before network access when neither candidate exists or the
-selected file is malformed. Remote `ssh` and `scp` operations use
+selected file is malformed. Remote `ssh` operations use
 `StrictHostKeyChecking=yes` with the selected file; when no configured file
 exists, they leave OpenSSH's normal trust stores available but refuse an
 unpinned host. Bosun never uses `accept-new` as an implicit trust decision.
@@ -605,7 +607,22 @@ The system checks for age keys in this order:
 2. `SOPS_AGE_KEY_FILE` environment variable (path to key file)
 3. Default location: `~/.config/sops/age/keys.txt`
 
-`SOPS_AGE_KEY` retains precedence over file settings. When Bosun resolves a
+`SOPS_AGE_KEY` retains precedence over file settings, and Bosun checks its
+content with the rules SOPS applies to that variable: lines that are empty or
+start with `#` are skipped, other lines are split on whitespace, and every word
+must be one Age identity (several keys may share a line). A value SOPS would
+reject fails startup with an error naming `SOPS_AGE_KEY`, even when a valid key
+file is also configured. A value that holds no identity (blank, or comment lines
+only) is treated as unset, so the file sources below are checked, as SOPS does.
+A passphrase-encrypted identity (a value starting with `age-encryption` or
+`-----BEGIN AGE`) is read the way SOPS reads it before asking for the
+passphrase: armored text through the age armor decoder, at most 16 MiB. A value
+that fails that read, such as malformed armor, fails startup. A well-formed one
+cannot be checked further without its passphrase, so Bosun accepts it and logs
+a warning, because a headless daemon cannot prompt for the passphrase.
+Neither the value nor the parse error is ever logged or returned.
+
+When Bosun resolves a
 file path, it requires a regular, non-empty file containing at least one
 parseable Age identity before decryption begins. Missing, directory, empty,
 and malformed paths fail with the configured path and setup guidance. For
@@ -806,7 +823,7 @@ aside restores that original target and removes the unpublished temp tree.
 
 ### Remote Deployment
 
-Uses tar-over-SSH for efficient file transfer:
+Uses tar-over-SSH for directories and an SSH stream for individual files:
 
 ```
 Staging                    Target
@@ -816,6 +833,8 @@ staging/unraid/appdata/ -> root@host:/mnt/user/appdata/
 The remote deployment creates a tar archive locally, streams it over SSH, and extracts it into a temp directory on the remote host. This avoids requiring rsync on the remote system.
 
 The staged tree is then promoted with a **retain-old rename-swap**: the live target directory is moved aside to `<target>.bosun-old.<timestamp>` (never deleted first), the new tree is moved into place, and the retained copy is removed only after the swap succeeds. If the move-in fails, the swap restores the retained copy. An interrupted deploy therefore always retains at least one complete tree — the old or the new. A crash between the move-aside and the move-in can leave the target *path* temporarily absent (the old tree stays intact at its `.bosun-old.<timestamp>` sibling) until the next deploy self-heals it by promoting the newest retained copy; orphaned copies are cleaned up at the same time. On Unraid's `/mnt/user` FUSE mount the swap is safe (retain-old) rather than kernel-atomic, and a settle delay follows the move so writes propagate before `docker compose up` reads them.
+
+Individual files (for example `appdata/authelia/configuration.yml`) are streamed over SSH; `scp` is not used. Each attempt creates a private `.deploy-tmp-<random>` directory beside the target with an exclusive `mkdir` under umask 077, streams the file into it, checks its SHA-256 against the local file, sets the source file's permission bits masked by the remote umask, and moves it over the target. A truncated transfer fails the hash check and leaves the existing file untouched. Every remote path reaches the remote shell as one quoted word. Cleanup removes only a staging directory the same attempt created, so an entry already at that name fails the attempt and is never written through or deleted. The remote host needs POSIX `sh`, `cat`, `chmod`, `mv`, `mkdir`, `rmdir`, and `sha256sum`. The optional Compose Manager mirror under `/boot/config` is on the FAT-formatted Unraid flash, which cannot store permission bits; a failed mode change there is logged and tolerated.
 
 ### Deployed Paths
 
@@ -861,7 +880,7 @@ SSH and file sync operations retry on transient errors with exponential backoff:
 - Temporary failure
 - Broken pipe, connection closed, closed by remote host, server not responding
 
-**Not retried**: a failure reported by the remote command itself (any exit status other than SSH's own 255, for example a full disk or a permission error) fails on the first attempt, because re-sending the payload cannot fix it. A refused host key or a failed login also fails on the first attempt, even when ssh or scp follows it with a transport message such as `Connection closed`; a refused host key comes back with guidance on pinning the key. A connection that the server closes before authentication (for example a TCP-wrapper or `MaxStartups` refusal) is treated as transient and retried, so such a permanent server-side refusal costs the full retry budget before it fails. Two transfer failures are the exception and are retried with a fresh staging directory: a checksum mismatch on the received payload, and a transfer whose ssh client ended without an exit status. A deploy target with no parent directory (`/`, `.`, an empty path, or `..`) is rejected before any SSH command runs; a trailing slash on the target is ignored.
+**Not retried**: a failure reported by the remote command itself (any exit status other than SSH's own 255, for example a full disk or a permission error) fails on the first attempt, because re-sending the payload cannot fix it. A refused host key or a failed login also fails on the first attempt, even when ssh follows it with a transport message such as `Connection closed`; a refused host key comes back with guidance on pinning the key. A connection that the server closes before authentication (for example a TCP-wrapper or `MaxStartups` refusal) is treated as transient and retried, so such a permanent server-side refusal costs the full retry budget before it fails. Two transfer failures are the exception and are retried with a fresh staging directory: a checksum mismatch on the received payload, and a transfer whose ssh client ended without an exit status. A deploy target with no parent directory (`/`, `.`, an empty path, or `..`) is rejected before any SSH command runs; a trailing slash on the target is ignored.
 
 ## Locking
 
@@ -907,6 +926,51 @@ backups/
     configs.tar.gz
 ```
 
+In a multi-target deployment each named target gets its own directory, so one
+target never selects, prunes, or archives another's backups. The implicit and
+lone `default` target keep the layout above.
+
+```
+backups/
+  unraid/
+    backup-20240115-143022/
+      configs.tar.gz
+  pi/
+    backup-20240115-143105/
+      configs.tar.gz
+```
+
+The archive of a named target excludes the shared `backups/` root, so a
+full-appdata fallback never contains a sibling's backups.
+
+**Upgrading a multi-target deployment.** Backups an earlier release wrote
+directly under `backups/` (`backups/backup-YYYYMMDD-HHMMSS/`) are not used,
+counted, or pruned by named targets, because their owner is unknown. Each
+reconcile logs one warning while any remain, so expect it until you remove
+them. A named target's first failed backup after the upgrade aborts its deploy,
+because its new directory holds no verified anchor.
+
+Named targets live in subdirectories of `backups/`, and a target may be named
+`backup-pi`, so do not remove `backups/backup-*` with a bare glob. Once every
+target has a fresh verified backup, list only the legacy backups, directories
+that match the timestamp name and hold `configs.tar.gz` directly:
+
+```bash
+find /app/backups -mindepth 1 -maxdepth 1 -type d -name 'backup-[0-9]*-[0-9]*' -exec test -f {}/configs.tar.gz \; -print
+```
+
+When the list holds only backups you no longer need, delete exactly those:
+
+```bash
+find /app/backups -mindepth 1 -maxdepth 1 -type d -name 'backup-[0-9]*-[0-9]*' -exec test -f {}/configs.tar.gz \; -exec rm -r {} \;
+```
+
+A target cannot be named like a backup directory (`backup-YYYYMMDD-HHMMSS`);
+Bosun rejects that name.
+
+`bosun restore` reads `BACKUP_DIR`; for a named target point it at that
+target's directory, for example `BACKUP_DIR=/app/backups/unraid bosun restore --list`.
+
 ### Backed Up Paths
 
 During normal rendered-target enumeration, Bosun backs up regular staging files
@@ -927,10 +991,10 @@ After creation, backups are verified:
 
 1. Archive file exists
 2. Archive is non-empty
-3. Archive is listable with `tar -tzf`
-4. Archive contains at least one entry
-5. Every member can be decompressed and read to EOF under the caller deadline
-   and the total 10 GiB verification bound
+3. Bosun reads the archive in one in-process gzip and tar pass, with no `tar`
+   subprocess: it must contain at least one entry, and every member must
+   decompress and read to EOF under the caller deadline and the total 10 GiB
+   verification bound
 
 ### Rollback Archive Admission
 
