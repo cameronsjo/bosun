@@ -23,22 +23,37 @@ optional Command, and optional per-hook Delay.
 
 ### Requirement: Post-Sync Hook Action Validation
 
-An omitted Action SHALL mean restart. An exec hook with an empty or absent
-Command SHALL be rejected before deployment. Any Action other than omitted,
-restart, or exec SHALL be rejected by configuration validation before
-deployment, matched exactly and case-sensitively, so a typo fails config load,
-startup, and repository reload instead of being skipped at execution time.
+An omitted or explicitly empty Action SHALL mean restart. An exec hook with an
+empty or absent Command SHALL be rejected before deployment. Any other Action
+than empty, restart, or exec SHALL be rejected by configuration validation
+before deployment, matched exactly and case-sensitively, so a typo fails config
+load, startup, and repository reload instead of being skipped at execution time.
 
-#### Scenario: Unsupported hook action rejected at load
+#### Scenario: Unsupported hook action rejected at config load
 
-- **WHEN** a root or per-target hook has an action other than omitted, restart, or exec, such as restat
-- **THEN** configuration validation fails before deployment with an error naming the hook and the action
-- **AND** a repository reload carrying that hook aborts the reconcile
+- **WHEN** a root or per-target hook in bosun.yaml has an action other than empty, restart, or exec, such as restat
+- **THEN** loading the project configuration fails with an error naming the hook and the action
 - **AND** the invalid hook is not silently skipped at execution time
 
-#### Scenario: Omitted action restarts
+#### Scenario: Unsupported hook action stops CLI startup
 
-- **WHEN** a hook omits its action
+- **WHEN** `bosun reconcile` starts with a project configuration holding a hook with an unsupported action
+- **THEN** the command fails before any sync or deployment
+
+#### Scenario: Unsupported hook action stops daemon startup
+
+- **WHEN** the daemon starts with a hook with an unsupported action from bosun.yaml, BOSUN_POST_SYNC_HOOKS, or a BOSUN_TARGETS target
+- **THEN** daemon configuration validation fails before the daemon serves or reconciles
+
+#### Scenario: Unsupported hook action in a repository reload aborts the reconcile
+
+- **WHEN** a reconcile reloads the repository's bosun.yaml and a root or target hook has an unsupported action
+- **THEN** the reconcile fails before deployment
+- **AND** no hook runs
+
+#### Scenario: Omitted or empty action restarts
+
+- **WHEN** a hook omits its action or sets it to an empty string
 - **THEN** configuration validation accepts it
 - **AND** the hook restarts its container when it fires
 
