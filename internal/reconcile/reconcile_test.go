@@ -176,6 +176,27 @@ func TestReconcilerRun_InvalidReloadedPostSyncHooksFailBeforeDeploy(t *testing.T
 	assert.Contains(t, err.Error(), "invalid reloaded project configuration")
 }
 
+func TestReconcilerRun_UnknownReloadedHookActionFailsBeforeDeploy(t *testing.T) {
+	tmpDir := t.TempDir()
+	cfg := DefaultConfig()
+	cfg.LockFile = privateLockPath(t, tmpDir, "reconcile.lock")
+	cfg.ConfigReloader = func(string) (*ReloadedConfig, error) {
+		return &ReloadedConfig{PostSyncHooks: []PostSyncHook{{Action: "restat", Container: "nginx"}}}, nil
+	}
+	r := NewReconciler(cfg, WithGitOperations(&mockGitOps{
+		syncChanged: true,
+		syncBefore:  "aaa111",
+		syncAfter:   "bbb222",
+	}))
+
+	err := r.Run(context.Background())
+
+	require.Error(t, err)
+	assert.ErrorIs(t, err, ErrInvalidPostSyncHooks)
+	assert.Contains(t, err.Error(), "invalid reloaded project configuration")
+	assert.Contains(t, err.Error(), `unsupported action "restat"`)
+}
+
 // TestReconcilerRun_CreatesMissingLockDir proves Run() creates the lock file's
 // parent directory when it doesn't exist yet (e.g. a fresh install where
 // /var/run/bosun hasn't been created), instead of acquireLock's OpenFile

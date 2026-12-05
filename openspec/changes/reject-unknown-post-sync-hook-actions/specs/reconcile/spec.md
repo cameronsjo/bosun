@@ -100,8 +100,9 @@ For local direct evidence, the evaluated set SHALL include both written and
 deleted paths. Glob matching SHALL honor the complete recursive pattern,
 including suffixes after **. Matching hooks SHALL be deduplicated by effective
 action: restart hooks are unique per container, and exec hooks are unique per
-container and command, so a container SHALL NOT restart more than once per
-deployment.
+container and command. Thus multiple matching patterns SHALL NOT restart the
+same container more than once per deployment, while distinct actions or exec
+commands MAY each run.
 
 #### Scenario: Deletion-only commit fires the hook
 
