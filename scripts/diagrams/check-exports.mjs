@@ -7,7 +7,7 @@
 //     longer matches the live source and this check goes red.
 //  2. Active content — the exported SVGs are inlined into the Pages site via
 //     set:html, so they must carry no script, event handlers, foreignObject,
-//     non-fragment href, or javascript: URL. The hash gate cannot see this: a
+//     href (fragment links included), or javascript: URL. The hash gate cannot see this: a
 //     hand-edited SVG keeps its embedded hash valid.
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
@@ -22,15 +22,17 @@ const diagramsDir = join(here, "..", "..", "docs", "diagrams");
 // set:html, so an SVG carrying script, event handlers, foreignObject, or
 // external references must never pass — the staleness hash alone cannot see
 // a hand-edited SVG (security review I-1, PR #616). The href check is
-// quote-agnostic; url() catches CSS external references beyond @import.
+// quote-agnostic and rejects every href, fragment links included: the exports
+// carry none. url() catches CSS external references beyond @import, and the
+// @import check needs no whitespace (`@import"//x"` is valid CSS).
 const ACTIVE_CONTENT = [
   [/<script/i, "script element"],
   [/[\s/]on[a-z]+\s*=/i, "event-handler attribute"],
   [/<foreignObject/i, "foreignObject element"],
-  [/(?:xlink:)?href\s*=\s*['"]?(?!#)\S/i, "non-fragment href"],
+  [/(?:xlink:)?href\s*=\s*['"]?(?!#)\S/i, "href attribute"],
   [/javascript:/i, "javascript: URL"],
   [/url\(\s*['"]?\s*(?:https?:)?\/\//i, "external url() reference"],
-  [/@import\s+['"]\s*(?:https?:)?\/\//i, "external @import reference"],
+  [/@import\s*(?:url\(\s*)?['"]?\s*(?:https?:)?\/\//i, "external @import reference"],
 ];
 
 // The one sanctioned external reference: the export contract's Google Fonts

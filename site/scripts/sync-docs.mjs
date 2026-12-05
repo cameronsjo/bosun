@@ -96,7 +96,7 @@ const SVG_ACTIVE_CONTENT = [
   [/<script/i, 'script element'],
   [/[\s/]on[a-z]+\s*=/i, 'event-handler attribute'],
   [/<foreignObject/i, 'foreignObject element'],
-  [/(?:xlink:)?href\s*=\s*['"]?(?!#)\S/i, 'non-fragment href'],
+  [/(?:xlink:)?href\s*=\s*['"]?(?!#)\S/i, 'href attribute'],
   [/javascript:/i, 'javascript: URL'],
   [/@import|url\(\s*['"]?\s*(?:https?:)?\/\//i, 'external reference'],
 ];
