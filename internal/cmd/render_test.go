@@ -4,7 +4,9 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/cameronsjo/bosun/internal/reconcile"
@@ -374,6 +376,16 @@ func TestResolveRenderTemplates_ErrorsOnMissingExplicitFile(t *testing.T) {
 		_, err := resolveRenderTemplates([]string{existing, filepath.Join(tmpDir, "missing.yml.tmpl")})
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "template not found")
+	})
+
+	t.Run("stat failure other than not-exist keeps its cause", func(t *testing.T) {
+		if runtime.GOOS == "windows" {
+			t.Skip("ENOTDIR from a path through a regular file is a Unix behavior")
+		}
+		_, err := resolveRenderTemplates([]string{filepath.Join(existing, "child.yml.tmpl")})
+		require.Error(t, err)
+		assert.NotContains(t, err.Error(), "template not found")
+		assert.ErrorIs(t, err, syscall.ENOTDIR)
 	})
 
 	t.Run("unmatched glob pattern returns error", func(t *testing.T) {

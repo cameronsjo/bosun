@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -111,16 +112,16 @@ func runRender(cmd *cobra.Command, args []string) {
 	includeDir := mustRenderTemplateIncludeDir()
 
 	// Render each template
-	errors := 0
+	failed := 0
 	for _, tmplPath := range templates {
 		if err := renderTemplate(ctx, tmplPath, secrets, renderOutput, includeDir); err != nil {
 			ui.Error("%s: %v", tmplPath, err)
-			errors++
+			failed++
 		}
 	}
 
-	if errors > 0 {
-		_, _ = ui.Red.Printf("\n✗ %d template(s) failed\n", errors)
+	if failed > 0 {
+		_, _ = ui.Red.Printf("\n✗ %d template(s) failed\n", failed)
 		os.Exit(1)
 	}
 	_, _ = ui.Green.Printf("\n✓ All templates rendered successfully\n")
@@ -231,7 +232,10 @@ func resolveRenderTemplates(args []string) ([]string, error) {
 			continue
 		}
 		if !strings.ContainsAny(arg, "*?[") {
-			return nil, fmt.Errorf("template not found: %s", arg)
+			if errors.Is(err, fs.ErrNotExist) {
+				return nil, fmt.Errorf("template not found: %s", arg)
+			}
+			return nil, fmt.Errorf("template %s: %w", arg, err)
 		}
 		matches, globErr := filepath.Glob(arg)
 		if globErr != nil {

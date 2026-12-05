@@ -745,6 +745,45 @@ func TestRunDrift_TargetFlag(t *testing.T) {
 		assert.NotContains(t, commandOutput, "Usage:")
 	})
 
+	t.Run("path_traversal_target_rejected", func(t *testing.T) {
+		for _, bad := range []string{"../escape", "/../../tmp/pwn", "foo/bar", "foo\\bar"} {
+			saveDriftFlags(t)
+			tmpDir := evalSymlinks(t, t.TempDir())
+			driftStateFile = filepath.Join(tmpDir, reconcile.DefaultStateFile)
+			driftTarget = bad
+			driftJSON = false
+			driftLive = false
+			t.Setenv("BOSUN_TARGETS", "")
+
+			err := runDrift(nil, nil)
+			require.Error(t, err, "expected target %q to be rejected", bad)
+			assert.Contains(t, err.Error(), "invalid target name")
+		}
+	})
+
+	t.Run("path_traversal_target_returns_JSON_error", func(t *testing.T) {
+		saveDriftFlags(t)
+		tmpDir := evalSymlinks(t, t.TempDir())
+		driftStateFile = filepath.Join(tmpDir, reconcile.DefaultStateFile)
+		driftTarget = "../escape"
+		driftJSON = true
+		driftLive = false
+		t.Setenv("BOSUN_TARGETS", "")
+
+		var runErr error
+		output := captureStdout(t, func() {
+			runErr = runDrift(nil, nil)
+		})
+		require.Error(t, runErr)
+		assert.Contains(t, runErr.Error(), "invalid target name")
+
+		var result driftJSONOutput
+		require.NoError(t, json.Unmarshal([]byte(output), &result))
+		assert.Equal(t, "unknown", result.Status)
+		assert.Contains(t, result.Error, "invalid target name")
+		assert.Empty(t, result.DeployedCommit)
+	})
+
 	t.Run("no_deployment_returns_JSON_error", func(t *testing.T) {
 		saveDriftFlags(t)
 		tmpDir := evalSymlinks(t, t.TempDir())
