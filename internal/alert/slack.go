@@ -120,6 +120,7 @@ func (s *SlackProvider) Send(ctx context.Context, alert *Alert) error {
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, s.webhookURL, bytes.NewReader(body))
 	if err != nil {
+		err = redactURLError(err)
 		logger.Error().
 			Err(err).
 			Msg("Failed to send Slack alert. Error: failed to create HTTP request")
@@ -129,6 +130,7 @@ func (s *SlackProvider) Send(ctx context.Context, alert *Alert) error {
 
 	resp, err := s.client.Do(req)
 	if err != nil {
+		err = redactURLError(err)
 		logger.Error().
 			Err(err).
 			Msg("Failed to send Slack alert. Error: HTTP request failed")

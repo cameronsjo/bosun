@@ -90,6 +90,7 @@ func (w *WebhookProvider) Send(ctx context.Context, alert *Alert) error {
 
 	req, err := http.NewRequestWithContext(ctx, w.config.Method, w.config.URL, bytes.NewReader(body))
 	if err != nil {
+		err = redactURLError(err)
 		logger.Error().
 			Err(err).
 			Msg("Failed to send webhook alert. Error: failed to create HTTP request")
@@ -104,6 +105,7 @@ func (w *WebhookProvider) Send(ctx context.Context, alert *Alert) error {
 
 	resp, err := w.client.Do(req)
 	if err != nil {
+		err = redactURLError(err)
 		logger.Error().
 			Err(err).
 			Msg("Failed to send webhook alert. Error: HTTP request failed")

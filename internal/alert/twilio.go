@@ -162,6 +162,7 @@ func (t *Twilio) sendSMS(ctx context.Context, toNumber, message string) error {
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, strings.NewReader(formData.Encode()))
 	if err != nil {
+		err = redactURLError(err)
 		logger.Error().
 			Err(err).
 			Msg("Failed to send SMS. Error: failed to create HTTP request")
@@ -173,6 +174,7 @@ func (t *Twilio) sendSMS(ctx context.Context, toNumber, message string) error {
 
 	resp, err := t.client.Do(req)
 	if err != nil {
+		err = redactURLError(err)
 		logger.Error().
 			Err(err).
 			Msg("Failed to send SMS. Error: HTTP request failed")
