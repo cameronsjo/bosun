@@ -250,6 +250,8 @@ bosun migrate helm --force     # Overwrite existing charts
 | `version` | `--provisions` / `--services` / `--stacks` | | Override the directories to scan |
 | `helm` | `--force` | `false` | Overwrite existing charts |
 
+`migrate version` writes a file only when the result is one YAML document with both `apiVersion` and `kind`. A leading `---` marker stays first with the header after it; a file with only one of the two keys gets only the missing one (an existing value is kept, an empty one is replaced in place). A file it cannot migrate into one valid manifest, such as one holding several YAML documents (a closing `---` after the body starts a second, empty document and counts), a flow-style top level, or a first line that is `---` followed by content, is reported as an error and left unchanged, in dry-run too. It processes every file, then exits non-zero if any reported an error.
+
 ---
 
 ## GitOps Commands
@@ -423,6 +425,18 @@ circuit-breaker decisions, but writes simulated state only to a temporary copy
 that is removed after validation. It never updates the daemon's configured
 state file.
 
+`validate` builds its configuration the way `bosun reconcile` does, from the same
+environment variables and `bosun.yaml`, so a configuration that `reconcile` refuses
+to start on is reported by `validate`: an invalid hook list, a missing age identity
+for the secrets files, targets that cannot be resolved, and a `BOSUN_TARGETS` that is
+not valid JSON (`reconcile` only warns about that one). The quick check changes
+nothing. `--full` is not read-only: it runs one dry run per target, decrypts secrets
+with your age key and renders into `STAGING_DIR`, leaving the rendered tree there at
+restricted permissions, as `reconcile --dry-run` does; it may delete a leftover
+staging tree it cannot secure, and on a staging directory shared with the daemon it
+replaces the last staging evidence. It runs no pre-deploy or post-sync hooks, sends
+no alerts, and ignores `FORCE`.
+
 ### `bosun breaker`
 
 View and manage the deploy circuit breaker, which stops retrying after 3
@@ -478,7 +492,9 @@ bosun upgrade traefik --dynamic ./traefik/conf.d     # Specify dynamic config di
 | `--compose` | Path to compose file containing Traefik service |
 | `--dynamic` | Path to Traefik dynamic config directory |
 
-**6 checks:** HTTPS redirect, exposedByDefault, defaultRule, security headers, compression, ACME resolver. Additive only — never removes existing config. Template files (`.tmpl`) get display-only output.
+**6 checks:** HTTPS redirect, exposedByDefault, defaultRule, security headers, compression, ACME resolver. A recommended flag already present with another value is replaced in place (no duplicate); other flags, and the rest of the dynamic config (routers, services, TLS, other middlewares, comments), are kept. An unparseable dynamic config file is never overwritten. The Traefik service is found by image or by name, so it need not be called `traefik`. Template files (`.tmpl`) get display-only output.
+
+**Exit status:** non-zero when the compose file is missing or has no Traefik service, when a prompt is needed but stdin is not a terminal (use `--yes` or `--dry-run`), or when a fix cannot be applied, including middleware fixes when no dynamic config directory was found (pass one with `--dynamic`). The dynamic config file is written back with two-space indentation.
 
 ---
 
@@ -490,6 +506,8 @@ bosun upgrade traefik --dynamic ./traefik/conf.d     # Specify dynamic config di
 bosun radio test               # Test webhook endpoint (GET /health)
 bosun radio status             # Check Tailscale/tunnel connectivity, peers, network info
 ```
+
+For a Cloudflare tunnel, `radio status` uses `tunnel_name`, `hostname` and `health_endpoint` from the `tunnel:` section of `bosun.yaml`.
 
 ---
 
@@ -593,6 +611,8 @@ Show configured alert providers (Discord, SendGrid, Twilio) with masked credenti
 bosun alert status
 ```
 
+Without a project config it reads the environment alone, with the daemon's names and defaults: `BOSUN_` variables first, then the legacy ones, including sender and recipient settings, and `Alert on failure` and `Alert on recovery` default to yes.
+
 ### `bosun alert test`
 
 Send a test alert to configured providers.
@@ -610,6 +630,8 @@ bosun alert test -s error              # Set severity (info/warning/error)
 | `-m`, `--message` | Custom test message |
 | `-s`, `--severity` | Alert severity (info, warning, error) |
 
+Without a project config it falls back to the environment alone, resolved like `bosun alert status`: `BOSUN_` variables first, then the legacy ones, including the sender and recipient settings a SendGrid or Twilio test needs.
+
 ---
 
 ## Backup & Restore
@@ -621,13 +643,14 @@ Restore infrastructure configs from a backup created during reconciliation.
 ```bash
 bosun restore -l                        # List available backups
 bosun restore backup-20240115-143022    # Restore a specific backup
+BACKUP_DIR=/app/backups/unraid bosun restore -l   # A named target's backups
 ```
 
 | Flag | Description |
 |------|-------------|
 | `-l`, `--list` | List available backups |
 
-A backup name is required; there is no "restore latest" default. The name must be a `backup-*` directory shown by `--list`, and its `configs.tar.gz` must be a regular file inside the backup directory. Symlinked backup directories and archives are refused.
+A backup name is required; there is no "restore latest" default. The name must be a `backup-*` directory shown by `--list`, and its `configs.tar.gz` must be a regular file inside the backup directory. Symlinked backup directories and archives are refused. In a multi-target deployment each named target backs up under `<BACKUP_DIR>/<target>`, so set `BACKUP_DIR` to that directory to list or restore its backups; `restore` has no `--target` flag.
 
 After restoring, automatically runs `docker compose up -d` if a compose file is present.
 

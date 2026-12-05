@@ -70,6 +70,10 @@ type Config struct {
 	StagingDir string
 	// BackupDir is the directory for configuration backups.
 	BackupDir string
+	// BackupRoot is the shared parent of every named target's BackupDir. Set by
+	// ConfigForTarget for named targets; empty means BackupDir is the root. The
+	// archive excludes it so a target never archives a sibling's backups (#791).
+	BackupRoot string
 	// LogDir is the directory for log files.
 	LogDir string
 	// LockFile is the path to the reconciliation lock file.
@@ -690,7 +694,11 @@ func (r *Reconciler) Run(ctx context.Context) (runErr error) {
 	// from a previously failed deploy are still considered deploy-relevant.
 	// When there is no prior successful deploy, skip this check entirely —
 	// everything is deploy-relevant on first run.
-	if len(r.config.DeployPaths.Value) > 0 && changed && !r.config.Force && state.LastDeployedCommit != "" {
+	// A pending redeploy bypasses the check too: the failed deploy synced files
+	// that LastDeployedCommit does not describe, so a later commit that reverts
+	// its changes shows no deploy-relevant path while those files are still on
+	// disk. Skipping would clear the marker and strand them.
+	if len(r.config.DeployPaths.Value) > 0 && changed && !r.config.Force && !state.NeedsRedeploy && state.LastDeployedCommit != "" {
 		changedFiles, err := r.git.DiffFiles(ctx, state.LastDeployedCommit, after)
 		if err != nil {
 			if errors.Is(err, ErrCommitUnavailable) {
@@ -2193,6 +2201,12 @@ func (r *Reconciler) createBackup(ctx context.Context, secrets map[string]any, l
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
+	// Named targets back up under <root>/<name>; anything an earlier release left
+	// directly under the root is never used, so say so once per run (#791).
+	if r.config.BackupRoot != "" {
+		warnLegacySharedBackups(ctx, r.config.BackupRoot)
+	}
+
 	// Discover targets from staging to know what to back up.
 	stagingSubDir := filepath.Join(r.config.StagingDir, r.config.InfraSubDir)
 	targets, err := discoverDeployTargets(stagingSubDir, r.config.DeploySyncPaths.Value, r.config.DeploySyncExclude.Value)
@@ -2232,13 +2246,20 @@ func (r *Reconciler) createBackup(ctx context.Context, secrets map[string]any, l
 		}
 	}
 
+	// The archive excludes the shared root, not just this target's directory, so
+	// a full-appdata fallback never swallows a sibling target's backups (#791).
+	excludeRoot := r.config.BackupRoot
+	if excludeRoot == "" {
+		excludeRoot = r.config.BackupDir
+	}
+
 	if local {
 		logger.Debug().Int("path_count", len(paths)).Msg("Creating local backup")
-		backupName, err = r.deploy.Backup(ctx, r.config.BackupDir, paths)
+		backupName, err = r.deploy.backupExcluding(ctx, excludeRoot, r.config.BackupDir, paths)
 	} else {
 		host := r.getTargetHost(secrets)
 		logger.Debug().Str(log.FieldTarget, host).Int("path_count", len(paths)).Msg("Creating remote backup")
-		backupName, err = r.deploy.BackupRemote(ctx, host, r.config.BackupDir, paths)
+		backupName, err = r.deploy.backupRemoteExcluding(ctx, host, excludeRoot, r.config.BackupDir, paths)
 	}
 
 	if err != nil {
@@ -2680,7 +2701,7 @@ func (r *Reconciler) deployRemote(ctx context.Context, secrets map[string]any) (
 	// TargetHost is re-read from the watched repo after every pull, so a
 	// repo-push attacker controls it; an unvalidated value like
 	// `-oProxyCommand=<cmd>` would reach ssh as an option and execute on the
-	// daemon. Every other ssh/scp boundary validates first; this restores that
+	// daemon. Every other ssh boundary validates first; this restores that
 	// invariant for the whole deployRemote scope.
 	if err := validateHost(host); err != nil {
 		return nil, fmt.Errorf("invalid SSH host: %w", err)
@@ -2712,10 +2733,8 @@ func (r *Reconciler) deployRemote(ctx context.Context, secrets map[string]any) (
 				return nil, err
 			}
 		} else {
-			targetDir := path.Dir(dst)
-			if err := r.deploy.EnsureRemoteDir(ctx, host, targetDir); err != nil {
-				return nil, fmt.Errorf("ensure remote deploy directory %q: %w", targetDir, err)
-			}
+			// DeployRemoteFile ensures the parent directory itself and names it in
+			// the error, so no separate ssh round-trip is needed here.
 			if err := r.deploy.DeployRemoteFile(ctx, src, host, dst); err != nil {
 				return nil, err
 			}
@@ -2741,6 +2760,8 @@ func (r *Reconciler) deployRemote(ctx context.Context, secrets map[string]any) (
 
 	// Sync to Compose Manager (Unraid-specific, remote-only) only when compose is a deploy target.
 	// This is optional — failure is non-fatal because not all hosts have the Compose Manager plugin.
+	// The Unraid flash is FAT, so DeployRemoteFile tolerates and logs a failed
+	// mode change under composeManagerMirrorPrefix, and only there.
 	composeManagerDir := "/boot/config/plugins/compose.manager/projects/core"
 	if hasTarget(targets, "compose") {
 		ui.Info("  Syncing core compose to Compose Manager...")

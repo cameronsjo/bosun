@@ -47,7 +47,13 @@ Bosun uses [age](https://age-encryption.org/) as the encryption backend for SOPS
 2. `SOPS_AGE_KEY_FILE` environment variable (path to key file)
 3. Default: `~/.config/sops/age/keys.txt`
 
-Inline key content takes precedence. Resolved files must be regular,
+Inline key content takes precedence and is checked with the parsing rules SOPS
+applies to `SOPS_AGE_KEY`: a value SOPS would reject fails startup, while a
+blank or comment-only value counts as unset and falls through to the files.
+Bosun never logs, returns, or displays the inline value or its parse error,
+since either can carry key bytes; the error names only the variable. A
+passphrase-encrypted inline identity is accepted with a warning, because it
+cannot be checked without the passphrase. Resolved files must be regular,
 non-empty, and contain at least one parseable Age identity. Bosun rejects an
 invalid file before decryption and explains that Docker can create a directory
 when a file bind-mount source is missing. When secrets files are configured,
@@ -272,7 +278,7 @@ Bosun resolves SSH trust files in this order:
 2. `/config/known_hosts`
 
 Git authentication fails before network access when no candidate exists or the
-selected file is malformed. Remote `ssh` and `scp` operations use
+selected file is malformed. Remote `ssh` operations use
 `StrictHostKeyChecking=yes` with the selected file; without a configured file,
 OpenSSH's normal trust stores remain available for already-pinned hosts, while
 an unknown host is refused. Bosun does not use `accept-new` as an implicit
@@ -751,6 +757,23 @@ request headers and set a 32 KiB request-header parsing limit. These
 pre-handler limits reduce exposure to slow-header and oversized-header
 denial-of-service attacks without changing the existing per-operation
 `BOSUN_API_TIMEOUT` behavior.
+
+The TCP API's response write deadline is 30 seconds, and it starts when the
+request headers are read, so handler time counts against it. The three
+bearer-authenticated routes that run under `BOSUN_API_TIMEOUT` (container list,
+container logs, container restart) extend their own response deadline to their
+handler budget plus 5 seconds: `BOSUN_API_TIMEOUT` for list and logs, twice that
+for restart, never below the 30-second default and never above 10 minutes. Every
+other route, including the unauthenticated `/health`, keeps the 30-second
+deadline. A slow-reading authenticated client can therefore hold one of those
+three handlers for up to that long. The ceiling caps only the write deadline,
+not the handler's own context: with `BOSUN_API_TIMEOUT` above about 297 seconds
+(restart) or 595 seconds (list and logs), a response that is ready after the
+10-minute ceiling is cut off, as it was before the extension.
+
+On the TCP API and the Unix socket, idle keep-alive connections are bounded by
+the 10-second `ReadTimeout`, which `net/http` uses when `IdleTimeout` is unset.
+The webhook listener sets its own 60-second idle timeout.
 
 ### Unix socket publication and permissions
 

@@ -176,6 +176,27 @@ func TestReconcilerRun_InvalidReloadedPostSyncHooksFailBeforeDeploy(t *testing.T
 	assert.Contains(t, err.Error(), "invalid reloaded project configuration")
 }
 
+func TestReconcilerRun_UnknownReloadedHookActionFailsBeforeDeploy(t *testing.T) {
+	tmpDir := t.TempDir()
+	cfg := DefaultConfig()
+	cfg.LockFile = privateLockPath(t, tmpDir, "reconcile.lock")
+	cfg.ConfigReloader = func(string) (*ReloadedConfig, error) {
+		return &ReloadedConfig{PostSyncHooks: []PostSyncHook{{Action: "restat", Container: "nginx"}}}, nil
+	}
+	r := NewReconciler(cfg, WithGitOperations(&mockGitOps{
+		syncChanged: true,
+		syncBefore:  "aaa111",
+		syncAfter:   "bbb222",
+	}))
+
+	err := r.Run(context.Background())
+
+	require.Error(t, err)
+	assert.ErrorIs(t, err, ErrInvalidPostSyncHooks)
+	assert.Contains(t, err.Error(), "invalid reloaded project configuration")
+	assert.Contains(t, err.Error(), `unsupported action "restat"`)
+}
+
 // TestReconcilerRun_CreatesMissingLockDir proves Run() creates the lock file's
 // parent directory when it doesn't exist yet (e.g. a fresh install where
 // /var/run/bosun hasn't been created), instead of acquireLock's OpenFile
@@ -1139,11 +1160,12 @@ func TestRun_DeployPathsSkip(t *testing.T) {
 			},
 		},
 		{
-			name: "stale redeploy and failure state",
+			// A pending redeploy is covered by
+			// TestRun_DeployPathsNeedsRedeployForcesPipeline: it bypasses this gate.
+			name: "stale failure state",
 			seedState: &DeployState{
 				LastDeployedCommit:  "aaa111",
 				DeployCount:         7,
-				NeedsRedeploy:       true,
 				LastAttemptedCommit: "bbb222",
 				AttemptCount:        MaxAttempts,
 				LastAlertedAttempt:  MaxAttempts,
@@ -5900,6 +5922,14 @@ func TestValidateTargetName(t *testing.T) {
 		{"has spaces", true},
 		{"has.dots", true},
 		{"-starts-with-dash", true},
+		// A name shaped exactly like a backup directory is reserved (#791); names
+		// that merely start with "backup-" stay valid.
+		{"backup-20240115-143022", true},
+		{"BACKUP-20240115-143022", true},
+		{"backup-pi", false},
+		{"backup-2024", false},
+		{"backup-20240115-14302", false},
+		{"backup-20240115-143022-x", false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
