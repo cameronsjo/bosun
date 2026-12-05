@@ -93,8 +93,9 @@ func Init(opts Options) error {
 	state.mu.Lock()
 	state.enabled = true
 	state.writer = writer
-	// Bind cleanup to the client initialized above. A later SDK reconfiguration
-	// must not redirect this integration's shutdown flush to a different hub.
+	// The writer holds the live global hub, so after a second Init its captures
+	// and writer.Close follow the new client (which keeps breadcrumbs shared).
+	// Only the shutdown flush stays bound to the client initialized above.
 	state.flusher = sentry.CurrentHub().Clone().Flush
 	state.closer = writer.Close
 	state.mu.Unlock()
@@ -117,16 +118,10 @@ func beforeSend(event *sentry.Event, hint *sentry.EventHint) *sentry.Event {
 		}
 	}
 
-	// Filter zerolog-emitted events which populate event.Message and context maps.
+	// Filter by message: sentryzerolog puts the log message in event.Message
+	// and the error field in event.Exception, checked above.
 	if shouldDropSentryMessage(event.Message) {
 		return nil
-	}
-	for _, ctxMap := range event.Contexts {
-		if errVal, ok := ctxMap["error"]; ok {
-			if errStr, ok := errVal.(string); ok && shouldDropSentryMessage(errStr) {
-				return nil
-			}
-		}
 	}
 
 	return event
