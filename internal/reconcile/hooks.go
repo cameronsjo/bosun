@@ -36,11 +36,18 @@ type PostSyncHook struct {
 }
 
 // ValidatePostSyncHooks rejects hook configurations that would otherwise
-// silently skip required work at execution time.
+// silently skip required work at execution time: an action other than an
+// omitted one, "restart" or "exec", and an exec hook without a command.
 func ValidatePostSyncHooks(hooks []PostSyncHook) error {
 	for i, hook := range hooks {
-		if hook.Action == "exec" && len(hook.Command) == 0 {
-			return fmt.Errorf("post_sync_hooks[%d]: action %q requires a non-empty command: %w", i, hook.Action, ErrInvalidPostSyncHooks)
+		switch hook.Action {
+		case "", "restart":
+		case "exec":
+			if len(hook.Command) == 0 {
+				return fmt.Errorf("post_sync_hooks[%d]: action %q requires a non-empty command: %w", i, hook.Action, ErrInvalidPostSyncHooks)
+			}
+		default:
+			return fmt.Errorf("post_sync_hooks[%d]: unsupported action %q (want restart or exec): %w", i, hook.Action, ErrInvalidPostSyncHooks)
 		}
 	}
 	return nil
@@ -259,6 +266,8 @@ func ExecutePostSyncHooks(ctx context.Context, client *docker.Client, hooks []Po
 			}
 
 		default:
+			// Unreachable: ValidatePostSyncHooks above rejects any other action.
+			// Kept as a defensive fallback.
 			logger.Warn().
 				Str("action", action).
 				Str("container", hook.Container).

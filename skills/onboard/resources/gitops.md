@@ -377,7 +377,7 @@ non-`/mnt/user` path retains zero delay. `bosun doctor` treats the omitted
 is non-positive.
 
 Hooks are configured in `bosun.yaml` under `post_sync_hooks`. See the [Configuration guide](configuration.md#post-sync-hooks) for schema and examples.
-`exec` hooks must provide a non-empty `command`; bosun rejects invalid root or per-target hook configuration before deployment instead of silently skipping it.
+`action` must be omitted, `restart`, or `exec`, and `exec` hooks must provide a non-empty `command`; bosun rejects invalid root or per-target hook configuration before deployment instead of silently skipping it.
 
 ### Path-Aware Deploy Skipping
 
