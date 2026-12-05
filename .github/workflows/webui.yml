@@ -48,6 +48,9 @@ jobs:
       - name: Run lint
         run: npm run lint
 
+      - name: Entrypoint smoke test
+        run: sh docker-entrypoint.test.sh
+
       - name: Bundle
         run: npm run build:bundle
 
