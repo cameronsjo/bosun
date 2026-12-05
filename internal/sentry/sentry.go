@@ -39,6 +39,10 @@ type Options struct {
 
 	// TracesSampleRate controls what fraction of transactions are sent (0.0-1.0).
 	TracesSampleRate float64
+
+	// transport overrides the SDK's HTTP transport. Tests set it to record
+	// events; nil keeps the default.
+	transport sentry.Transport
 }
 
 var errFlushTimeout = errors.New("flush Sentry events: timeout")
@@ -74,6 +78,7 @@ func Init(opts Options) error {
 			"^GET /ready",
 		},
 		BeforeSend: beforeSend,
+		Transport:  opts.transport,
 	})
 	if err != nil {
 		return err
