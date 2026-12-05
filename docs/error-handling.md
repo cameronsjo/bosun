@@ -40,8 +40,14 @@ var ErrAgeKeyNotFound = errors.New("age key not found")
 
 **Purpose**: Returned when no age key is available for SOPS decryption.
 
-**When Returned**: When no direct `SOPS_AGE_KEY` is set, the `CheckAgeKey()`
-function returns this error (wrapped with actionable guidance) when:
+**When Returned**: `CheckAgeKey()` returns this error (wrapped with actionable
+guidance) when `SOPS_AGE_KEY` holds a value SOPS would fail to parse, such as
+an unknown identity type, a bad checksum, or a `#` word on a key line. The
+message names `SOPS_AGE_KEY` and never includes its value. This applies even
+when a valid key file is also configured.
+
+When `SOPS_AGE_KEY` is unset, blank, or holds only comment lines, it is treated
+as no key and the file sources are checked. The error is then returned when:
 - `SOPS_AGE_KEY_FILE` is missing, not a regular file, empty, unreadable, or
   does not contain a parseable Age identity
 - Default key location (`~/.config/sops/age/keys.txt`) does not exist
@@ -286,7 +292,7 @@ func retryWithBackoff(ctx context.Context, maxRetries int, operation func() erro
 | SSH connect check | 5s | `SSHConnectTimeout` |
 | SSH commands | 30s | `SSHTimeout` |
 | File sync transfers | 5m | `FileSyncTimeout` |
-| Docker compose up (per compose file) | 10m (configurable via `BOSUN_COMPOSE_UP_TIMEOUT`) | `DefaultComposeUpTimeout` |
+| Docker compose up (per compose file; remote compose up and remote rollback per call) | 10m (configurable via `BOSUN_COMPOSE_UP_TIMEOUT`) | `DefaultComposeUpTimeout` |
 | Backup creation/verification and post-success retention verification/cleanup (separate deadlines) | 5m each (configurable via `BOSUN_BACKUP_TIMEOUT`) | `DefaultBackupTimeout` |
 | Post-deploy health check | 60s (configurable via `BOSUN_HEALTH_CHECK_TIMEOUT`) | `HealthCheckTimeout` |
 | Health check poll interval | 5s (configurable via `BOSUN_HEALTH_CHECK_INTERVAL`) | `HealthCheckInterval` |
@@ -358,7 +364,7 @@ inodes at the same path.
 ### Rollback Capabilities
 
 **Reconcile Backups**: The reconcile command creates timestamped backups before deployment:
-- Location: `/app/backups/backup-YYYYMMDD-HHMMSS/`
+- Location: `/app/backups/backup-YYYYMMDD-HHMMSS/`; a named target in a multi-target deployment uses `/app/backups/<target>/backup-YYYYMMDD-HHMMSS/`
 - Contents: `configs.tar.gz` with the current regular-file footprint of the
   rendered deploy targets at their appdata destinations
 

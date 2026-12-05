@@ -40,6 +40,225 @@ through an independent trusted channel before installing the entries. ssh-keysca
 does not authenticate a host. Deploys without a Bosun trust file still use strict
 OpenSSH default stores; container-only pins must be persisted.
 
+## [0.49.22](https://github.com/cameronsjo/bosun/compare/v0.49.21...v0.49.22) (2026-12-05)
+
+
+### Bug Fixes
+
+* **reconcile:** reject unknown post-sync hook actions at validation ([#942](https://github.com/cameronsjo/bosun/issues/942)) ([2194699](https://github.com/cameronsjo/bosun/commit/2194699b8cd0f1b6d76055565d30af8d1c2bb36c))
+
+## [0.49.21](https://github.com/cameronsjo/bosun/compare/v0.49.20...v0.49.21) (2026-12-03)
+
+
+### Bug Fixes
+
+* **alert:** keep the webhook URL out of failed-send logs and errors ([#939](https://github.com/cameronsjo/bosun/issues/939)) ([a2a3c46](https://github.com/cameronsjo/bosun/commit/a2a3c46816fd469ac64b817b6fde1b3d5106ed70)), closes [#937](https://github.com/cameronsjo/bosun/issues/937)
+
+## [0.49.20](https://github.com/cameronsjo/bosun/compare/v0.49.19...v0.49.20) (2026-11-26)
+
+
+### Performance Improvements
+
+* **reconcile:** verify backups in one pass, ensure single-file parent once, linear managed-dir check ([c4977b1](https://github.com/cameronsjo/bosun/commit/c4977b19e23cd5d14255fdb41e3bad7f2d21b858))
+
+## [0.49.19](https://github.com/cameronsjo/bosun/compare/v0.49.18...v0.49.19) (2026-11-26)
+
+
+### Bug Fixes
+
+* **reconcile:** validate SOPS_AGE_KEY content with SOPS's own parsing rules ([#911](https://github.com/cameronsjo/bosun/issues/911)) ([e093508](https://github.com/cameronsjo/bosun/commit/e09350898369702ded3ca5d78db2daf0e3424638))
+
+## [0.49.18](https://github.com/cameronsjo/bosun/compare/v0.49.17...v0.49.18) (2026-11-26)
+
+
+### Bug Fixes
+
+* **fileutil:** refuse symlinked and special-file sources without following or blocking ([#913](https://github.com/cameronsjo/bosun/issues/913)) ([9b62e6c](https://github.com/cameronsjo/bosun/commit/9b62e6cf7ea1c861b8e0070adf8632d73443adc2))
+* **reconcile:** bound remote compose, rollback and health gate deadlines; fail safe on incomplete diff trees ([#912](https://github.com/cameronsjo/bosun/issues/912)) ([0495bf1](https://github.com/cameronsjo/bosun/commit/0495bf131a8b95dabd1242fc25f0bf6b0ef7c7db))
+
+## [0.49.17](https://github.com/cameronsjo/bosun/compare/v0.49.16...v0.49.17) (2026-11-26)
+
+
+### Performance Improvements
+
+* **daemon,docker,cmd:** no Docker I/O on /metrics, parallel container stats, filtered lookups, shared drift client ([#910](https://github.com/cameronsjo/bosun/issues/910)) ([89d926a](https://github.com/cameronsjo/bosun/commit/89d926a74adef5dc4d800368015e6230ef770eee))
+
+## [0.49.16](https://github.com/cameronsjo/bosun/compare/v0.49.15...v0.49.16) (2026-11-26)
+
+
+### Bug Fixes
+
+* **reconcile:** keep BOSUN_TARGETS ownership, default empty hook action, guard the deploy_paths skip ([#903](https://github.com/cameronsjo/bosun/issues/903)) ([9c15d20](https://github.com/cameronsjo/bosun/commit/9c15d20425125f19b895f9805dd586c7454dab10))
+
+## [0.49.15](https://github.com/cameronsjo/bosun/compare/v0.49.14...v0.49.15) (2026-11-26)
+
+
+### Bug Fixes
+
+* **reconcile:** stream single-file remote deploys over SSH instead of scp ([#901](https://github.com/cameronsjo/bosun/issues/901)) ([5d8d1b2](https://github.com/cameronsjo/bosun/commit/5d8d1b25899c019ae5e43d726a040a58811b9a3f))
+
+## [0.49.14](https://github.com/cameronsjo/bosun/compare/v0.49.13...v0.49.14) (2026-11-26)
+
+
+### Bug Fixes
+
+* **reconcile:** isolate BackupDir per named target ([#854](https://github.com/cameronsjo/bosun/issues/854)) ([1a30277](https://github.com/cameronsjo/bosun/commit/1a30277b38be31ce8e6efa4cc68789549a84e46b))
+
+## [0.49.13](https://github.com/cameronsjo/bosun/compare/v0.49.12...v0.49.13) (2026-11-26)
+
+
+### Bug Fixes
+
+* **validate:** build the full dry run from the reconcile configuration ([#886](https://github.com/cameronsjo/bosun/issues/886)) ([74cf178](https://github.com/cameronsjo/bosun/commit/74cf17839773ffe10e7ec5754ef4fddbc20a6095))
+
+## [0.49.12](https://github.com/cameronsjo/bosun/compare/v0.49.11...v0.49.12) (2026-11-26)
+
+
+### Bug Fixes
+
+* **migrate:** keep migrated manifests valid and fail on a bad file ([#888](https://github.com/cameronsjo/bosun/issues/888)) ([c7236dc](https://github.com/cameronsjo/bosun/commit/c7236dcb5e0651bff851150ced8a84323aafd4e7))
+
+## [0.49.11](https://github.com/cameronsjo/bosun/compare/v0.49.10...v0.49.11) (2026-11-26)
+
+
+### Bug Fixes
+
+* **daemon:** API write deadline, shutdown logs, bounded reads ([#882](https://github.com/cameronsjo/bosun/issues/882)) ([2e3db6d](https://github.com/cameronsjo/bosun/commit/2e3db6d343a4b3bac2be71178cec8dbbd881828b))
+
+## [0.49.10](https://github.com/cameronsjo/bosun/compare/v0.49.9...v0.49.10) (2026-11-26)
+
+
+### Bug Fixes
+
+* **alert:** resolve alert config in one place ([#884](https://github.com/cameronsjo/bosun/issues/884)) ([bc5c283](https://github.com/cameronsjo/bosun/commit/bc5c2835667a09ec19bd4ebf8bf47390f07205f0))
+
+## [0.49.9](https://github.com/cameronsjo/bosun/compare/v0.49.8...v0.49.9) (2026-11-26)
+
+
+### Bug Fixes
+
+* **upgrade:** keep dynamic config, replace flags, and fail with a non-zero exit ([#883](https://github.com/cameronsjo/bosun/issues/883)) ([83ce6a3](https://github.com/cameronsjo/bosun/commit/83ce6a333325a745c6e0570d1415e033b27ea319))
+
+## [0.49.8](https://github.com/cameronsjo/bosun/compare/v0.49.7...v0.49.8) (2026-11-26)
+
+
+### Bug Fixes
+
+* **daemon:** drift alert state, poll interval, readiness ([#879](https://github.com/cameronsjo/bosun/issues/879)) ([17634ef](https://github.com/cameronsjo/bosun/commit/17634efc32b48fbb33b13e6c5136d5a147d86f71))
+
+## [0.49.7](https://github.com/cameronsjo/bosun/compare/v0.49.6...v0.49.7) (2026-11-26)
+
+
+### Bug Fixes
+
+* **cmd:** wire Cloudflare tunnel config and repair create templates ([#881](https://github.com/cameronsjo/bosun/issues/881)) ([9d9297e](https://github.com/cameronsjo/bosun/commit/9d9297e70929dc57e5c1c243004cf9c3bc12b73d))
+
+## [0.49.6](https://github.com/cameronsjo/bosun/compare/v0.49.5...v0.49.6) (2026-11-25)
+
+
+### Bug Fixes
+
+* **reconcile:** observe one stable container per service; watch every container in the restart breaker ([#856](https://github.com/cameronsjo/bosun/issues/856)) ([6225514](https://github.com/cameronsjo/bosun/commit/62255141233f7ea47f50211c618357cdc817e2af))
+
+## [0.49.5](https://github.com/cameronsjo/bosun/compare/v0.49.4...v0.49.5) (2026-11-25)
+
+
+### Bug Fixes
+
+* **daemon:** the dry-run drift tick observes only ([#862](https://github.com/cameronsjo/bosun/issues/862)) ([6b34634](https://github.com/cameronsjo/bosun/commit/6b3463426ef6ae82b8baa713ab8769469ea54698))
+
+## [0.49.4](https://github.com/cameronsjo/bosun/compare/v0.49.3...v0.49.4) (2026-11-25)
+
+
+### Bug Fixes
+
+* **reconcile:** a dry run persists no deploy state ([#857](https://github.com/cameronsjo/bosun/issues/857)) ([c9da66d](https://github.com/cameronsjo/bosun/commit/c9da66da78d150d0ecb7932db314d0315a04f41b))
+
+## [0.49.3](https://github.com/cameronsjo/bosun/compare/v0.49.2...v0.49.3) (2026-11-25)
+
+
+### Bug Fixes
+
+* **daemon:** stop holding reconcileMu across drift-check I/O ([#852](https://github.com/cameronsjo/bosun/issues/852)) ([4201b60](https://github.com/cameronsjo/bosun/commit/4201b6064bca52562bba767882388c7976a07f9d))
+
+## [0.49.2](https://github.com/cameronsjo/bosun/compare/v0.49.1...v0.49.2) (2026-11-25)
+
+
+### Bug Fixes
+
+* **docker:** report container CPU on cgroup v2 and survive counter resets ([#845](https://github.com/cameronsjo/bosun/issues/845)) ([7c0068d](https://github.com/cameronsjo/bosun/commit/7c0068d8efa314ad63b0d0f4bb13fd568ff04852))
+
+## [0.49.1](https://github.com/cameronsjo/bosun/compare/v0.49.0...v0.49.1) (2026-11-25)
+
+
+### Bug Fixes
+
+* **reconcile:** treat registry ports as part of the host in image drift ([#846](https://github.com/cameronsjo/bosun/issues/846)) ([f37b527](https://github.com/cameronsjo/bosun/commit/f37b5270f443364460e27b50fa7835a941c9411d))
+
+## [0.49.0](https://github.com/cameronsjo/bosun/compare/v0.48.0...v0.49.0) (2026-11-25)
+
+
+### ⚠ BREAKING CHANGES
+
+* **webhook:** a deployment whose webhook secret is the literal change-me now gets 403 on every webhook trigger unless BOSUN_ALLOW_UNAUTHENTICATED_WEBHOOK=true. A deployment that sets WEBHOOK_SECRET and GITHUB_WEBHOOK_SECRET to different values now gets 403 on every webhook trigger; set one of them, or both to the same value. On the receiver, a generic /webhook request whose X-Signature is invalid is now rejected even when X-Hub-Signature-256 is valid. Upgrade the daemon and the bosun webhook receiver together: a receiver built before this change does not read the daemon's secret-conflict flag.
+
+### Bug Fixes
+
+* **webhook:** resolve the webhook secret and generic signature header one way on daemon and receiver ([#833](https://github.com/cameronsjo/bosun/issues/833)) ([cf2e510](https://github.com/cameronsjo/bosun/commit/cf2e5109be970fa06a1cc40cdef75aedfbab81fe))
+
+## [0.48.0](https://github.com/cameronsjo/bosun/compare/v0.47.14...v0.48.0) (2026-11-25)
+
+
+### ⚠ BREAKING CHANGES
+
+* **reconcile:** templates that call env, expandenv, or getHostByName fail to parse. Replace the earlier documented pattern     {{- $secrets := fromJson (env "SOPS_SECRETS") -}} and references such as $secrets.apps.myapp.db_password with the data context, for example {{ .apps.myapp.db_password }}.
+
+### Bug Fixes
+
+* **reconcile:** remove env and network functions from template Sprig map ([#841](https://github.com/cameronsjo/bosun/issues/841)) ([57153dd](https://github.com/cameronsjo/bosun/commit/57153dddc22744a8de34d4f543ced7d767329f2b))
+
+## [0.47.14](https://github.com/cameronsjo/bosun/compare/v0.47.13...v0.47.14) (2026-11-25)
+
+
+### Bug Fixes
+
+* **manifest:** bound template include depth and contain template and chart names ([#836](https://github.com/cameronsjo/bosun/issues/836)) ([db661e8](https://github.com/cameronsjo/bosun/commit/db661e86d84dbeb125b1582fbf7093c6d9794aae))
+
+## [0.47.13](https://github.com/cameronsjo/bosun/compare/v0.47.12...v0.47.13) (2026-11-25)
+
+
+### Bug Fixes
+
+* **reconcile:** fail fast on permanent remote extract errors and clean deploy targets ([#821](https://github.com/cameronsjo/bosun/issues/821)) ([f9335aa](https://github.com/cameronsjo/bosun/commit/f9335aaabdeb42aecfdc5ca9ff6d722d692833d4))
+
+## [0.47.12](https://github.com/cameronsjo/bosun/compare/v0.47.11...v0.47.12) (2026-11-25)
+
+
+### Bug Fixes
+
+* **manifest:** provision diamonds, .yaml loading, name containment; ports label parsing ([#829](https://github.com/cameronsjo/bosun/issues/829)) ([66cde8e](https://github.com/cameronsjo/bosun/commit/66cde8e59e03727f79b71d90802aca24a2b99e1b))
+
+## [0.47.11](https://github.com/cameronsjo/bosun/compare/v0.47.10...v0.47.11) (2026-11-25)
+
+
+### Bug Fixes
+
+* **snapshot,cmd:** confine restore sources and wire snapshot lifecycle ([#823](https://github.com/cameronsjo/bosun/issues/823)) ([2fbc968](https://github.com/cameronsjo/bosun/commit/2fbc968be2889785e04a50e91609cd734ba56f62))
+
+## [0.47.10](https://github.com/cameronsjo/bosun/compare/v0.47.9...v0.47.10) (2026-11-25)
+
+
+### Bug Fixes
+
+* **daemon:** refuse oversized webhook bodies with 413 instead of truncating ([#822](https://github.com/cameronsjo/bosun/issues/822)) ([dd47a65](https://github.com/cameronsjo/bosun/commit/dd47a655f005801839ad235b345733536f858df4))
+
+## [0.47.9](https://github.com/cameronsjo/bosun/compare/v0.47.8...v0.47.9) (2026-11-25)
+
+
+### Bug Fixes
+
+* **manifest:** DeepMerge preserves endpoint maps, merges list env/labels, never aliases base ([#820](https://github.com/cameronsjo/bosun/issues/820)) ([d7b53f5](https://github.com/cameronsjo/bosun/commit/d7b53f542d7130bf65a0276419c994af9b8bf6b4))
+
 ## [0.47.8](https://github.com/cameronsjo/bosun/compare/v0.47.7...v0.47.8) (2026-10-24)
 
 
