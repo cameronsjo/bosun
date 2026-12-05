@@ -80,6 +80,11 @@ func runDrift(cmd *cobra.Command, args []string) (err error) {
 	// If --target is specified, resolve the full target descriptor so state file,
 	// project name, and live mode all use the correct target context.
 	if driftTarget != "" {
+		// The name becomes part of a state-file path below, so refuse
+		// separators and traversal before any path is derived from it.
+		if err := reconcile.ValidateTargetName(driftTarget); err != nil {
+			return reportInvalidDriftTarget(driftTarget, err)
+		}
 		var resolved bool
 		for _, t := range targets {
 			if t.Name == driftTarget {
@@ -154,6 +159,17 @@ func reportUnknownDriftTarget(target string, targets []reconcile.Target) error {
 		out := driftJSONOutput{Status: "unknown", Items: []reconcile.DriftItem{}, Error: detail}
 		if encodeErr := writeDriftJSON(out); encodeErr != nil {
 			return fmt.Errorf("%w: %s; encode JSON output: %v", errUnknownDriftTarget, detail, encodeErr)
+		}
+	}
+	return err
+}
+
+func reportInvalidDriftTarget(target string, cause error) error {
+	err := fmt.Errorf("invalid target name %q: %w", target, cause)
+	if driftJSON {
+		out := driftJSONOutput{Status: "unknown", Items: []reconcile.DriftItem{}, Error: err.Error()}
+		if encodeErr := writeDriftJSON(out); encodeErr != nil {
+			return fmt.Errorf("%w; encode JSON output: %v", err, encodeErr)
 		}
 	}
 	return err

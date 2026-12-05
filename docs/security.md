@@ -135,7 +135,8 @@ security boundary; do not treat rendered output as non-sensitive by default.
 
 | File Type | Permission | Rationale |
 |-----------|------------|-----------|
-| Rendered output files | `0644` | Current renderer mode; output may contain secrets, so restrict host access accordingly |
+| Reconciler rendered output files | `0644` | Current reconciler mode for staged and deployed output; output may contain secrets, so restrict host access accordingly |
+| `bosun render --output` files | `0600` | Private to the invoking user; written through a same-directory `0600` temporary file and renamed into place |
 | Output directories | `0755` | Standard directory permissions |
 | Staging directories | `0755` | Standard directory permissions |
 
@@ -148,10 +149,16 @@ first written to a same-directory temporary file. The reconciler removes that
 temporary file if rendering fails and atomically renames it to the final staging
 path on success.
 
-`bosun render --output` has different semantics: it directly creates or
-truncates the requested output file and executes the template into it. A render
-failure can therefore leave a partial output file. The CLI does not currently
-provide the reconciler's atomic staging-write guarantee.
+`bosun render --output` gives the same atomic guarantee with a stricter final
+mode. Each template is executed into a `0600` temporary file created in the
+destination directory. A render, close, or rename failure removes that
+temporary file, so no partial output is left at the destination path. On
+success the temporary file is renamed into place, and the final file keeps mode
+`0600` (the reconciler instead widens its published files to `0644`). Each
+output path is resolved against the absolute `--output` directory and checked
+with `filepath.Rel`; a template path that would land outside `--output` (for
+example through `..` segments) is refused. The command exits nonzero when any
+template fails, and when a named template argument does not exist.
 
 Reconciliation clears the staging directory before rendering and removes it
 after a successful non-dry-run deployment. A failed render or deployment, and a
@@ -621,7 +628,7 @@ reconciliation and `bosun render`.
 Templates are offered an explicit allowlist of Sprig functions: Sprig's text
 function map minus `env`, `expandenv`, and `getHostByName`. The daemon's
 environment carries the Git token, API bearer tokens, alert credentials, and
-often the age key, and rendered files are written `0644`, so `env` or
+often the age key, and reconciled files are written `0644`, so `env` or
 `expandenv` would let any template in the repository copy those values into
 deployed output. `getHostByName` would let a template make DNS lookups during a
 reconcile. A template that calls one of these fails to parse, and no output file
