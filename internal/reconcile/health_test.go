@@ -232,6 +232,44 @@ func TestPollContainerHealth(t *testing.T) {
 		assert.Contains(t, err.Error(), "timed out")
 	})
 
+	t.Run("pre-existing unhealthy container does not hold the poll open", func(t *testing.T) {
+		mockAPI := &dockertest.MockDockerAPI{
+			ContainerListFunc: func(ctx context.Context, options client.ContainerListOptions) (client.ContainerListResult, error) {
+				return client.ContainerListResult{Items: []container.Summary{
+					{
+						ID:     "abc123def456abc123def456abc123def456abc123def456abc123def456abcd",
+						Names:  []string{"/test-web-1"},
+						Image:  "nginx",
+						State:  "running",
+						Status: "Up 10 minutes (healthy)",
+						Labels: map[string]string{"com.docker.compose.project": "test", "com.docker.compose.service": "web"},
+					},
+					{
+						ID:     "def456abc123def456abc123def456abc123def456abc123def456abc123defa",
+						Names:  []string{"/test-legacy-1"},
+						Image:  "legacy",
+						State:  "running",
+						Status: "Up 10 minutes (unhealthy)",
+						Labels: map[string]string{"com.docker.compose.project": "test", "com.docker.compose.service": "legacy"},
+					},
+				}}, nil
+			},
+		}
+		client := docker.NewClientWithAPI(mockAPI)
+
+		// A zero interval falls back to the default instead of busy-polling; the
+		// first iteration passes, so the fallback interval is never waited out.
+		result, err := pollContainerHealthWithBaseline(
+			context.Background(), client,
+			[]DeclaredService{{Name: "web", Image: "nginx"}, {Name: "legacy", Image: "legacy"}},
+			"test", 10*time.Second, 0, map[string]bool{"legacy": true},
+		)
+		require.NoError(t, err)
+		assert.True(t, result.Passed)
+		assert.Equal(t, 1, result.Iterations)
+		assert.Equal(t, []string{"legacy"}, result.Unhealthy)
+	})
+
 	t.Run("containers without healthcheck treated as healthy", func(t *testing.T) {
 		mockAPI := &dockertest.MockDockerAPI{
 			ContainerListFunc: func(ctx context.Context, options client.ContainerListOptions) (client.ContainerListResult, error) {

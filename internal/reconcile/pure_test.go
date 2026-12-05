@@ -374,6 +374,12 @@ func TestResolveTargetHost(t *testing.T) {
 			want:       "",
 		},
 		{
+			name:       "returns empty when unraid_ip is blank",
+			configHost: "",
+			secrets:    map[string]any{"network": map[string]any{"unraid_ip": "  "}},
+			want:       "",
+		},
+		{
 			name:       "handles unraid_ip with non-string value",
 			configHost: "",
 			secrets:    map[string]any{"network": map[string]any{"unraid_ip": 12345}},
