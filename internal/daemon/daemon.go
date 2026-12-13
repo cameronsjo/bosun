@@ -2982,37 +2982,10 @@ func ConfigFromEnv() *Config {
 			rcfg.DeployPaths.SetFromEnv(paths)
 		}
 	}
-	if v := os.Getenv("BOSUN_DEPLOY_SYNC_PATHS"); v != "" {
-		var paths []string
-		if err := json.Unmarshal([]byte(v), &paths); err != nil {
-			log.Warn().Err(err).Msg("Failed to parse BOSUN_DEPLOY_SYNC_PATHS, ignoring")
-		} else {
-			rcfg.DeploySyncPaths.SetFromEnv(paths)
-		}
-	}
-	if v := os.Getenv("BOSUN_DEPLOY_SYNC_EXCLUDE"); v != "" {
-		var paths []string
-		if err := json.Unmarshal([]byte(v), &paths); err != nil {
-			log.Warn().Err(err).Msg("Failed to parse BOSUN_DEPLOY_SYNC_EXCLUDE, ignoring")
-		} else {
-			rcfg.DeploySyncExclude.SetFromEnv(paths)
-		}
-	}
-	if v := os.Getenv("BOSUN_CRITICAL_CONTAINERS"); v != "" {
-		var containers []string
-		if err := json.Unmarshal([]byte(v), &containers); err != nil {
-			log.Warn().Err(err).Msg("Failed to parse BOSUN_CRITICAL_CONTAINERS, ignoring")
-		} else {
-			rcfg.CriticalContainers.SetFromEnv(containers)
-		}
-	}
-	if v := os.Getenv("BOSUN_DRIFT_IGNORE"); v != "" {
-		var rules []reconcile.DriftIgnoreRule
-		if err := json.Unmarshal([]byte(v), &rules); err != nil {
-			log.Warn().Err(err).Msg("Failed to parse BOSUN_DRIFT_IGNORE, ignoring")
-		} else {
-			rcfg.DriftIgnore.SetFromEnv(rules)
-		}
+	// Shared with the one-shot reconcile command. The daemon keeps its
+	// warn-and-ignore policy for a value that does not decode.
+	for _, perr := range reconcile.ApplyListOverridesFromEnv(rcfg, os.Getenv) {
+		log.Warn().Err(perr.Err).Msg("Failed to parse " + perr.Name + ", ignoring")
 	}
 	if v := os.Getenv("BOSUN_HEALTH_GATE_TIMEOUT"); v != "" {
 		if d, ok := parseDurationOrSeconds(v); ok {

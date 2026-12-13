@@ -799,7 +799,7 @@ Deploy targets are **auto-discovered** from the staging directory after template
 - `compose/` is handled specially (per-file isolated `docker compose up` with per-file rollback)
 - All other top-level entries are synced as-is
 
-Use `deploy_sync_paths` (allowlist) and `deploy_sync_exclude` (blocklist) in `bosun.yaml` or via `BOSUN_DEPLOY_SYNC_PATHS`/`BOSUN_DEPLOY_SYNC_EXCLUDE` env vars to filter which targets are deployed. Exclude wins over include.
+Use `deploy_sync_paths` (allowlist) and `deploy_sync_exclude` (blocklist) in `bosun.yaml` or via `BOSUN_DEPLOY_SYNC_PATHS`/`BOSUN_DEPLOY_SYNC_EXCLUDE` env vars to filter which targets are deployed. Exclude wins over include. The daemon and one-shot `bosun reconcile` read these, `BOSUN_CRITICAL_CONTAINERS`, and `BOSUN_DRIFT_IGNORE` with the same parser. A value that is set but is not a JSON array is handled differently: the daemon logs a warning and ignores it, while `bosun reconcile` refuses to run, so a manual run never deploys without a blocklist you meant to set.
 
 ### Local Deployment
 

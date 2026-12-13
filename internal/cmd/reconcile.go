@@ -339,6 +339,19 @@ func buildReconcileConfigWith(flags reconcileFlagInputs) (*reconcile.Config, err
 		}
 	}
 
+	// Sync allow/blocklists, critical containers and drift ignore rules, read
+	// by the same code the daemon uses. Unlike the daemon, which warns and
+	// ignores a value that does not decode, the one-shot refuses to run: a
+	// sync blocklist that is set but silently dropped deploys the paths it was
+	// meant to keep out.
+	if perrs := reconcile.ApplyListOverridesFromEnv(cfg, os.Getenv); len(perrs) > 0 {
+		errs := make([]error, len(perrs))
+		for i, perr := range perrs {
+			errs[i] = perr
+		}
+		return nil, errors.Join(errs...)
+	}
+
 	// Template include allowlist root. Precedence matches the daemon: the
 	// project-config value (assigned above) unless BOSUN_TEMPLATE_INCLUDE_DIR
 	// overrides it.
@@ -388,6 +401,10 @@ func runReconcile(cmd *cobra.Command, args []string) {
 		return
 	}
 	if err := validateReconcileStartup(cfg); err != nil {
+		ui.Fatal("Invalid reconciliation configuration: %v", err)
+		return
+	}
+	if err := validateDriftIgnoreForCLI(cfg); err != nil {
 		ui.Fatal("Invalid reconciliation configuration: %v", err)
 		return
 	}
@@ -489,6 +506,22 @@ func validateReconcileStartup(cfg *reconcile.Config) error {
 	}
 	if err := reconcile.ValidateGitAuthentication(cfg.RepoURL); err != nil {
 		return reconcile.SanitizeGitError(err)
+	}
+	return nil
+}
+
+// validateDriftIgnoreForCLI makes the rule check, and logs the warning on a
+// total-suppression rule, that daemon startup makes (daemon.ValidateConfig):
+// an unknown type or a bad glob silently never matches. It is kept out of
+// validateReconcileStartup because `bosun validate` checks the same rules
+// itself, more strictly, and would otherwise count each failure twice.
+func validateDriftIgnoreForCLI(cfg *reconcile.Config) error {
+	warnings, err := reconcile.ValidateDriftIgnoreRules(cfg.DriftIgnore.Value)
+	if err != nil {
+		return err
+	}
+	for _, w := range warnings {
+		log.Warn().Str("component", "drift_ignore").Msg(w)
 	}
 	return nil
 }
