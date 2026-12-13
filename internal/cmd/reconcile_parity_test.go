@@ -54,10 +54,6 @@ var allowedDifferences = map[string]string{
 	"ConfigReloader":    "design: both assign the same function; compared by pointer below",
 
 	"DeployMode":              "gap (bosun#676): daemon reads BOSUN_DEPLOY_MODE, CLI has --local only",
-	"DeploySyncPaths":         "gap (bosun#676): daemon reads BOSUN_DEPLOY_SYNC_PATHS, CLI reads the project file — each ignores the other's source",
-	"DeploySyncExclude":       "gap (bosun#676): daemon reads BOSUN_DEPLOY_SYNC_EXCLUDE, CLI reads the project file — each ignores the other's source",
-	"CriticalContainers":      "gap (bosun#676): daemon reads BOSUN_CRITICAL_CONTAINERS",
-	"DriftIgnore":             "gap (bosun#676): daemon reads BOSUN_DRIFT_IGNORE",
 	"HealthGateTimeout":       "gap (bosun#676): daemon reads BOSUN_HEALTH_GATE_TIMEOUT",
 	"HealthGateScope":         "gap (bosun#676): daemon reads BOSUN_HEALTH_GATE_SCOPE and the project config",
 	"HealthCheckTimeout":      "gap (bosun#676): daemon reads BOSUN_HEALTH_CHECK_TIMEOUT",
@@ -71,6 +67,21 @@ var allowedDifferences = map[string]string{
 	"RemoveOrphans":           "gap (bosun#676): daemon reads BOSUN_REMOVE_ORPHANS and the project config",
 	"AllowEmptyDeclaredState": "gap (bosun#676): daemon reads BOSUN_ALLOW_EMPTY_DECLARED_STATE",
 	"SkipDeployInvariant":     "gap (bosun#676): daemon reads BOSUN_SKIP_DEPLOY_INVARIANT",
+}
+
+// envOwnedFields are read from the environment by the same code on both paths
+// (reconcile.ApplyListOverridesFromEnv, CAM-1389). With the variable set, both
+// must hold the identical field, value and env source alike. With it unset,
+// both must hold the same value and neither may claim the environment as its
+// source. The file-or-default source tag is not compared there: the CLI still
+// reads these keys from the project file at startup and the daemon only on its
+// post-clone reload, which is the remaining file-side gap in CAM-2198 /
+// bosun#676. That tag is inert for these fields; only FromEnv gates a reload.
+var envOwnedFields = []string{
+	"DeploySyncPaths",
+	"DeploySyncExclude",
+	"CriticalContainers",
+	"DriftIgnore",
 }
 
 // unsetByBoth are fields neither path assigns, so comparing them proves
@@ -141,6 +152,10 @@ func parityEnv(t *testing.T, override bool) {
 	set("BOSUN_DEPLOY_PATHS", `["from-env/**"]`)
 	set("BOSUN_HOOK_SETTLE_DELAY", "11")
 	set("BOSUN_POST_SYNC_HOOKS", `[{"paths":["from-env/**"],"action":"restart","container":"from-env"}]`)
+	set("BOSUN_DEPLOY_SYNC_PATHS", `["from-env/sync/**"]`)
+	set("BOSUN_DEPLOY_SYNC_EXCLUDE", `["from-env/secret/**"]`)
+	set("BOSUN_CRITICAL_CONTAINERS", `["from-env-critical"]`)
+	set("BOSUN_DRIFT_IGNORE", `[{"service":"from-env","type":"missing"}]`)
 	set("BOSUN_TARGETS", `[{"name":"unraid","project_name":"homelab-from-env"}]`)
 }
 
@@ -197,6 +212,21 @@ func TestReconcileConfigParityWithDaemon(t *testing.T) {
 				require.Equalf(t, cliV.FieldByName(name).Interface(), daemonV.FieldByName(name).Interface(),
 					"field %s: the CLI and the daemon must agree", name)
 			}
+			for _, name := range envOwnedFields {
+				classified[name] = true
+				cliF, daemonF := cliV.FieldByName(name), daemonV.FieldByName(name)
+				if tc.override {
+					require.Equalf(t, cliF.Interface(), daemonF.Interface(),
+						"field %s: with its variable set, the CLI and the daemon must agree", name)
+					continue
+				}
+				require.Equalf(t, cliF.FieldByName("Value").Interface(), daemonF.FieldByName("Value").Interface(),
+					"field %s: with its variable unset, the CLI and the daemon must hold the same value", name)
+				for path, f := range map[string]reflect.Value{"cli": cliF, "daemon": daemonF} {
+					require.NotEqualf(t, reconcile.SourceEnv, f.FieldByName("Source").Interface(),
+						"field %s: %s claims an environment source with the variable unset", name, path)
+				}
+			}
 			for name := range allowedDifferences {
 				classified[name] = true
 			}
@@ -234,6 +264,12 @@ func TestReconcileConfigParityPrecedence(t *testing.T) {
 			require.Equalf(t, []string{"from-env/**"}, cfg.DeployPaths.Value, "%s: deploy paths", name)
 			require.Lenf(t, cfg.Targets, 1, "%s: targets", name)
 			require.Equalf(t, "homelab-from-env", cfg.Targets[0].ProjectName, "%s: target project name", name)
+			require.Equalf(t, reconcile.EnvConfigField([]string{"from-env/sync/**"}), cfg.DeploySyncPaths, "%s: deploy sync paths", name)
+			require.Equalf(t, reconcile.EnvConfigField([]string{"from-env/secret/**"}), cfg.DeploySyncExclude, "%s: deploy sync exclude", name)
+			require.Equalf(t, reconcile.EnvConfigField([]string{"from-env-critical"}), cfg.CriticalContainers, "%s: critical containers", name)
+			require.Equalf(t,
+				reconcile.EnvConfigField([]reconcile.DriftIgnoreRule{{Service: "from-env", Type: "missing"}}),
+				cfg.DriftIgnore, "%s: drift ignore", name)
 		}
 	})
 
