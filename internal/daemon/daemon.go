@@ -2735,7 +2735,7 @@ func ConfigFromEnv() *Config {
 			log.Warn().Str("env", step.env).Str("value", v).Msg("Skipping env var. Reason: duration must be positive")
 		default:
 			log.Debug().Str("env", step.env).Int64("duration_ms", d.Milliseconds()).Msg("Step timeout configured from environment")
-			_ = step.field // BREAK CHECK
+			*step.field = d
 		}
 	}
 	if v := os.Getenv("BOSUN_HEALTH_CHECK_TIMEOUT"); v != "" {

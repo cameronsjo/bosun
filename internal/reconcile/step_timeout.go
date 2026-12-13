@@ -41,11 +41,17 @@ func stepInterrupted(stepCtx context.Context, err error) error {
 		return nil
 	}
 	cause := context.Cause(stepCtx)
+	if errors.Is(err, cause) {
+		return err
+	}
 	return errors.Join(cause, err)
 }
 
 func (r *Reconciler) renderTimeout() time.Duration {
-	return r.config.RenderTimeout // BREAK CHECK
+	if r.config.RenderTimeout > 0 {
+		return r.config.RenderTimeout
+	}
+	return DefaultRenderTimeout
 }
 
 func (r *Reconciler) postSyncHookTimeout() time.Duration {

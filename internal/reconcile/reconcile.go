@@ -809,10 +809,7 @@ func (r *Reconciler) Run(ctx context.Context) (runErr error) {
 	// filesystem or a runaway template fails the reconcile here instead of
 	// holding the target lock for the rest of the cycle.
 	renderCtx, cancelRender := withStepTimeout(spanCtx, "template render", r.renderTimeout())
-	renderErr := r.renderTemplates(spanCtx, secrets) // BREAK CHECK
-	if renderErr != nil {
-		renderErr = fmt.Errorf("%w: %w", ErrStepTimeout, renderErr) // BREAK CHECK
-	}
+	renderErr := r.renderTemplates(renderCtx, secrets)
 	if interrupted := stepInterrupted(renderCtx, renderErr); interrupted != nil {
 		renderErr = interrupted
 	}
@@ -1351,10 +1348,7 @@ func (r *Reconciler) runPostSyncHooksWithSpan(ctx context.Context, previousCommi
 
 	hookCtx, cancel := withStepTimeout(spanCtx, "post-sync hooks", r.postSyncHookTimeout())
 	defer cancel()
-	matched, err := r.executePostSyncHooks(spanCtx, previousCommit, currentCommit, deployResult, local) // BREAK CHECK
-	if err != nil {
-		return err // BREAK CHECK
-	}
+	matched, err := r.executePostSyncHooks(hookCtx, previousCommit, currentCommit, deployResult, local)
 	span.SetAttributes(telemetry.IntAttr("hooks_matched", matched))
 	if interrupted := stepInterrupted(hookCtx, err); interrupted != nil {
 		telemetry.SpanError(span, interrupted)

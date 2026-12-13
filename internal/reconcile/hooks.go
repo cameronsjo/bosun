@@ -219,6 +219,9 @@ func ExecutePostSyncHooks(ctx context.Context, client *docker.Client, hooks []Po
 		// Stop at the first sign the pass's context has ended: every later
 		// hook would fail against a dead context anyway, and the caller must
 		// see the deadline rather than a list of per-hook errors (CAM-2283).
+		if err := ctx.Err(); err != nil {
+			return hookPassInterrupted(ctx, errs)
+		}
 		action := hook.effectiveAction()
 
 		// Per-hook delay: wait before executing this hook's action.
