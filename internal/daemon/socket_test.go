@@ -42,7 +42,7 @@ func newTestSocketServer(t *testing.T) (*SocketServer, *Daemon) {
 	cfg.WebhookSecret = "test-secret"
 	cfg.ReconcileConfig.RepoBranch = "main"
 
-	d, err := New(cfg)
+	d, err := newDaemonForTest(t, cfg)
 	require.NoError(t, err)
 
 	// Inject mock Docker client so health checks report docker as healthy.

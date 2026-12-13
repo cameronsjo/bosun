@@ -143,7 +143,7 @@ func newTestTCPServer(t *testing.T) (*TCPServer, *Daemon) {
 	cfg.ReconcileConfig.StateFile = filepath.Join(tmpDir, "state.json")
 	cfg.SocketPath = filepath.Join(tmpDir, "test.sock")
 
-	d, err := New(cfg)
+	d, err := newDaemonForTest(t, cfg)
 	require.NoError(t, err)
 
 	// Inject mock Docker client so health checks report docker as healthy.

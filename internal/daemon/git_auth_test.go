@@ -112,7 +112,7 @@ func TestDaemonRunRejectsGitAuthenticationBeforeStartup(t *testing.T) {
 	cfg.SocketPath = filepath.Join(t.TempDir(), "daemon.sock")
 	cfg.ReconcileConfig = reconcile.DefaultConfig()
 	cfg.ReconcileConfig.RepoURL = "https://example.com/repo.git"
-	d, err := New(cfg)
+	d, err := newDaemonForTest(t, cfg)
 	require.NoError(t, err)
 
 	err = d.Run(context.Background())
@@ -138,7 +138,7 @@ func TestDaemonRunRejectsInvalidSSHKeyBeforeStartup(t *testing.T) {
 	cfg.SocketPath = filepath.Join(t.TempDir(), "daemon.sock")
 	cfg.ReconcileConfig = reconcile.DefaultConfig()
 	cfg.ReconcileConfig.RepoURL = "git@example.com:owner/repo.git"
-	d, err := New(cfg)
+	d, err := newDaemonForTest(t, cfg)
 	require.NoError(t, err)
 
 	err = d.Run(context.Background())
@@ -168,7 +168,7 @@ func TestDaemonRunRejectsMalformedSSHKnownHostsBeforeStartup(t *testing.T) {
 	cfg.SocketPath = filepath.Join(t.TempDir(), "daemon.sock")
 	cfg.ReconcileConfig = reconcile.DefaultConfig()
 	cfg.ReconcileConfig.RepoURL = "git@example.com:owner/repo.git"
-	d, err := New(cfg)
+	d, err := newDaemonForTest(t, cfg)
 	require.NoError(t, err)
 
 	err = d.Run(context.Background())
@@ -202,7 +202,7 @@ func TestDaemonRunRejectsInvalidAgeIdentityBeforeListeners(t *testing.T) {
 	cfg.ReconcileConfig = reconcile.DefaultConfig()
 	cfg.ReconcileConfig.RepoURL = "https://example.com/repo.git"
 	cfg.ReconcileConfig.SecretsFiles = []string{"secrets/prod.sops.yaml"}
-	d, err := New(cfg)
+	d, err := newDaemonForTest(t, cfg)
 	require.NoError(t, err)
 
 	err = d.Run(context.Background())

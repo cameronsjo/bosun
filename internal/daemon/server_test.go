@@ -99,7 +99,7 @@ func newTestDaemon(t *testing.T) (*Daemon, *Server) {
 	cfg.ReconcileConfig.StateFile = filepath.Join(tmpDir, "state.json")
 	cfg.SocketPath = filepath.Join(tmpDir, "test.sock")
 
-	d, err := New(cfg)
+	d, err := newDaemonForTest(t, cfg)
 	require.NoError(t, err)
 
 	// Inject mock Docker client so health checks report docker as healthy.
@@ -148,7 +148,7 @@ func TestValidateSignature(t *testing.T) {
 	tmpDir = evalSymlinks(t, tmpDir)
 	cfg.SocketPath = filepath.Join(tmpDir, "test.sock")
 
-	d, err := New(cfg)
+	d, err := newDaemonForTest(t, cfg)
 	require.NoError(t, err)
 	s := NewServer(d)
 
@@ -223,7 +223,7 @@ func TestValidateSignatureGitHubFormat(t *testing.T) {
 	tmpDir = evalSymlinks(t, tmpDir)
 	cfg.SocketPath = filepath.Join(tmpDir, "test.sock")
 
-	d, err := New(cfg)
+	d, err := newDaemonForTest(t, cfg)
 	require.NoError(t, err)
 	s := NewServer(d)
 

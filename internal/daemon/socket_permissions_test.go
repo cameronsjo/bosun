@@ -34,7 +34,7 @@ func TestNewSocketServerValidatesAndRetainsMode(t *testing.T) {
 		cfg.SocketPath = filepath.Join(shortSocketTestDir(t), "bosun.sock")
 		cfg.SocketMode = 0o600
 
-		d, err := New(cfg)
+		d, err := newDaemonForTest(t, cfg)
 		require.NoError(t, err)
 		assert.Equal(t, os.FileMode(0o600), d.socketServer.socketMode)
 	})
