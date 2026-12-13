@@ -818,6 +818,12 @@ Creates files in `systemd/`:
 cd systemd && sudo ./install.sh
 ```
 
+**Working directories:** the unit runs with `ProtectSystem=strict`, so only
+`/var/lib/bosun` and `/var/log/bosun` are writable. It sets `REPO_DIR`,
+`STAGING_DIR` and `BACKUP_DIR` under `/var/lib/bosun` and `LOG_DIR` to
+`/var/log/bosun`; the container image's `/app/...` defaults would be read-only
+there. A value in `/etc/bosun/bosund.env` overrides the unit's.
+
 **Socket path:** the unit runs the daemon with `RuntimeDirectory=bosun`
 (mode `0700`), and `bosund.env.example` sets
 `BOSUN_SOCKET_PATH=/run/bosun/bosun.sock`. Client commands default to
@@ -896,8 +902,11 @@ record that a retraction was delivered.
 
 `SECRETS_FILES` and `BOSUN_SECRETS_FILE` are both comma-separated, trimmed,
 with empty entries dropped — the same parsing the daemon applies. `REPO_DIR`,
-`STAGING_DIR`, `BACKUP_DIR`, `LOG_DIR`, `LOCAL_APPDATA` and `REMOTE_APPDATA` are
-read by the one-shot command only; the daemon's are fixed by its image.
+`STAGING_DIR`, `BACKUP_DIR` and `LOG_DIR` are read the same way by the one-shot
+command and the daemon; unset, they keep the container image's `/app/...`
+defaults. The unit from `bosun init --systemd` sets them under `/var/lib/bosun`
+and `/var/log/bosun`. `LOCAL_APPDATA` and `REMOTE_APPDATA` are read by the
+one-shot command only; the daemon's are fixed by its image.
 
 `BOSUN_GIT_USERNAME` and `BOSUN_GIT_TOKEN` authenticate both clone and fetch
 for an absolute HTTPS repository URL. Set both or neither; anonymous HTTPS is

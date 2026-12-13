@@ -296,6 +296,23 @@ func DefaultConfig() *Config {
 	}
 }
 
+// WorkDirEnvVars names the environment variables ApplyWorkDirsFromEnv reads,
+// in the order RepoDir, StagingDir, BackupDir, LogDir.
+var WorkDirEnvVars = []string{"REPO_DIR", "STAGING_DIR", "BACKUP_DIR", "LOG_DIR"}
+
+// ApplyWorkDirsFromEnv overrides cfg's working directories from REPO_DIR,
+// STAGING_DIR, BACKUP_DIR and LOG_DIR. An unset or empty variable keeps the
+// current value, so the container defaults from DefaultConfig stand unless
+// the environment names another directory. The one-shot reconcile command and
+// the daemon both call this, so the two read these variables the same way.
+func ApplyWorkDirsFromEnv(cfg *Config, getenv func(string) string) {
+	for i, dst := range []*string{&cfg.RepoDir, &cfg.StagingDir, &cfg.BackupDir, &cfg.LogDir} {
+		if v := getenv(WorkDirEnvVars[i]); v != "" {
+			*dst = v
+		}
+	}
+}
+
 // ResolveTargets returns the effective target list for this config.
 // When Targets is empty, it synthesizes a single implicit default target from
 // the flat config fields for backwards compatibility. A lone target named

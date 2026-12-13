@@ -2628,6 +2628,10 @@ func ConfigFromEnv() *Config {
 	if branch := config.BosunEnv("REPO_BRANCH"); branch != "" {
 		rcfg.RepoBranch = branch
 	}
+	// Working directories: the same reader as the one-shot command. The
+	// container image relies on the /app defaults; a host install (the
+	// generated systemd unit) points them inside its ReadWritePaths.
+	reconcile.ApplyWorkDirsFromEnv(rcfg, os.Getenv)
 
 	if target := os.Getenv("DEPLOY_TARGET"); target != "" {
 		rcfg.TargetHost = target
