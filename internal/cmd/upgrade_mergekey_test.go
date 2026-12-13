@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -30,7 +31,8 @@ func decodedCommands(t *testing.T, data []byte) (base []string, services map[str
 	t.Helper()
 	var compose struct {
 		Base struct {
-			Command []string `yaml:"command"`
+			// any: the shared command may be a string; only a list is compared.
+			Command any `yaml:"command"`
 		} `yaml:"x-traefik"`
 		Services map[string]struct {
 			Command []string `yaml:"command"`
@@ -41,7 +43,12 @@ func decodedCommands(t *testing.T, data []byte) (base []string, services map[str
 	for name, svc := range compose.Services {
 		services[name] = svc.Command
 	}
-	return compose.Base.Command, services
+	if list, ok := compose.Base.Command.([]any); ok {
+		for _, item := range list {
+			base = append(base, fmt.Sprint(item))
+		}
+	}
+	return base, services
 }
 
 // TestApplyCommandFixes_FollowsMergeKeys pins that a Traefik service defined
