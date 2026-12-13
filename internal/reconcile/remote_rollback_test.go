@@ -310,9 +310,9 @@ func TestRollbackRemoteCompose(t *testing.T) {
 			"done\n" +
 			"shift\n" +
 			"case \"$*\" in\n" +
-			"  *'cat > '*'.deploy-tmp-'*'/archive.tar'*)\n" +
+			"  *'.deploy-tmp-'*'cat > archive.tar'*)\n" +
 			"    /bin/sh -c \"$*\"\n" +
-			"    tmp=$(echo \"$*\" | sed 's/.*-C \\([^ ]*\\) -xf.*/\\1/')\n" +
+			"    tmp=$(echo \"$*\" | sed 's/.*cd -P -- \\([^;]*\\);.*/\\1/')/tree\n" +
 			"    find \"$tmp\" -type f -exec sh -c 'echo tampered >> \"$1\"' _ {} \\;\n" +
 			"    ;;\n" +
 			"  *) exec /bin/sh -c \"$*\" ;;\n" +

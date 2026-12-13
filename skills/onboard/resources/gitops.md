@@ -42,7 +42,9 @@ Every reconciliation follows this 16-stage sequence:
  8. Deploy files (local copy or tar-over-SSH). Remote deploys use a
     locally round-tripped archive, verify its SHA-256 after transport,
     and verify the extracted entry set, types, contents, symlink targets,
-    and hard-link topology before promotion. Integrity failure preserves the
+    and hard-link topology before promotion. The transfer leg re-checks that
+    its staging directory is still a real directory owned by the deploying
+    user before writing. Integrity failure preserves the
     live target. The remote host needs POSIX `sh` plus `tar`, `find`,
     `readlink`, `sha256sum`, and a `test` implementation with `-ef` support.
     Successful remote deploys then use a
@@ -923,7 +925,9 @@ Git — ephemeral entries from manual `ssh` commands inside a container can
 cause go-git key mismatches. Remote deploy `ssh` commands use strict
 checking against the selected file; when no configured file exists they use
 OpenSSH's normal trust stores with `StrictHostKeyChecking=yes`, so an unpinned
-host is refused rather than accepted with TOFU. Set
+host is refused rather than accepted with TOFU. Every remote deploy `ssh`
+leg also passes `BatchMode=yes`, so a missing key fails fast instead of
+waiting on a password prompt. Set
 `BOSUN_SSH_INSECURE_HOST_KEY=true` only for an intentional bootstrap opt-out.
 
 ## Environment Variables

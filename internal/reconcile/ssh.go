@@ -502,6 +502,43 @@ func buildRemoteStageCommand(tmpRoot, stagedDir string) string {
 		"mkdir " + staged + " || { status=$?; rm -rf " + root + "; exit $status; }"
 }
 
+// remoteStagingIdentityMarker prefixes the stderr line the extract leg prints
+// when the staging dir it is about to write into is no longer the one the
+// stage leg created.
+const remoteStagingIdentityMarker = "bosun: remote staging dir failed identity check"
+
+// buildRemoteExtractCommand returns the POSIX sh command for the tar write leg.
+// The stage leg (buildRemoteStageCommand) runs in an earlier ssh session, so
+// before writing anything this leg re-proves that tmpRoot and its tree are
+// still real directories (not symlinks) owned by the deploying user. It then
+// enters tmpRoot with `cd -P`, confirms the physical working directory is
+// exactly tmpRoot (so a swap racing the check cannot redirect the write), and
+// does all further work through relative paths anchored on that directory.
+//
+// The archive is stored inside the private staging root, checked against
+// archiveSHA (exit 78 when sha256sum is missing, 79 on mismatch), extracted
+// into the tree, and removed.
+func buildRemoteExtractCommand(tmpRoot, tmpDir, archiveSHA string) string {
+	root := shellquote.Join(tmpRoot)
+	tree := shellquote.Join(path.Base(tmpDir))
+	parent := shellquote.Join(path.Dir(tmpRoot))
+	base := shellquote.Join(path.Base(tmpRoot))
+	fail := "{ echo " + shellquote.Join(remoteStagingIdentityMarker) + " >&2; exit 1; }"
+	return fmt.Sprintf(
+		"set -eu; umask 077; command -v sha256sum >/dev/null 2>&1 || { echo 'sha256sum is required for transfer verification' >&2; exit %d; }; "+
+			"[ ! -L %s ] && [ -d %s ] && [ -O %s ] || %s; "+
+			"p=$(cd -P -- %s && pwd -P); want=${p%%/}/%s; cd -P -- %s; [ \"$(pwd -P)\" = \"$want\" ] || %s; "+
+			"[ ! -L %s ] && [ -d %s ] && [ -O %s ] || %s; "+
+			"cat > archive.tar; actual=$(sha256sum < archive.tar); actual=${actual%%%% *}; [ \"$actual\" = %s ] || exit %d; tar -C %s -xf archive.tar; rm -f archive.tar",
+		remoteIntegrityUnavailableExit,
+		root, root, root, fail,
+		parent, base, root, fail,
+		tree, tree, tree, fail,
+		shellquote.Join(archiveSHA), remoteTransferChecksumMismatchExit,
+		tree,
+	)
+}
+
 // hostKeyOptions returns the ssh `-o` flags that enforce the configured
 // host-key policy on the exec'd deploy path, so it honors the same
 // BOSUN_SSH_KNOWN_HOSTS / BOSUN_SSH_INSECURE_HOST_KEY config as the go-git
@@ -556,12 +593,21 @@ func hostKeyOptions() []string {
 // controlled candidate list.
 var knownHostsCandidates = buildKnownHostsPaths
 
-// execWithHostKeyOptions builds an exec.Cmd for name with the host-key policy
-// flags (hostKeyOptions) prepended before the caller's args, so every exec'd
-// ssh call gets the same policy and it never drifts per-site. The deploy
-// channel is ssh-only (#795).
+// batchModeOptions disables every interactive ssh prompt (password,
+// passphrase, keyboard-interactive, host-key confirmation). Every deploy leg is
+// unattended, so a missing key must fail fast instead of hanging an interactive
+// run on a prompt until its timeout (CAM-1391).
+var batchModeOptions = []string{"-o", "BatchMode=yes"}
+
+// execWithHostKeyOptions builds an exec.Cmd for name with BatchMode and the
+// host-key policy flags (hostKeyOptions) prepended before the caller's args, so
+// every exec'd ssh call gets the same non-interactive policy and it never
+// drifts per-site. The deploy channel is ssh-only (#795).
 func execWithHostKeyOptions(ctx context.Context, name string, args ...string) *exec.Cmd {
-	full := append(hostKeyOptions(), args...)
+	full := make([]string, 0, len(batchModeOptions)+4+len(args))
+	full = append(full, batchModeOptions...)
+	full = append(full, hostKeyOptions()...)
+	full = append(full, args...)
 	return exec.CommandContext(ctx, name, full...)
 }
 
@@ -814,7 +860,6 @@ func (d *DeployOps) CheckSSHConnectivity(ctx context.Context, host string) error
 
 	cmd := sshExecCommand(ctx,
 		"-o", "ConnectTimeout=5",
-		"-o", "BatchMode=yes",
 		host, "exit", "0",
 	)
 	var stderr bytes.Buffer
@@ -1046,9 +1091,6 @@ func (d *DeployOps) DeployRemote(ctx context.Context, sourceDir, targetHost, tar
 		}
 		tmpRoot := path.Join(targetParent, ".deploy-tmp-"+stageID)
 		tmpDir := path.Join(tmpRoot, "tree")
-		// Transport metadata is isolated from the extracted tree, so every
-		// possible source filename remains legitimate and countable.
-		remoteArchive := path.Join(tmpRoot, "archive.tar")
 		cleanupTmp := func(reason string) {
 			cleanupRemotePath(ctx, targetHost, tmpRoot, reason, true)
 		}
@@ -1091,13 +1133,7 @@ func (d *DeployOps) DeployRemote(ctx context.Context, sourceDir, targetHost, tar
 			Str("source", sourceDir).
 			Str("dest", tmpDir).
 			Msg("Preparing to tar and extract staging directory to remote")
-		remoteCmd := fmt.Sprintf(
-			"set -eu; umask 077; command -v sha256sum >/dev/null 2>&1 || { echo 'sha256sum is required for transfer verification' >&2; exit %d; }; cat > %s; actual=$(sha256sum < %s); actual=${actual%%%% *}; [ \"$actual\" = %s ] || exit %d; tar -C %s -xf %s; rm -f %s",
-			remoteIntegrityUnavailableExit,
-			shellquote.Join(remoteArchive), shellquote.Join(remoteArchive), shellquote.Join(archiveSHA),
-			remoteTransferChecksumMismatchExit,
-			shellquote.Join(tmpDir), shellquote.Join(remoteArchive), shellquote.Join(remoteArchive),
-		)
+		remoteCmd := buildRemoteExtractCommand(tmpRoot, tmpDir, archiveSHA)
 		sshCmd := newSSHTransferCommand(ctx, targetHost, remoteCmd)
 		archive, err := os.Open(archivePath)
 		if err != nil {

@@ -257,25 +257,34 @@ OpenSSH default stores; container-only pins must be persisted.
 
 ### Connection Validation
 
-**Implementation**: `internal/internal/reconcile/deploy.go`
+**Implementation**: `internal/reconcile/ssh.go`
 
-SSH connections include multiple security controls:
+Every ssh leg on the deploy channel (connectivity probe, tar and single-file
+staging, transfer, verification, swap, cleanup, remote compose, backup) is
+built by one shared option builder, so each carries `BatchMode=yes` ahead of
+the host-key policy flags. The connectivity probe adds a connect timeout:
 
 ```go
-// SSH connection with security options
-cmd := exec.CommandContext(ctx, "ssh",
-    "-o", "ConnectTimeout=5",    // Prevent hanging on unreachable hosts
-    "-o", "BatchMode=yes",        // Disable password prompts (key-only)
-    host, "exit", "0",
-)
+// Shared builder: every leg
+ssh -o BatchMode=yes <host-key policy flags> host <remote command>
+
+// Connectivity probe
+ssh -o BatchMode=yes <host-key policy flags> -o ConnectTimeout=5 host exit 0
 ```
 
 **Security Options**:
 
 | Option | Value | Purpose |
 |--------|-------|---------|
-| `ConnectTimeout` | 5 seconds | Prevent DoS via slow hosts |
-| `BatchMode` | yes | Disable interactive prompts, enforce key auth |
+| `ConnectTimeout` | 5 seconds | Prevent DoS via slow hosts (probe) |
+| `BatchMode` | yes | Disable interactive prompts on every leg, enforce key auth |
+
+The tar deploy creates its private staging directory in one ssh session and
+writes into it in the next. Before writing, the write leg re-checks that the
+staging root and its tree are still real directories (not symlinks) owned by
+the deploying user, enters the root with `cd -P`, confirms its physical path,
+and writes only through paths relative to it. A swapped staging directory
+fails the attempt before anything is written.
 
 ### Host-Key Verification
 
