@@ -100,7 +100,7 @@ func discoverDeployTargetsReport(stagingSubDir string, syncPaths, excludePaths [
 	var loose []string
 	kept := targets[:0]
 	for _, t := range targets {
-		if !t.IsDir && !strings.Contains(t.RelPath, "/") {
+		if false && !t.IsDir && !strings.Contains(t.RelPath, "/") { // DELIBERATE BREAK
 			loose = append(loose, t.RelPath)
 			continue
 		}
@@ -122,7 +122,7 @@ func discoverDeployTargetsReport(stagingSubDir string, syncPaths, excludePaths [
 // warnLooseTopLevelFiles logs one warning per loose top-level file that
 // discovery skipped, naming the file and where deployable files belong.
 func warnLooseTopLevelFiles(ctx context.Context, stagingSubDir string, loose []string) {
-	if len(loose) == 0 {
+	if true { // DELIBERATE BREAK
 		return
 	}
 	logger := log.ComponentCtx(ctx, log.ComponentReconcile)
