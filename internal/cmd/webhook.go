@@ -165,9 +165,8 @@ func runWebhook(cmd *cobra.Command, args []string) {
 	}()
 
 	// Wait for shutdown signal
-	sigCh := make(chan os.Signal, 1)
-	signal.Notify(sigCh, syscall.SIGTERM, syscall.SIGINT)
-	defer signal.Stop(sigCh)
+	sigCh, stopSignals := notifyWebhookShutdown()
+	defer stopSignals()
 	<-sigCh
 
 	ui.Info("Shutting down...")
@@ -178,6 +177,16 @@ func runWebhook(cmd *cobra.Command, args []string) {
 		ui.Error("Shutdown error: %v", err)
 	}
 	ui.Success("Webhook server stopped")
+}
+
+// notifyWebhookShutdown registers a channel for SIGTERM and SIGINT and returns
+// it with a stop func that unregisters it. runWebhook defers the stop so the
+// channel does not stay registered, swallowing those signals, after it returns.
+// Tests replace it to observe that the stop runs.
+var notifyWebhookShutdown = func() (<-chan os.Signal, func()) {
+	ch := make(chan os.Signal, 1)
+	signal.Notify(ch, syscall.SIGTERM, syscall.SIGINT)
+	return ch, func() { signal.Stop(ch) }
 }
 
 // maxWebhookBodySize caps request bodies on the standalone webhook receiver to

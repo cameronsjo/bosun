@@ -54,6 +54,15 @@ type Server struct {
 
 	// Track in-flight reconciliation goroutines for graceful shutdown
 	wg sync.WaitGroup
+
+	// listen binds the server's address. nil means net.Listen; tests replace
+	// it to bind port 0, which ValidateConfig rejects as a configured port.
+	listen func(network, address string) (net.Listener, error)
+
+	// listenerMu guards listener: Start writes it on the server goroutine
+	// while boundAddr may read it from any other.
+	listenerMu sync.Mutex
+	listener   net.Listener
 }
 
 // NewServer creates a new HTTP server for the daemon.
@@ -118,8 +127,33 @@ func SanitizeWebhookPusherName(name string) string {
 // listen address (all interfaces when unset).
 func (s *Server) Start(port int) error {
 	s.server.Addr = listenAddr(s.daemon.config.ListenAddr, port)
-	ui.Info("HTTP server listening on %s", s.server.Addr)
-	return s.server.ListenAndServe()
+	listen := s.listen
+	if listen == nil {
+		listen = net.Listen
+	}
+	listener, err := listen("tcp", s.server.Addr)
+	if err != nil {
+		return err
+	}
+	s.listenerMu.Lock()
+	s.listener = listener
+	s.listenerMu.Unlock()
+
+	ui.Info("HTTP server listening on %s", listener.Addr())
+	// Serve closes the listener on return, including when Shutdown already ran
+	// and it returns http.ErrServerClosed at once.
+	return s.server.Serve(listener)
+}
+
+// boundAddr returns the address the HTTP listener actually bound, or nil
+// before Start has bound it.
+func (s *Server) boundAddr() net.Addr {
+	s.listenerMu.Lock()
+	defer s.listenerMu.Unlock()
+	if s.listener == nil {
+		return nil
+	}
+	return s.listener.Addr()
 }
 
 // Shutdown gracefully shuts down the HTTP server.
