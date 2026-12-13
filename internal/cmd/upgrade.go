@@ -766,6 +766,9 @@ func addCommandFlagsToNode(doc *yaml.Node, flags []string) error {
 	if servicesNode.Kind == yaml.AliasNode {
 		return errors.New("'services' is a YAML alias; editing it would change the anchor it points to, so edit the compose file by hand")
 	}
+	if servicesNode.Anchor != "" {
+		return fmt.Errorf("'services' carries the YAML anchor &%s that other mappings may merge; edit the compose file by hand", servicesNode.Anchor)
+	}
 
 	// Find the Traefik service by image or name, as parseTraefikService does.
 	traefikNode, traefikName := findTraefikServiceNode(servicesNode)
@@ -780,6 +783,12 @@ func addCommandFlagsToNode(doc *yaml.Node, flags []string) error {
 	}
 	if traefikNode.Kind != yaml.MappingNode {
 		return fmt.Errorf("service %q is not a mapping", traefikName)
+	}
+	if traefikNode.Anchor != "" {
+		// Other services may merge this mapping (<<: *name); a command added
+		// or edited here would flow into theirs.
+		return fmt.Errorf("service %q carries the YAML anchor &%s that other services may merge; add the flags by hand",
+			traefikName, traefikNode.Anchor)
 	}
 
 	// Find or create "command" key
@@ -799,7 +808,9 @@ func addCommandFlagsToNode(doc *yaml.Node, flags []string) error {
 			}
 			valueNode = local
 		}
-		mergeCommandFlags(valueNode, flags)
+		if err := mergeCommandFlags(valueNode, flags); err != nil {
+			return err
+		}
 		if commandNode != nil {
 			// Replace the alias in place, keeping the key where it is.
 			*commandNode = *valueNode
@@ -819,8 +830,7 @@ func addCommandFlagsToNode(doc *yaml.Node, flags []string) error {
 
 	// Merge flags into the existing command
 	if commandNode.Kind == yaml.SequenceNode {
-		mergeCommandFlags(commandNode, flags)
-		return nil
+		return mergeCommandFlags(commandNode, flags)
 	}
 
 	// If command is a scalar string, convert to sequence
@@ -836,8 +846,7 @@ func addCommandFlagsToNode(doc *yaml.Node, flags []string) error {
 				Value: item,
 			})
 		}
-		mergeCommandFlags(commandNode, flags)
-		return nil
+		return mergeCommandFlags(commandNode, flags)
 	}
 
 	return fmt.Errorf("unsupported command format")
@@ -959,7 +968,9 @@ func commandFlagKey(flag string) string {
 // mergeCommandFlags applies flags to a command sequence. A flag whose name is
 // already present (ignoring case) has its value replaced in place, so a fix
 // never leaves two settings for one option; a flag that is absent is appended.
-func mergeCommandFlags(command *yaml.Node, flags []string) {
+// An item that matches and carries an anchor (&name) is refused: other
+// services may alias it, and replacing it would drop the anchor they need.
+func mergeCommandFlags(command *yaml.Node, flags []string) error {
 	for _, flag := range flags {
 		key := commandFlagKey(flag)
 		replaced := false
@@ -968,10 +979,14 @@ func mergeCommandFlags(command *yaml.Node, flags []string) {
 			if resolved == nil || resolved.Kind != yaml.ScalarNode || !strings.EqualFold(commandFlagKey(resolved.Value), key) {
 				continue
 			}
-			if item.Kind == yaml.AliasNode {
+			switch {
+			case item.Kind == yaml.AliasNode:
 				// Replace the alias, not the anchored scalar it points to.
 				*item = yaml.Node{Kind: yaml.ScalarNode, Value: flag}
-			} else {
+			case item.Anchor != "":
+				return fmt.Errorf("command flag %q carries the YAML anchor &%s that other services may share; set %s by hand",
+					item.Value, item.Anchor, flag)
+			default:
 				item.Value = flag
 			}
 			replaced = true
@@ -983,6 +998,7 @@ func mergeCommandFlags(command *yaml.Node, flags []string) {
 			})
 		}
 	}
+	return nil
 }
 
 // findMapValue finds a value node in a YAML mapping by key.

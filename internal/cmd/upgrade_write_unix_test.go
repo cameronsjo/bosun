@@ -3,6 +3,7 @@
 package cmd
 
 import (
+	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -51,24 +52,75 @@ func TestWriteFilePreservePerms_HardLink(t *testing.T) {
 	assert.Empty(t, tempLeftovers(t, dir))
 }
 
-// TestWriteFilePreservePerms_UnwritableDirectory covers a writable file in a
-// directory the writer cannot create files in, as with a single file
-// bind-mounted into a read-only directory: it is overwritten in place.
-func TestWriteFilePreservePerms_UnwritableDirectory(t *testing.T) {
+// unwritableDirWithFile makes a writable file in a directory the writer cannot
+// create files in, as with a single file bind-mounted into a read-only
+// directory.
+func unwritableDirWithFile(t *testing.T) (dir, path string) {
+	t.Helper()
 	if os.Geteuid() == 0 {
 		t.Skip("root ignores directory modes")
 	}
-	dir := t.TempDir()
-	path := filepath.Join(dir, "compose.yml")
+	dir = t.TempDir()
+	path = filepath.Join(dir, "compose.yml")
 	require.NoError(t, os.WriteFile(path, []byte("old\n"), 0o644))
 	require.NoError(t, os.Chmod(dir, 0o555))
 	t.Cleanup(func() { _ = os.Chmod(dir, 0o755) })
+	return dir, path
+}
 
-	require.NoError(t, writeFilePreservePerms(path, []byte("new\n")))
+// TestWriteFilePreservePerms_UnwritableDirectory covers a writable file in a
+// directory the writer cannot create files in. A complete copy is staged in
+// the system temp directory before the target is truncated and overwritten.
+func TestWriteFilePreservePerms_UnwritableDirectory(t *testing.T) {
+	t.Run("overwritten in place from a copy staged in TMPDIR", func(t *testing.T) {
+		_, path := unwritableDirWithFile(t)
+		stage := t.TempDir()
+		t.Setenv("TMPDIR", stage)
 
-	data, err := os.ReadFile(path)
-	require.NoError(t, err)
-	assert.Equal(t, "new\n", string(data))
+		require.NoError(t, writeFilePreservePerms(path, []byte("new\n")))
+
+		data, err := os.ReadFile(path)
+		require.NoError(t, err)
+		assert.Equal(t, "new\n", string(data))
+		assert.Empty(t, tempLeftovers(t, stage), "the staged copy is removed after success")
+	})
+
+	t.Run("a failed overwrite keeps the staged copy", func(t *testing.T) {
+		_, path := unwritableDirWithFile(t)
+		stage := t.TempDir()
+		t.Setenv("TMPDIR", stage)
+		previous := overwriteTarget
+		overwriteTarget = func(string, []byte) error { return errors.New("interrupted") }
+		t.Cleanup(func() { overwriteTarget = previous })
+
+		err := writeFilePreservePerms(path, []byte("new\n"))
+
+		require.Error(t, err)
+		left := tempLeftovers(t, stage)
+		require.Len(t, left, 1)
+		assert.Contains(t, err.Error(), filepath.Join(stage, left[0]))
+		kept, readErr := os.ReadFile(filepath.Join(stage, left[0]))
+		require.NoError(t, readErr)
+		assert.Equal(t, "new\n", string(kept))
+	})
+
+	t.Run("refused when no copy can be staged anywhere", func(t *testing.T) {
+		_, path := unwritableDirWithFile(t)
+		t.Setenv("TMPDIR", filepath.Join(t.TempDir(), "missing"))
+		overwritten := false
+		previous := overwriteTarget
+		overwriteTarget = func(string, []byte) error { overwritten = true; return nil }
+		t.Cleanup(func() { overwriteTarget = previous })
+
+		err := writeFilePreservePerms(path, []byte("new\n"))
+
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "file left unchanged")
+		assert.False(t, overwritten)
+		data, readErr := os.ReadFile(path)
+		require.NoError(t, readErr)
+		assert.Equal(t, "old\n", string(data))
+	})
 }
 
 // TestWriteFilePreservePerms_ReadOnlyFile pins that a file the writer may not

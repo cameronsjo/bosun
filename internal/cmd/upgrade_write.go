@@ -30,9 +30,15 @@ var overwriteTarget = overwriteInPlace
 //     replaced by an atomic rename.
 //   - A file a rename would detach from what uses it (another hard link, an
 //     owner the temp file cannot take, or a bind-mounted single file, where the
-//     rename fails with EBUSY or EXDEV) is overwritten in place from the
-//     already complete temp copy and fsynced. If that overwrite fails, the temp
-//     copy is kept and the error names it.
+//     rename fails with EBUSY or EXDEV) is overwritten in place and fsynced.
+//     That overwrite truncates first, so it is not atomic: an interruption can
+//     leave the target partial. The complete, synced temp copy exists before
+//     the truncation and survives a crash (only a clean return removes it); if
+//     the overwrite fails, it is kept and the error names it.
+//   - When no temp file can be created beside the target (a single file
+//     bind-mounted into a read-only directory), the copy is staged in the
+//     system temp directory instead; when that fails too, the write is
+//     refused rather than truncating the target with no copy anywhere.
 func writeFilePreservePerms(path string, data []byte) error {
 	target, err := resolveWriteTarget(path)
 	if err != nil {
@@ -59,14 +65,23 @@ func writeFilePreservePerms(path string, data []byte) error {
 	}
 
 	dir := filepath.Dir(target)
-	tmp, err := os.CreateTemp(dir, "."+filepath.Base(target)+".bosun-*")
+	pattern := "." + filepath.Base(target) + ".bosun-*"
+	tmp, err := os.CreateTemp(dir, pattern)
+	inPlaceOnly := false
 	if err != nil {
 		if !exists {
 			return err
 		}
 		// The file is writable but its directory is not, as with a single file
-		// bind-mounted into a read-only directory: overwrite in place.
-		return overwriteInPlace(target, data)
+		// bind-mounted into a read-only directory. Stage the copy elsewhere so
+		// one exists before the in-place overwrite truncates the target.
+		var stageErr error
+		tmp, stageErr = os.CreateTemp("", pattern)
+		if stageErr != nil {
+			return fmt.Errorf("cannot stage a copy of %s before overwriting it in place (beside it: %v; temp directory: %w); file left unchanged",
+				target, err, stageErr)
+		}
+		inPlaceOnly = true
 	}
 	tmpName := tmp.Name()
 	keepTemp := false
@@ -80,7 +95,7 @@ func writeFilePreservePerms(path string, data []byte) error {
 		return fmt.Errorf("write temp file for %s: %w", target, err)
 	}
 
-	if exists && !replaceableByRename(info, tmpName) {
+	if inPlaceOnly || (exists && !replaceableByRename(info, tmpName)) {
 		return overwriteFromTemp(target, data, tmpName, &keepTemp)
 	}
 

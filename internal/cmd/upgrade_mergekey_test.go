@@ -154,6 +154,21 @@ services:
 			wantCommand: []string{"--new.flag=value"},
 		},
 		{
+			name: "anchored flag that does not match is left alone",
+			compose: `services:
+  traefik:
+    image: traefik:v3.2
+    command:
+      - &keep "--api.dashboard=true"
+  other:
+    image: nginx
+    command:
+      - *keep
+`,
+			service:     "traefik",
+			wantCommand: []string{"--api.dashboard=true", "--new.flag=value"},
+		},
+		{
 			name: "inherited null command",
 			compose: `x-traefik: &traefik-base
   image: traefik:v3.2
@@ -243,6 +258,41 @@ services: *svcs
 <<: *root
 `,
 			wantErr: "'services' comes from a YAML merge key",
+		},
+		{
+			name: "service mapping carries an anchor other services merge",
+			compose: `services:
+  traefik: &tr
+    image: traefik:v3.2
+  other:
+    <<: *tr
+    image: nginx
+`,
+			wantErr: `service "traefik" carries the YAML anchor &tr`,
+		},
+		{
+			name: "services mapping carries an anchor",
+			compose: `services: &svcs
+  traefik:
+    image: traefik:v3.2
+x-copy:
+  <<: *svcs
+`,
+			wantErr: "'services' carries the YAML anchor &svcs",
+		},
+		{
+			name: "matching command flag carries an anchor",
+			compose: `services:
+  traefik:
+    image: traefik:v3.2
+    command:
+      - &flag "--new.flag=old"
+  other:
+    image: nginx
+    command:
+      - *flag
+`,
+			wantErr: "carries the YAML anchor &flag",
 		},
 		{
 			name: "service is not a mapping",
