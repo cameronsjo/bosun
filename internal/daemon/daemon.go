@@ -2927,6 +2927,12 @@ func ValidateConfig(cfg *Config) error {
 		if err := reconcile.ValidatePostSyncHooks(cfg.ReconcileConfig.PostSyncHooks.Value); err != nil {
 			errs = append(errs, err.Error())
 		}
+		// Warn, not refuse: hook passes had no limit before CAM-2283, and
+		// refusing would break startup for configurations that still work
+		// once the operator raises BOSUN_POST_SYNC_HOOK_TIMEOUT.
+		for _, w := range cfg.ReconcileConfig.PostSyncHookBudgetWarnings() {
+			log.Warn().Str("component", "post_sync_hooks").Msg(w)
+		}
 		for _, target := range cfg.ReconcileConfig.Targets {
 			if err := reconcile.ValidatePostSyncHooks(target.PostSyncHooks); err != nil {
 				errs = append(errs, fmt.Sprintf("target %q: %v", target.Name, err))
