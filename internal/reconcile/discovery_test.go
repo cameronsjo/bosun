@@ -1,10 +1,15 @@
 package reconcile
 
 import (
+	"bytes"
+	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
+	logpkg "github.com/cameronsjo/bosun/internal/log"
+	"github.com/rs/zerolog"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -47,15 +52,23 @@ func TestDiscoverDeployTargets(t *testing.T) {
 			},
 		},
 		{
-			name: "top-level files returned as-is",
+			// CAM-2248: a loose top-level file would land straight in the
+			// appdata root on the host, so discovery skips it.
+			name: "loose top-level files are skipped",
 			setup: func(t *testing.T, dir string) {
 				require.NoError(t, os.WriteFile(filepath.Join(dir, "extra.conf"), []byte("x"), 0644))
 				mkdirs(t, dir, "compose")
 			},
 			want: []DeployTarget{
 				{RelPath: "compose", TargetPath: "compose", IsDir: true},
-				{RelPath: "extra.conf", TargetPath: "extra.conf", IsDir: false},
 			},
+		},
+		{
+			name: "only loose top-level files yields no targets",
+			setup: func(t *testing.T, dir string) {
+				require.NoError(t, os.WriteFile(filepath.Join(dir, "README.md"), []byte("x"), 0644))
+			},
+			want: nil,
 		},
 		{
 			name: "allowlist filters to matching targets",
@@ -190,6 +203,84 @@ func TestDiscoverDeployTargets_TopLevelRepoDirs_DiscoveredCorrectly(t *testing.T
 	}
 	assert.Equal(t, want, got,
 		"discoverDeployTargets must return all top-level entries — locking the GH#214 'Syncing .beads/.claude/unraid' shape so refactors can't silently change discovery scope")
+}
+
+// TestDiscoverDeployTargetsReport_LooseTopLevelFiles covers CAM-2248: a loose
+// file at the top level of the infra directory is never a deploy target, is
+// reported by name (sorted) when the sync filters would have deployed it, and
+// leaves directory discovery unchanged.
+func TestDiscoverDeployTargetsReport_LooseTopLevelFiles(t *testing.T) {
+	setup := func(t *testing.T) string {
+		base := evalSymlinks(t, t.TempDir())
+		mkdirs(t, base, "appdata/traefik", "compose", "extras")
+		require.NoError(t, os.WriteFile(filepath.Join(base, "appdata", "solo.yaml"), []byte("x"), 0644))
+		require.NoError(t, os.WriteFile(filepath.Join(base, "zeta.conf"), []byte("x"), 0644))
+		require.NoError(t, os.WriteFile(filepath.Join(base, "alpha.env"), []byte("x"), 0644))
+		return base
+	}
+	dirTargets := []DeployTarget{
+		{RelPath: "appdata/solo.yaml", TargetPath: "solo.yaml", IsDir: false},
+		{RelPath: "appdata/traefik", TargetPath: "traefik", IsDir: true},
+		{RelPath: "compose", TargetPath: "compose", IsDir: true},
+		{RelPath: "extras", TargetPath: "extras", IsDir: true},
+	}
+
+	t.Run("skipped and reported", func(t *testing.T) {
+		got, loose, err := discoverDeployTargetsReport(setup(t), nil, nil)
+		require.NoError(t, err)
+		assert.Equal(t, dirTargets, got, "directories and appdata children behave as before")
+		assert.Equal(t, []string{"alpha.env", "zeta.conf"}, loose)
+	})
+
+	t.Run("excluded loose file is not reported", func(t *testing.T) {
+		got, loose, err := discoverDeployTargetsReport(setup(t), nil, []string{"zeta.conf"})
+		require.NoError(t, err)
+		assert.Equal(t, dirTargets, got)
+		assert.Equal(t, []string{"alpha.env"}, loose)
+	})
+
+	t.Run("allowlist that omits loose files reports none", func(t *testing.T) {
+		got, loose, err := discoverDeployTargetsReport(setup(t), []string{"appdata/**", "compose"}, nil)
+		require.NoError(t, err)
+		assert.Equal(t, dirTargets[:3], got)
+		assert.Empty(t, loose)
+	})
+
+	t.Run("allowlisted loose file is still skipped", func(t *testing.T) {
+		got, loose, err := discoverDeployTargetsReport(setup(t), []string{"zeta.conf", "compose"}, nil)
+		require.NoError(t, err)
+		assert.Equal(t, []DeployTarget{{RelPath: "compose", TargetPath: "compose", IsDir: true}}, got)
+		assert.Equal(t, []string{"zeta.conf"}, loose)
+	})
+}
+
+func TestWarnLooseTopLevelFiles(t *testing.T) {
+	t.Run("names each file and where deployable files belong", func(t *testing.T) {
+		var logs bytes.Buffer
+		logger := zerolog.New(&logs).Level(zerolog.WarnLevel)
+		ctx := logpkg.WithContext(context.Background(), &logger)
+
+		warnLooseTopLevelFiles(ctx, "/staging/infra", []string{"alpha.env", "zeta.conf"})
+
+		lines := strings.Split(strings.TrimSpace(logs.String()), "\n")
+		require.Len(t, lines, 2, "one warning per skipped file")
+		for i, name := range []string{"alpha.env", "zeta.conf"} {
+			assert.Contains(t, lines[i], `"level":"warn"`)
+			assert.Contains(t, lines[i], name)
+			assert.Contains(t, lines[i], "not deployed")
+			assert.Contains(t, lines[i], "appdata/<service>/")
+			assert.Contains(t, lines[i], "compose/")
+		}
+	})
+
+	t.Run("silent when nothing was skipped", func(t *testing.T) {
+		var logs bytes.Buffer
+		logger := zerolog.New(&logs).Level(zerolog.WarnLevel)
+		ctx := logpkg.WithContext(context.Background(), &logger)
+
+		warnLooseTopLevelFiles(ctx, "/staging/infra", nil)
+		assert.Empty(t, logs.String())
+	})
 }
 
 func TestHasTarget(t *testing.T) {
