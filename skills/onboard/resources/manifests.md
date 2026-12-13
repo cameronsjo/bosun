@@ -262,7 +262,7 @@ This applies only to compose services. An `environment` or `labels` key anywhere
 
 ## Chart Templates (Helm-aligned)
 
-Charts under `charts/` render Go templates from `charts/templates/` with Sprig plus `include "name" .`, `nindent` and `toYaml`. `include` nests at most 64 levels: a template that includes itself, directly or through other templates, fails with `template include depth exceeded maximum` instead of crashing. Chart names, template names (the chart's `templates:` list, `dependencies:` names, and names passed to `include`) must resolve inside `charts/` and `charts/templates/`: `../other` is rejected with `path traversal detected`. The check is on the path text and does not follow symlinks.
+Charts under `charts/` render Go templates from `charts/templates/` with Sprig plus `include "name" .`, `nindent` and `toYaml`. Sprig's `env`, `expandenv` and `getHostByName` are not available, as in reconcile templates: a chart template, `_helpers.tpl` or inline template that calls one fails to parse. `include` nests at most 64 levels: a template that includes itself, directly or through other templates, fails with `template include depth exceeded maximum` instead of crashing. Chart names, template names (the chart's `templates:` list, `dependencies:` names, and names passed to `include`) must resolve inside `charts/` and `charts/templates/`: `../other` is rejected with `path traversal detected`. The check is on the path text and does not follow symlinks.
 
 ## Sidecars (needs/services)
 

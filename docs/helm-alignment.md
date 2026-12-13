@@ -177,7 +177,7 @@ compose:
 
 ### Available Functions
 
-All [Sprig functions](https://masterminds.github.io/sprig/) are available, plus the functions below. This applies to chart templates. Reconcile `.tmpl` files and `bosun render` exclude `env`, `expandenv`, and `getHostByName`.
+All [Sprig functions](https://masterminds.github.io/sprig/) except `env`, `expandenv`, and `getHostByName` are available, plus the functions below. Chart templates, reconcile `.tmpl` files, and `bosun render` share this allowlist; a template that calls an excluded function fails to parse.
 
 | Function | Description |
 |----------|-------------|

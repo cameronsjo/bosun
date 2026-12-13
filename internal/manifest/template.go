@@ -10,7 +10,7 @@ import (
 	"sync/atomic"
 	"text/template"
 
-	"github.com/Masterminds/sprig/v3"
+	"github.com/cameronsjo/bosun/internal/reconcile"
 	"gopkg.in/yaml.v3"
 )
 
@@ -67,9 +67,12 @@ func NewTemplateEngine(templatesDir string) (*TemplateEngine, error) {
 	return engine, nil
 }
 
-// funcMap returns the template function map including Sprig functions.
+// funcMap returns the template function map: the Template Function Allowlist
+// shared with reconcile and bosun render (Sprig minus env, expandenv and
+// getHostByName), plus the chart engine's own functions. A chart template that
+// calls a function outside it fails to parse.
 func (e *TemplateEngine) funcMap() template.FuncMap {
-	funcs := sprig.TxtFuncMap()
+	funcs := reconcile.SafeSprigFuncMap()
 
 	// Add custom bosun functions
 	funcs["include"] = e.includeFunc
