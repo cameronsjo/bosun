@@ -5,7 +5,9 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
+	"unicode/utf8"
 )
 
 // shouldSkipDeploy returns true if the deploy should be skipped because the
@@ -418,6 +420,40 @@ type composeFailureResult struct {
 	Kind      composeFailureKind
 	Unhealthy []string // container names that are running but unhealthy
 	Failed    []string // container names that failed to start
+}
+
+// composeHealthFailurePattern matches compose output that names a health
+// failure, e.g. "dependency failed to start: container db is unhealthy".
+var composeHealthFailurePattern = regexp.MustCompile(`(?i)\bunhealthy\b`)
+
+// composeRecreatedPattern matches compose progress lines showing that a
+// container was (re)created or started by this compose up.
+var composeRecreatedPattern = regexp.MustCompile(`(?mi)^\s*Container\s+\S+\s+(Recreated|Created|Started)\s*$`)
+
+// composeFailureIsHealthRelated reports whether a non-zero compose up exit is
+// attributable to container health: compose's output must name a health
+// failure AND show that services were actually recreated. Anything else (a
+// network that cannot be created, an image pull error) fails before the old
+// containers are touched, so their still running proves nothing (CAM-1920).
+func composeFailureIsHealthRelated(output string) bool {
+	return composeHealthFailurePattern.MatchString(output) && composeRecreatedPattern.MatchString(output)
+}
+
+// maxLoggedComposeOutput bounds the compose stderr copied into a log line.
+const maxLoggedComposeOutput = 4096
+
+// boundComposeOutput returns the tail of compose's output, at most
+// maxLoggedComposeOutput bytes: compose prints the failure cause last.
+func boundComposeOutput(output string) string {
+	output = strings.TrimSpace(output)
+	if len(output) <= maxLoggedComposeOutput {
+		return output
+	}
+	tail := output[len(output)-maxLoggedComposeOutput:]
+	for len(tail) > 0 && !utf8.RuneStart(tail[0]) {
+		tail = tail[1:]
+	}
+	return "[truncated] ..." + tail
 }
 
 // composePSEntry represents a single container from `docker compose ps --format json`.
