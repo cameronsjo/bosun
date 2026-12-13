@@ -295,6 +295,30 @@ x-copy:
 			wantErr: "carries the YAML anchor &flag",
 		},
 		{
+			name: "traefik only reachable through a merge key under services",
+			compose: `x-base: &base
+  traefik:
+    image: traefik:v3.2
+services:
+  <<: *base
+  web:
+    image: nginx
+`,
+			wantErr: "services come from a YAML merge key",
+		},
+		{
+			name: "merged lower-named traefik next to an own traefik service",
+			compose: `x-base: &base
+  edge:
+    image: traefik:v3.2
+services:
+  <<: *base
+  proxy:
+    image: traefik:v3.1
+`,
+			wantErr: "services come from a YAML merge key",
+		},
+		{
 			name: "service is not a mapping",
 			compose: `services:
   traefik: "traefik:v3.2"

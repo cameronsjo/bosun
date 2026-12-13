@@ -766,6 +766,12 @@ func addCommandFlagsToNode(doc *yaml.Node, flags []string) error {
 	if servicesNode.Kind == yaml.AliasNode {
 		return errors.New("'services' is a YAML alias; editing it would change the anchor it points to, so edit the compose file by hand")
 	}
+	if hasYAMLMergeKey(servicesNode) {
+		// Services merged in from elsewhere decode as services, but editing
+		// them would mean editing the shared source; and treating "<<" as a
+		// service name would pick the wrong service.
+		return errors.New("services come from a YAML merge key ('<<' under 'services'); edit the compose file by hand")
+	}
 	if servicesNode.Anchor != "" {
 		return fmt.Errorf("'services' carries the YAML anchor &%s that other mappings may merge; edit the compose file by hand", servicesNode.Anchor)
 	}
@@ -867,6 +873,10 @@ func findTraefikServiceNode(services *yaml.Node) (node *yaml.Node, name string) 
 	var best *yaml.Node
 	bestName := ""
 	for i := 0; i+1 < len(services.Content); i += 2 {
+		if isYAMLMergeKey(services.Content[i]) {
+			// Not a service; addCommandFlagsToNode refuses this layout.
+			continue
+		}
 		serviceName := resolveYAMLAlias(services.Content[i]).Value
 		serviceNode := services.Content[i+1]
 
@@ -894,6 +904,16 @@ func resolveYAMLAlias(n *yaml.Node) *yaml.Node {
 		n = n.Alias
 	}
 	return n
+}
+
+// hasYAMLMergeKey reports whether a mapping has a merge key (<<) of its own.
+func hasYAMLMergeKey(mapping *yaml.Node) bool {
+	for i := 0; i+1 < len(mapping.Content); i += 2 {
+		if isYAMLMergeKey(mapping.Content[i]) {
+			return true
+		}
+	}
+	return false
 }
 
 // isYAMLMergeKey reports whether a mapping key is the merge key <<.
