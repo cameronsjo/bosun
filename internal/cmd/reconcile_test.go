@@ -242,7 +242,7 @@ func TestApplyTargetsOverrideForCLI(t *testing.T) {
 			cfg := reconcile.DefaultConfig()
 			cfg.Targets = append([]reconcile.Target(nil), configured...)
 
-			applyTargetsOverrideForCLI(cfg, tt.value)
+			config.ApplyTargetsOverride(cfg, tt.value)
 
 			assert.Equal(t, tt.wantTargets, cfg.Targets)
 			assert.Equal(t, tt.wantFromEnv, cfg.TargetsFromEnv)
