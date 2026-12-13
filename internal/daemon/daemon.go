@@ -2713,6 +2713,31 @@ func ConfigFromEnv() *Config {
 			log.Warn().Str("env", "BOSUN_BACKUP_TIMEOUT").Str("value", v).Msg("Skipping env var. Reason: invalid duration format")
 		}
 	}
+	// Render and post-sync hook step deadlines (CAM-2283). Same parsing as the
+	// compose-up and backup timeouts: Go duration or plain seconds, positive
+	// only; anything else warns and keeps the default.
+	for _, step := range []struct {
+		env   string
+		field *time.Duration
+	}{
+		{"BOSUN_RENDER_TIMEOUT", &rcfg.RenderTimeout},
+		{"BOSUN_POST_SYNC_HOOK_TIMEOUT", &rcfg.PostSyncHookTimeout},
+	} {
+		v := os.Getenv(step.env)
+		if v == "" {
+			continue
+		}
+		d, ok := parseDurationOrSeconds(v)
+		switch {
+		case !ok:
+			log.Warn().Str("env", step.env).Str("value", v).Msg("Skipping env var. Reason: invalid duration format")
+		case d <= 0:
+			log.Warn().Str("env", step.env).Str("value", v).Msg("Skipping env var. Reason: duration must be positive")
+		default:
+			log.Debug().Str("env", step.env).Int64("duration_ms", d.Milliseconds()).Msg("Step timeout configured from environment")
+			*step.field = d
+		}
+	}
 	if v := os.Getenv("BOSUN_HEALTH_CHECK_TIMEOUT"); v != "" {
 		if d, ok := parseDurationOrSeconds(v); ok {
 			if d < 0 {

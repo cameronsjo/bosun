@@ -216,6 +216,12 @@ func ExecutePostSyncHooks(ctx context.Context, client *docker.Client, hooks []Po
 
 	var errs []string
 	for _, hook := range hooks {
+		// Stop at the first sign the pass's context has ended: every later
+		// hook would fail against a dead context anyway, and the caller must
+		// see the deadline rather than a list of per-hook errors (CAM-2283).
+		if err := ctx.Err(); err != nil {
+			return hookPassInterrupted(ctx, errs)
+		}
 		action := hook.effectiveAction()
 
 		// Per-hook delay: wait before executing this hook's action.
@@ -275,8 +281,21 @@ func ExecutePostSyncHooks(ctx context.Context, client *docker.Client, hooks []Po
 		}
 	}
 
+	if ctx.Err() != nil {
+		return hookPassInterrupted(ctx, errs)
+	}
 	if len(errs) > 0 {
 		return fmt.Errorf("post-sync hook failures: %s", strings.Join(errs, "; "))
 	}
 	return nil
+}
+
+// hookPassInterrupted wraps the context's cause so callers can match
+// ErrStepTimeout or context errors, keeping any per-hook errors gathered first.
+func hookPassInterrupted(ctx context.Context, errs []string) error {
+	cause := context.Cause(ctx)
+	if len(errs) == 0 {
+		return fmt.Errorf("post-sync hooks interrupted: %w", cause)
+	}
+	return fmt.Errorf("post-sync hooks interrupted: %w (after failures: %s)", cause, strings.Join(errs, "; "))
 }

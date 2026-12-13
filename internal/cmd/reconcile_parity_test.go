@@ -60,6 +60,8 @@ var allowedDifferences = map[string]string{
 	"HealthCheckInterval":     "gap (bosun#676): daemon reads BOSUN_HEALTH_CHECK_INTERVAL",
 	"ComposeUpTimeout":        "gap (bosun#676): daemon reads BOSUN_COMPOSE_UP_TIMEOUT",
 	"BackupTimeout":           "gap (bosun#676): daemon reads BOSUN_BACKUP_TIMEOUT",
+	"RenderTimeout":           "gap (bosun#676): daemon reads BOSUN_RENDER_TIMEOUT",
+	"PostSyncHookTimeout":     "gap (bosun#676): daemon reads BOSUN_POST_SYNC_HOOK_TIMEOUT",
 	"RestartBreakerEnabled":   "gap (bosun#676): daemon reads BOSUN_RESTART_BREAKER",
 	"RestartThreshold":        "gap (bosun#676): daemon reads BOSUN_RESTART_THRESHOLD",
 	"RestartWindow":           "gap (bosun#676): daemon reads BOSUN_RESTART_WINDOW",

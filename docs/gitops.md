@@ -862,6 +862,13 @@ After deployment:
 | SSH commands | 30 seconds |
 | File sync | 5 minutes |
 | docker compose up | 10 minutes |
+| Template rendering (`BOSUN_RENDER_TIMEOUT`) | 5 minutes |
+| Post-sync hook pass, delays included (`BOSUN_POST_SYNC_HOOK_TIMEOUT`) | 5 minutes |
+
+A render or hook pass that runs past its deadline fails the reconcile; neither
+is skipped. Secret decryption has no step deadline of its own: the go-sops
+library does not accept a context, so it is bounded only by the daemon's cycle
+timeout, which cannot interrupt it either (CAM-2283).
 
 ### Retry Logic
 
