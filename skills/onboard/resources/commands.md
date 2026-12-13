@@ -653,7 +653,7 @@ BACKUP_DIR=/app/backups/unraid bosun restore -l   # A named target's backups
 |------|-------------|
 | `-l`, `--list` | List available backups |
 
-A backup name is required; there is no "restore latest" default. The name must be a `backup-*` directory shown by `--list`, and its `configs.tar.gz` must be a regular file inside the backup directory. Symlinked backup directories and archives are refused. In a multi-target deployment each named target backs up under `<BACKUP_DIR>/<target>`, so set `BACKUP_DIR` to that directory to list or restore its backups; `restore` has no `--target` flag.
+A backup name is required; there is no "restore latest" default. The name must be a `backup-*` directory in the backup directory, and its `configs.tar.gz` must be a regular file inside the backup directory. Symlinked backup directories and archives are refused. `--list` and shell completion show only `backup-YYYYMMDD-HHMMSS` directories, the same names retention keeps, so a named target's directory under a shared backup root (for example `backup-pi`) is not listed as a backup. In a multi-target deployment each named target backs up under `<BACKUP_DIR>/<target>`, so set `BACKUP_DIR` to that directory to list or restore its backups; `restore` has no `--target` flag.
 
 After restoring, automatically runs `docker compose up -d` if a compose file is present.
 

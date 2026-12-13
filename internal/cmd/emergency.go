@@ -26,6 +26,7 @@ import (
 	"github.com/cameronsjo/bosun/internal/docker"
 	"github.com/cameronsjo/bosun/internal/fileutil"
 	"github.com/cameronsjo/bosun/internal/log"
+	"github.com/cameronsjo/bosun/internal/reconcile"
 	"github.com/cameronsjo/bosun/internal/snapshot"
 	"github.com/cameronsjo/bosun/internal/ui"
 )
@@ -507,7 +508,24 @@ func isRegularArchive(path string) bool {
 	return err == nil && info.Mode().IsRegular()
 }
 
+// getBackups lists the backups in backupDir for restore --list and shell
+// completion. It matches entries with reconcile.IsBackupDirName, the same
+// backup-YYYYMMDD-HHMMSS check retention uses, so a named target's directory
+// under a shared backup root (for example backup-pi) is not listed as a
+// broken backup (CAM-1322).
 func getBackups(backupDir string) ([]BackupInfo, error) {
+	return scanBackups(backupDir, reconcile.IsBackupDirName)
+}
+
+// hasBackupPrefix is restore's own lookup filter. Restore keeps accepting any
+// backup-* directory it accepted before; its fail-closed checks are unchanged.
+func hasBackupPrefix(name string) bool {
+	return strings.HasPrefix(name, backupPrefix)
+}
+
+// scanBackups returns the directories in backupDir whose names match,
+// newest first.
+func scanBackups(backupDir string, match func(string) bool) ([]BackupInfo, error) {
 	entries, err := os.ReadDir(backupDir)
 	if err != nil {
 		if os.IsNotExist(err) {
@@ -518,7 +536,7 @@ func getBackups(backupDir string) ([]BackupInfo, error) {
 
 	var backups []BackupInfo
 	for _, e := range entries {
-		if !e.IsDir() || !strings.HasPrefix(e.Name(), backupPrefix) {
+		if !e.IsDir() || !match(e.Name()) {
 			continue
 		}
 
@@ -550,7 +568,7 @@ func doRestore(ctx context.Context, backupDir, backupName string) error {
 	if err := snapshot.ValidateEntryName(backupName, backupPrefix); err != nil {
 		return fmt.Errorf("restore backup: %w", err)
 	}
-	backups, err := getBackups(backupDir)
+	backups, err := scanBackups(backupDir, hasBackupPrefix)
 	if err != nil {
 		return fmt.Errorf("list backups: %w", err)
 	}

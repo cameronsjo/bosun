@@ -277,6 +277,18 @@ func TestCompleteBackupNames(t *testing.T) {
 	}
 }
 
+func TestCompleteBackupNames_SharedRoot(t *testing.T) {
+	// CAM-1322: completion offers only timestamped backups, not a named
+	// target's directory or a stray file with the backup- prefix.
+	backupDir := t.TempDir()
+	seedSharedBackupRoot(t, backupDir)
+	t.Setenv("BACKUP_DIR", backupDir)
+
+	got, gotDir := completeBackupNames(nil, nil, "backup-")
+	assert.Equal(t, []string{"backup-20240101-000000"}, got)
+	assert.Equal(t, cobra.ShellCompDirectiveNoFileComp, gotDir)
+}
+
 func TestRegisterCompletions(t *testing.T) {
 	// Just verify it doesn't panic
 	assert.NotPanics(t, func() {
