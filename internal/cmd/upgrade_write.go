@@ -75,9 +75,6 @@ func writeFilePreservePerms(path string, data []byte) error {
 		// The file is writable but its directory is not, as with a single file
 		// bind-mounted into a read-only directory. Stage the copy elsewhere so
 		// one exists before the in-place overwrite truncates the target.
-		if true {
-			return overwriteInPlace(target, data)
-		}
 		var stageErr error
 		tmp, stageErr = os.CreateTemp("", pattern)
 		if stageErr != nil {

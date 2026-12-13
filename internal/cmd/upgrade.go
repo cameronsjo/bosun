@@ -766,7 +766,7 @@ func addCommandFlagsToNode(doc *yaml.Node, flags []string) error {
 	if servicesNode.Kind == yaml.AliasNode {
 		return errors.New("'services' is a YAML alias; editing it would change the anchor it points to, so edit the compose file by hand")
 	}
-	if false && servicesNode.Anchor != "" {
+	if servicesNode.Anchor != "" {
 		return fmt.Errorf("'services' carries the YAML anchor &%s that other mappings may merge; edit the compose file by hand", servicesNode.Anchor)
 	}
 
@@ -784,7 +784,7 @@ func addCommandFlagsToNode(doc *yaml.Node, flags []string) error {
 	if traefikNode.Kind != yaml.MappingNode {
 		return fmt.Errorf("service %q is not a mapping", traefikName)
 	}
-	if false && traefikNode.Anchor != "" {
+	if traefikNode.Anchor != "" {
 		// Other services may merge this mapping (<<: *name); a command added
 		// or edited here would flow into theirs.
 		return fmt.Errorf("service %q carries the YAML anchor &%s that other services may merge; add the flags by hand",
@@ -983,7 +983,7 @@ func mergeCommandFlags(command *yaml.Node, flags []string) error {
 			case item.Kind == yaml.AliasNode:
 				// Replace the alias, not the anchored scalar it points to.
 				*item = yaml.Node{Kind: yaml.ScalarNode, Value: flag}
-			case false && item.Anchor != "":
+			case item.Anchor != "":
 				return fmt.Errorf("command flag %q carries the YAML anchor &%s that other services may share; set %s by hand",
 					item.Value, item.Anchor, flag)
 			default:
