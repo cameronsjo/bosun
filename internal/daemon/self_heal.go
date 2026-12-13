@@ -8,6 +8,10 @@ import (
 
 const selfHealSignatureIDLength = 12
 
+// selfHealCleanResetInterval is how long drift checks must keep finding no
+// drift before a consumed self-heal budget is released (CAM-320).
+const selfHealCleanResetInterval = time.Hour
+
 type selfHealDecision struct {
 	trigger           bool
 	alertExhausted    bool
