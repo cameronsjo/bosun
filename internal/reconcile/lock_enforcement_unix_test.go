@@ -123,3 +123,51 @@ func TestReleaseLock_LeavesLockFileInPlace(t *testing.T) {
 	r.releaseLock()
 	assert.FileExists(t, lockFile, "removing a flock file races another holder; it must stay")
 }
+
+// stubFlockOnFirstLock runs inject just before the real first LOCK_EX, so
+// the self-test's second open sees the injected state.
+func stubFlockOnFirstLock(t *testing.T, inject func()) {
+	t.Helper()
+	done := false
+	stubFlock(t, func(fd, how int) error {
+		if !done && how == syscall.LOCK_EX|syscall.LOCK_NB {
+			done = true
+			inject()
+		}
+		return syscall.Flock(fd, how)
+	})
+}
+
+func TestAcquireLock_SelfTestFailsWhenSecondDescriptorCannotOpen(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root bypasses the file mode that makes the second open fail")
+	}
+	lockFile := privateLockPath(t, t.TempDir(), "reconcile.lock")
+	stubFlockOnFirstLock(t, func() { require.NoError(t, os.Chmod(lockFile, 0o000)) })
+
+	r := NewReconciler(DefaultConfig())
+	r.lockFile = lockFile
+
+	err := r.acquireLock()
+	require.Error(t, err)
+	assert.ErrorIs(t, err, os.ErrPermission)
+	assert.Contains(t, err.Error(), "cannot verify")
+	assert.Contains(t, err.Error(), lockFile)
+	assert.Nil(t, r.lockFd)
+}
+
+func TestAcquireLock_SelfTestRefusesReplacedLockPath(t *testing.T) {
+	lockFile := privateLockPath(t, t.TempDir(), "reconcile.lock")
+	stubFlockOnFirstLock(t, func() {
+		require.NoError(t, os.Rename(lockFile, lockFile+".old"))
+		require.NoError(t, os.WriteFile(lockFile, nil, 0o600))
+	})
+
+	r := NewReconciler(DefaultConfig())
+	r.lockFile = lockFile
+
+	err := r.acquireLock()
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "identity changed during the lock self-test")
+	assert.Nil(t, r.lockFd)
+}
