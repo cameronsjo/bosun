@@ -295,7 +295,7 @@ func ExecutePostSyncHooks(ctx context.Context, client *docker.Client, hooks []Po
 func hookPassInterrupted(ctx context.Context, errs []string) error {
 	cause := context.Cause(ctx)
 	if len(errs) == 0 {
-		return fmt.Errorf("post-sync hooks interrupted: %w", cause)
+		return fmt.Errorf("hook pass stopped: %w", cause)
 	}
-	return fmt.Errorf("post-sync hooks interrupted: %w (after failures: %s)", cause, strings.Join(errs, "; "))
+	return fmt.Errorf("hook pass stopped: %w (after failures: %s)", cause, strings.Join(errs, "; "))
 }

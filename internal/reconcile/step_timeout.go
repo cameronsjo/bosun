@@ -22,9 +22,12 @@ var ErrStepTimeout = errors.New("reconcile step timed out")
 
 // withStepTimeout derives a context that expires after timeout and records an
 // ErrStepTimeout cause naming the step, so a caller can tell its own deadline
-// from a parent cancellation with context.Cause.
+// from a parent cancellation with context.Cause. The cause also wraps
+// context.DeadlineExceeded: context.Cause returns only the cause, and callers
+// that match the standard deadline error must still see it.
 func withStepTimeout(ctx context.Context, step string, timeout time.Duration) (context.Context, context.CancelFunc) {
-	return context.WithTimeoutCause(ctx, timeout, fmt.Errorf("%w: %s exceeded %s", ErrStepTimeout, step, timeout))
+	return context.WithTimeoutCause(ctx, timeout,
+		fmt.Errorf("%w: %s exceeded %s: %w", ErrStepTimeout, step, timeout, context.DeadlineExceeded))
 }
 
 // stepInterrupted reports the error a step returns when its context ended

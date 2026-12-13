@@ -150,6 +150,7 @@ func TestExecutePostSyncHooksStopsAtExpiredContext(t *testing.T) {
 
 	require.Error(t, err)
 	assert.ErrorIs(t, err, ErrStepTimeout)
+	assert.ErrorIs(t, err, context.DeadlineExceeded)
 	assert.Equal(t, []string{"first"}, restarts, "no hook may start after the pass deadline")
 }
 
@@ -166,6 +167,7 @@ func TestStepInterrupted(t *testing.T) {
 	stepErr := errors.New("step failed")
 	err := stepInterrupted(expired, stepErr)
 	assert.ErrorIs(t, err, ErrStepTimeout)
+	assert.ErrorIs(t, err, context.DeadlineExceeded)
 	assert.ErrorIs(t, err, stepErr)
 
 	wrapped := stepInterrupted(expired, context.Cause(expired))
