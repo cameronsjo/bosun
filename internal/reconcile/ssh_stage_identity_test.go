@@ -1,3 +1,5 @@
+//go:build !windows
+
 package reconcile
 
 import (
@@ -6,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -83,6 +86,29 @@ func TestBuildRemoteExtractCommand_RefusesSwappedStaging(t *testing.T) {
 		assert.Equal(t, 1, code)
 		assert.Contains(t, stderr, remoteStagingIdentityMarker)
 		assert.NoFileExists(t, filepath.Join(root, "archive.tar"), "the archive must not be written before the tree check passes")
+	})
+
+	t.Run("root swapped for a real directory owned by another user", func(t *testing.T) {
+		// Ownership is the only check that refuses a real directory, not a
+		// symlink, swapped in by another account.
+		root := "/usr"
+		if os.Geteuid() == 0 {
+			root = filepath.Join(t.TempDir(), ".deploy-tmp-abc")
+			require.NoError(t, os.MkdirAll(filepath.Join(root, "tree"), 0o755))
+			require.NoError(t, os.Chown(root, 65534, 65534))
+		} else {
+			info, err := os.Stat(root)
+			require.NoError(t, err)
+			st, ok := info.Sys().(*syscall.Stat_t)
+			if !ok || int(st.Uid) == os.Geteuid() {
+				t.Skip("no directory owned by another user is available")
+			}
+		}
+
+		code, stderr := runExtract(t, root)
+		assert.Equal(t, 1, code)
+		assert.Contains(t, stderr, remoteStagingIdentityMarker)
+		assert.NoFileExists(t, filepath.Join(root, "archive.tar"), "nothing may be written into a foreign-owned staging dir")
 	})
 
 	t.Run("intact staging passes the identity check", func(t *testing.T) {

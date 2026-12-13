@@ -284,7 +284,10 @@ writes into it in the next. Before writing, the write leg re-checks that the
 staging root and its tree are still real directories (not symlinks) owned by
 the deploying user, enters the root with `cd -P`, confirms its physical path,
 and writes only through paths relative to it. A swapped staging directory
-fails the attempt before anything is written.
+fails the attempt before anything is written. The remote `test` must support
+`-O`. A target filesystem that reports the stage leg's own directory as owned by
+someone else (a CIFS mount with a forced `uid=`, root-squashed NFS) fails this
+check on every attempt.
 
 ### Host-Key Verification
 
