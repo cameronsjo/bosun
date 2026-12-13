@@ -74,12 +74,6 @@ func (r *Reconciler) acquireLock() error {
 		return fmt.Errorf("lock already held: %w", err)
 	}
 
-	if err := verifyLockEnforced(parent, name, fd, r.lockFile); err != nil {
-		_ = flockFn(int(fd.Fd()), syscall.LOCK_UN)
-		_ = fd.Close()
-		return err
-	}
-
 	r.lockFd = fd
 	return nil
 }
