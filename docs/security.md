@@ -463,6 +463,10 @@ if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != ni
 | Provision | `.bosun/locks/provision.lock` | Prevent concurrent renders |
 | Reconcile | `/var/run/bosun/reconcile.lock` | Prevent concurrent deploys |
 
+The reconcile lock file must be on a local filesystem. bosun self-tests each
+lock it takes and refuses a filesystem where a second exclusive lock on the
+same file succeeds; see [GitOps § Locking](gitops.md#lock-file).
+
 ### Lock File Contents
 
 Lock files contain the PID of the holding process for debugging:
