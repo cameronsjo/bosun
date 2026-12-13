@@ -164,6 +164,8 @@ bosun create worker myworker
 bosun create static mysite
 ```
 
+`<name>` must contain only lowercase letters, digits and hyphens, and start with a letter or digit (for example `my-app2`). Any other name, including one with `/`, `..`, `:`, `#` or a newline, is refused before any file is written.
+
 | Template | Description |
 |----------|-------------|
 | `webapp` | Web application with Traefik routing |

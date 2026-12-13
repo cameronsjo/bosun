@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -360,6 +361,11 @@ func runCreate(cmd *cobra.Command, args []string) error {
 	template := args[0]
 	name := args[1]
 
+	// Validate the name before it reaches a path or the generated YAML.
+	if err := validateServiceName(name); err != nil {
+		return err
+	}
+
 	cfg, err := config.Load()
 	if err != nil {
 		return fmt.Errorf("load config: %w", err)
@@ -396,6 +402,22 @@ func runCreate(cmd *cobra.Command, args []string) error {
 	_, _ = ui.Green.Printf("Created service: %s\n", servicePath)
 	fmt.Printf("Edit the file and run 'bosun provision %s' to generate outputs\n", name)
 
+	return nil
+}
+
+// serviceNamePattern is the allowlist for `bosun create` names: lowercase
+// letters, digits and hyphens, starting with a letter or digit. Go's `$`
+// matches only at the end of the input, so a trailing newline is refused.
+var serviceNamePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*$`)
+
+// validateServiceName fails closed on any name outside serviceNamePattern.
+// The name becomes a file name under the services directory and is pasted
+// into the generated YAML, so path separators, `..`, colons, hashes and
+// newlines must never get through.
+func validateServiceName(name string) error {
+	if !serviceNamePattern.MatchString(name) {
+		return fmt.Errorf("invalid service name %q: must contain only lowercase letters, digits and hyphens, and start with a letter or digit", name)
+	}
 	return nil
 }
 
