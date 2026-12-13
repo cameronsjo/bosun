@@ -51,6 +51,7 @@ Everything uses nautical/Below Deck terminology:
 - `bosun provisions` - List available provisions
 - `bosun create <template> <name>` - Scaffold new service
 - `bosun lint` - Validate manifests
+- `bosun lint --repo-paths [dir]` - Fail when a git repository tracks a path go-git refuses to check out (e.g. `aux.mjs`); for a deployment repository's CI
 
 ## Architecture
 

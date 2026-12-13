@@ -13,6 +13,7 @@ import (
 
 	"github.com/cameronsjo/bosun/internal/config"
 	"github.com/cameronsjo/bosun/internal/manifest"
+	"github.com/cameronsjo/bosun/internal/reconcile"
 	"github.com/cameronsjo/bosun/internal/ui"
 )
 
@@ -26,17 +27,33 @@ type ComposeFile struct {
 	} `yaml:"services"`
 }
 
+// lintRepoPaths switches lint from manifests to the repository's tracked paths.
+var lintRepoPaths bool
+
 // lintCmd validates manifests before deploy.
 var lintCmd = &cobra.Command{
 	Use:     "lint [target]",
 	Aliases: []string{"inspect"},
 	Short:   "Validate all manifests before deploy",
-	Long:    "Validate provisions, services, dependencies, and port conflicts.",
-	Args:    cobra.MaximumNArgs(1),
-	RunE:    runLint,
+	Long: `Validate provisions, services, dependencies, and port conflicts.
+
+With --repo-paths, check instead that bosun can check out every path tracked in
+a git repository. [target] is then a directory in that repository (default: the
+current directory), and no bosun project is needed. go-git refuses some names
+that command-line git accepts, such as aux.mjs, and one of them fails every sync.`,
+	Args: cobra.MaximumNArgs(1),
+	RunE: runLint,
 }
 
 func runLint(cmd *cobra.Command, args []string) error {
+	if lintRepoPaths {
+		dir := "."
+		if len(args) > 0 {
+			dir = args[0]
+		}
+		return lintTrackedPaths(dir)
+	}
+
 	_, _ = ui.Blue.Println("Linting manifests...")
 	fmt.Println()
 
@@ -141,6 +158,22 @@ func runLint(cmd *cobra.Command, args []string) error {
 	}
 
 	_, _ = ui.Green.Println("* All manifests valid!")
+	return nil
+}
+
+// lintTrackedPaths reports every tracked path that would fail a bosun sync.
+func lintTrackedPaths(dir string) error {
+	result, err := reconcile.CheckTrackedPaths(dir)
+	if err != nil {
+		return fmt.Errorf("check tracked paths: %w", err)
+	}
+	for _, pathErr := range result.Refused {
+		ui.Error("%v", pathErr)
+	}
+	if len(result.Refused) > 0 {
+		return fmt.Errorf("%d of %d tracked path(s) in %s cannot be checked out by bosun", len(result.Refused), result.Checked, result.Root)
+	}
+	ui.Success("All %d tracked path(s) in %s can be checked out by bosun", result.Checked, result.Root)
 	return nil
 }
 
@@ -316,6 +349,11 @@ func extractSection(content, serviceName string) string {
 	return section.String()
 }
 
+func addLintFlags(cmd *cobra.Command) {
+	cmd.Flags().BoolVar(&lintRepoPaths, "repo-paths", false, "Check that bosun can check out every tracked path in a git repository")
+}
+
 func init() {
+	addLintFlags(lintCmd)
 	rootCmd.AddCommand(lintCmd)
 }

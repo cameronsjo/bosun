@@ -614,7 +614,7 @@ func (g *GitOps) Clone(ctx context.Context, depth int) error {
 			// 2026-09-08 incident unreadable.
 			return fmt.Errorf("git clone timed out after %v (bound %v)", elapsed.Round(time.Millisecond), bound)
 		}
-		safeErr := SanitizeGitError(err)
+		safeErr := SanitizeGitError(explainRefusedPath(err))
 		logger.Error().
 			Err(safeErr).
 			Str(log.FieldOperation, "clone").
@@ -746,7 +746,7 @@ func (g *GitOps) Pull(ctx context.Context) (bool, string, string, error) {
 		Mode:   git.HardReset,
 	})
 	if err != nil {
-		return false, "", "", fmt.Errorf("git reset failed: %w", err)
+		return false, "", "", fmt.Errorf("git reset failed: %w", explainResetError(repo, remoteRef.Hash(), g.Dir, err))
 	}
 
 	after, err := g.GetLatestCommit(ctx)

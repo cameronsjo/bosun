@@ -180,6 +180,7 @@ Validate manifests before deploying.
 ```bash
 bosun lint                     # Validate all manifests
 bosun lint mystack             # Validate specific target
+bosun lint --repo-paths [dir]  # Check every git-tracked path can be checked out by bosun
 ```
 
 **Alias:** `inspect`
@@ -190,6 +191,8 @@ bosun lint mystack             # Validate specific target
 - Stack manifests are well-formed
 - Dependencies are correct
 - No port conflicts
+
+`--repo-paths` replaces those checks and needs no bosun project: it fails when the repository tracks a path go-git refuses, such as `aux.mjs` or `lpt1/` (Windows device names, refused on every platform). Run it in the deployment repository's CI, because one such path fails every sync until it is renamed.
 
 ### `bosun render [file.tmpl...]`
 
