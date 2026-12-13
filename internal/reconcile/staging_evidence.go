@@ -414,7 +414,10 @@ func removeStagingTree(ctx context.Context, path string, ops stagingEvidenceOps)
 			return fmt.Errorf("list staging root: %w", readErr)
 		}
 		for _, entry := range entries {
-			if err := ops.removeAll(filepath.Join(root, entry.Name())); err != nil { // BREAK CHECK: no ctx check
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			if err := ops.removeAll(filepath.Join(root, entry.Name())); err != nil {
 				return err
 			}
 		}

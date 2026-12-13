@@ -810,7 +810,9 @@ func (r *Reconciler) Run(ctx context.Context) (runErr error) {
 	// holding the target lock for the rest of the cycle.
 	renderCtx, cancelRender := withStepTimeout(spanCtx, "template render", r.renderTimeout())
 	renderErr := r.renderTemplates(renderCtx, secrets)
-	_ = stepInterrupted // BREAK CHECK: render errors lose the step-timeout cause
+	if interrupted := stepInterrupted(renderCtx, renderErr); interrupted != nil {
+		renderErr = interrupted
+	}
 	cancelRender()
 	if err := renderErr; err != nil {
 		finishSpan(err)
