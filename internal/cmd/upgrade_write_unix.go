@@ -13,8 +13,8 @@ import (
 // link, and the temp file must carry the target's owner and group (it is
 // chowned to them when they differ, which needs privilege).
 func replaceableByRename(target fs.FileInfo, tmpName string) bool {
-	st, ok := target.Sys().(*syscall.Stat_t)
-	if !ok {
+	st, _ := target.Sys().(*syscall.Stat_t)
+	if st == nil {
 		return true
 	}
 	if st.Nlink != 1 {
@@ -24,11 +24,8 @@ func replaceableByRename(target fs.FileInfo, tmpName string) bool {
 	if err != nil {
 		return false
 	}
-	tmpSt, ok := tmpInfo.Sys().(*syscall.Stat_t)
-	if !ok {
-		return false
-	}
-	if tmpSt.Uid == st.Uid && tmpSt.Gid == st.Gid {
+	tmpSt, _ := tmpInfo.Sys().(*syscall.Stat_t)
+	if tmpSt != nil && tmpSt.Uid == st.Uid && tmpSt.Gid == st.Gid {
 		return true
 	}
 	return os.Chown(tmpName, int(st.Uid), int(st.Gid)) == nil

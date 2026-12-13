@@ -154,6 +154,18 @@ services:
 			wantCommand: []string{"--new.flag=value"},
 		},
 		{
+			name: "inherited null command",
+			compose: `x-traefik: &traefik-base
+  image: traefik:v3.2
+  command:
+services:
+  proxy:
+    <<: *traefik-base
+`,
+			service:     "proxy",
+			wantCommand: []string{"--new.flag=value"},
+		},
+		{
 			name: "aliased image scalar",
 			compose: `x-image: &img traefik:v3.2
 services:
@@ -231,6 +243,25 @@ services: *svcs
 <<: *root
 `,
 			wantErr: "'services' comes from a YAML merge key",
+		},
+		{
+			name: "service is not a mapping",
+			compose: `services:
+  traefik: "traefik:v3.2"
+`,
+			wantErr: `service "traefik" is not a mapping`,
+		},
+		{
+			name: "inherited command list with a mapping item",
+			compose: `x-traefik: &traefik-base
+  image: traefik:v3.2
+  command:
+    - {a: b}
+services:
+  proxy:
+    <<: *traefik-base
+`,
+			wantErr: "unsupported command format",
 		},
 		{
 			name: "inherited command of an unsupported shape",

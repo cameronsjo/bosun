@@ -115,19 +115,23 @@ func resolveWriteTarget(path string) (string, error) {
 }
 
 func writeTempFile(tmp *os.File, data []byte, mode fs.FileMode) error {
-	if _, err := tmp.Write(data); err != nil {
-		_ = tmp.Close()
-		return err
+	_, err := tmp.Write(data)
+	if err == nil {
+		err = tmp.Chmod(mode)
 	}
-	if err := tmp.Chmod(mode); err != nil {
-		_ = tmp.Close()
-		return err
+	return syncAndClose(tmp, err)
+}
+
+// syncAndClose fsyncs and closes f after a write that returned err, and
+// returns the first failure.
+func syncAndClose(f *os.File, err error) error {
+	if err == nil {
+		err = f.Sync()
 	}
-	if err := tmp.Sync(); err != nil {
-		_ = tmp.Close()
-		return err
+	if closeErr := f.Close(); err == nil {
+		err = closeErr
 	}
-	return tmp.Close()
+	return err
 }
 
 // overwriteFromTemp overwrites target in place. The temp file already holds the
@@ -145,15 +149,8 @@ func overwriteInPlace(target string, data []byte) error {
 	if err != nil {
 		return err
 	}
-	if _, err := f.Write(data); err != nil {
-		_ = f.Close()
-		return err
-	}
-	if err := f.Sync(); err != nil {
-		_ = f.Close()
-		return err
-	}
-	return f.Close()
+	_, err = f.Write(data)
+	return syncAndClose(f, err)
 }
 
 // syncDirBestEffort persists the rename. Some platforms cannot fsync a
