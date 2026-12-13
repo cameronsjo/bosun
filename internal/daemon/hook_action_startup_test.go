@@ -119,7 +119,12 @@ func hookActionStartupConfig(t *testing.T, hooksEnv, targetsEnv string) *Config 
 
 	t.Setenv("BOSUN_REPO_URL", "https://github.com/example/repo")
 	t.Setenv("BOSUN_STATE_DIR", filepath.Join(tmpDir, "state"))
-	t.Setenv("BOSUN_SECRETS_FILE", "")
+	// A set-but-empty secrets variable is a startup error of its own, so
+	// unset both names rather than blanking them.
+	for _, name := range []string{"BOSUN_SECRETS_FILE", "SECRETS_FILES"} {
+		t.Setenv(name, "")
+		require.NoError(t, os.Unsetenv(name))
+	}
 	t.Setenv("BOSUN_POST_SYNC_HOOKS", hooksEnv)
 	t.Setenv("BOSUN_TARGETS", targetsEnv)
 
