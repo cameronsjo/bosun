@@ -54,7 +54,7 @@ func TestTemplateEngine_TemplateFunctionAllowlist(t *testing.T) {
 			engine, err := NewTemplateEngine(templatesDir)
 			require.NoError(t, err)
 
-			output, err := engine.RenderTemplate("denied.yaml", &TemplateContext{})
+			output, err := engine.RenderTemplate("denied", &TemplateContext{})
 
 			require.Error(t, err)
 			assert.Nil(t, output)
