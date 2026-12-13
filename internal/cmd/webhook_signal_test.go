@@ -9,9 +9,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/fatih/color"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/cameronsjo/bosun/internal/log"
 )
 
 // lockedBuffer is a bytes.Buffer safe for the receiver goroutine's writes and
@@ -55,10 +56,12 @@ func TestRunWebhook_StopsSignalNotification(t *testing.T) {
 		webhookPort, webhookSocket, webhookSecret, webhookBranch, webhookFetchSecret = origPort, origSocket, origSecret, origBranch, origFetch
 	})
 
+	// ui writes through the logger outside console mode, and other tests in
+	// this package change the format, so pin JSON output to a buffer here.
 	out := &lockedBuffer{}
-	originalOutput := color.Output
-	color.Output = out
-	t.Cleanup(func() { color.Output = originalOutput })
+	originalFormat := log.GetFormat()
+	log.Init(&log.Options{Format: log.FormatJSON, Output: out})
+	t.Cleanup(func() { log.Init(&log.Options{Format: originalFormat}) })
 
 	done := make(chan struct{})
 	go func() {
