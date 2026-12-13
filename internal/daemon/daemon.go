@@ -242,6 +242,10 @@ type Daemon struct {
 	// behavior without running the full deploy pipeline.
 	triggerReconcileFn func(context.Context, string, bool) error
 
+	// reconcileCycleFn runs one reconcile cycle for TriggerReconcile. nil means
+	// executeReconcileTrigger; tests replace it to script cycle results.
+	reconcileCycleFn reconcileCycle
+
 	// apiWriteDeadlines overrides the TCP API's response-deadline policy. Nil
 	// means the production defaults; tests set a sub-second policy so a fast
 	// handler can tell which routes extend their deadline and by which factor.
@@ -607,7 +611,7 @@ func (d *Daemon) Run(ctx context.Context) (err error) {
 	ctx = d.resetLifecycleContext(ctx)
 	defer d.cancelLifecycle()
 
-	sigCh, stopSignals := notifyShutdown(syscall.SIGTERM, syscall.SIGINT)
+	sigCh, stopSignals := notifyShutdownSignals(syscall.SIGTERM, syscall.SIGINT)
 	defer stopSignals()
 
 	// Error channel for goroutines
@@ -687,9 +691,18 @@ func (d *Daemon) Run(ctx context.Context) (err error) {
 
 		logger.Info().Msg("Running initial reconciliation")
 		ui.Info("Running initial reconciliation...")
-		if err := d.TriggerReconcile(ctx, "startup", false); err != nil {
-			logger.Error().Err(err).Msg("Initial reconciliation failed")
-			ui.Error("Initial reconciliation failed: %v", err)
+		outcome := d.triggerReconcileOutcome(ctx, "startup", false)
+		switch {
+		case outcome.recovered():
+			// A coalesced cycle succeeded after the startup cycle failed: the
+			// daemon is ready, so "failed" would misreport it.
+			logger.Warn().
+				Err(outcome.err).
+				Msg("Initial reconciliation recovered: a coalesced cycle succeeded after a failed cycle")
+			ui.Warning("Initial reconciliation recovered after a failed cycle: %v", outcome.err)
+		case outcome.err != nil:
+			logger.Error().Err(outcome.err).Msg("Initial reconciliation failed")
+			ui.Error("Initial reconciliation failed: %v", outcome.err)
 			return
 		}
 		logger.Info().Msg("Daemon ready to serve requests")
@@ -852,6 +865,10 @@ func notifyShutdown(sigs ...os.Signal) (<-chan os.Signal, func()) {
 	signal.Notify(ch, sigs...)
 	return ch, func() { signal.Stop(ch) }
 }
+
+// notifyShutdownSignals is the notifyShutdown Run calls. Tests replace it to
+// observe that Run calls the stop func before returning.
+var notifyShutdownSignals = notifyShutdown
 
 // shutdown performs graceful shutdown of all components.
 func (d *Daemon) shutdown() error {
@@ -1024,6 +1041,12 @@ func (d *Daemon) clearPendingTriggers() {
 // returns immediately. All triggers in the batch contribute to the next run;
 // force remains sticky if any queued trigger requests it.
 func (d *Daemon) TriggerReconcile(ctx context.Context, source string, force bool) error {
+	return d.triggerReconcileOutcome(ctx, source, force).err
+}
+
+// triggerReconcileOutcome is TriggerReconcile with the final cycle's result
+// kept beside the loop error, for the startup path that reports recovery.
+func (d *Daemon) triggerReconcileOutcome(ctx context.Context, source string, force bool) reconcileLoopOutcome {
 	trigger := newReconcileTrigger(source, force)
 
 	// Add reconcile ID to context and stash enriched logger for downstream propagation.
@@ -1071,7 +1094,8 @@ func (d *Daemon) TriggerReconcile(ctx context.Context, source string, force bool
 				Err(waitErr).
 				Str(log.FieldSource, source).
 				Msg("Abandoned reconcile trigger while waiting for drift check to finish")
-			return fmt.Errorf("wait for drift check before reconcile from %s: %w", source, waitErr)
+			waitFailed := fmt.Errorf("wait for drift check before reconcile from %s: %w", source, waitErr)
+			return reconcileLoopOutcome{err: waitFailed, finalErr: waitFailed}
 		}
 	}
 
@@ -1087,7 +1111,7 @@ func (d *Daemon) TriggerReconcile(ctx context.Context, source string, force bool
 			Msg("Reconcile already in progress, queued trigger")
 
 		ui.Info("Reconcile already in progress, queued trigger from %s", source)
-		return nil
+		return reconcileLoopOutcome{}
 	}
 
 	// Mark as reconciling.
@@ -1101,16 +1125,40 @@ func (d *Daemon) TriggerReconcile(ctx context.Context, source string, force bool
 
 	// Run the reconcile loop (may run multiple times if pending triggers
 	// arrive). reconcileLoop flips readiness after each successful cycle.
-	return d.reconcileLoop(ctx, trigger, d.executeReconcileTrigger)
+	execute := d.reconcileCycleFn
+	if execute == nil {
+		execute = d.executeReconcileTrigger
+	}
+	return d.runReconcileLoop(ctx, trigger, execute)
 }
 
 // reconcileCycle executes one reconcile using the trigger metadata selected for
 // that cycle. The function type keeps the coalescing loop independently testable.
 type reconcileCycle func(context.Context, reconcileTrigger) error
 
+// reconcileLoopOutcome is how one reconcile loop ended. err is the loop's
+// return contract: the most recent failing cycle's error, nil only when every
+// cycle succeeded. finalErr is the last cycle's own error, so a loop whose
+// coalesced cycle recovered after a failure has err set and finalErr nil.
+type reconcileLoopOutcome struct {
+	err      error
+	finalErr error
+}
+
+// recovered reports that a cycle failed but the loop's final cycle succeeded.
+func (o reconcileLoopOutcome) recovered() bool {
+	return o.err != nil && o.finalErr == nil
+}
+
 // reconcileLoop runs reconciliation, atomically draining triggers that arrived
-// during each cycle into the following coalesced cycle.
+// during each cycle into the following coalesced cycle. It returns the most
+// recent failing cycle's error, even when a later coalesced cycle succeeded.
 func (d *Daemon) reconcileLoop(ctx context.Context, trigger reconcileTrigger, execute reconcileCycle) error {
+	return d.runReconcileLoop(ctx, trigger, execute).err
+}
+
+// runReconcileLoop is reconcileLoop with the final cycle's result kept.
+func (d *Daemon) runReconcileLoop(ctx context.Context, trigger reconcileTrigger, execute reconcileCycle) reconcileLoopOutcome {
 	logger := log.ComponentCtx(ctx, log.ComponentDaemon)
 
 	var lastErr error
@@ -1168,7 +1216,7 @@ func (d *Daemon) reconcileLoop(ctx context.Context, trigger reconcileTrigger, ex
 			logger.Info().
 				Msg("Reconciliation loop completed successfully")
 		}
-		return lastErr
+		return reconcileLoopOutcome{err: lastErr, finalErr: err}
 	}
 }
 
