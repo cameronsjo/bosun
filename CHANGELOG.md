@@ -40,6 +40,14 @@ through an independent trusted channel before installing the entries. ssh-keysca
 does not authenticate a host. Deploys without a Bosun trust file still use strict
 OpenSSH default stores; container-only pins must be persisted.
 
+## [0.50.7](https://github.com/cameronsjo/bosun/compare/v0.50.6...v0.50.7) (2026-12-13)
+
+
+### Bug Fixes
+
+* **cmd:** print CLI errors once, edit merge-key Traefik services, write upgrade files safely ([00e6d5c](https://github.com/cameronsjo/bosun/commit/00e6d5c8b9c5179ebe1c723dde1b5935ee6249e5))
+* **cmd:** refuse a merge key under services in upgrade traefik ([32efeaf](https://github.com/cameronsjo/bosun/commit/32efeafb252094cf4fcafaaee137e54f441d861d))
+
 ## [0.50.6](https://github.com/cameronsjo/bosun/compare/v0.50.5...v0.50.6) (2026-12-13)
 
 
