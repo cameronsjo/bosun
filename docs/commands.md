@@ -435,6 +435,7 @@ Validate all manifests before deploy.
 ```bash
 bosun lint
 bosun lint [target]
+bosun lint --repo-paths [dir]    # Check tracked paths instead of manifests
 ```
 
 Validates:
@@ -444,6 +445,11 @@ Validates:
 - Stack manifests are valid
 - Dependencies are correct
 - No port conflicts
+
+`--repo-paths` checks that bosun can check out every path tracked in the git
+repository containing `dir` (default: the current directory), and exits non-zero
+when it cannot. go-git refuses some names that command-line git accepts, such as
+`aux.mjs`. It needs no bosun project, so a deployment repository can run it in CI.
 
 ### breaker
 

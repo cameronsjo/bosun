@@ -229,6 +229,28 @@ appeared on a run lasting 16m30s, and `git clone timed out after 5m0s` could
 appear when `GitCloneTimeout` had never been applied at all. Errors now report
 measured elapsed time and name the bound that actually expired.
 
+### Sync fails on a reserved name
+
+Symptom: every reconcile fails in the repository sync step, while command-line
+git clones the same repository without trouble:
+
+```text
+git reset failed: tracked path "app/aux.mjs" uses the reserved name "aux", which go-git will not check out; rename it to fix the sync: lstat: invalid path: "app/aux.mjs"
+```
+
+go-git refuses any file or directory whose base name is a Windows device name,
+on every platform and in any letter case: `aux`, `con`, `nul`, `prn`, `com1` to
+`com9`, `lpt1` to `lpt9`, `conin$`, and `conout$`. An extension does not help:
+`aux.mjs` is refused and `auxiliary.mjs` is not.
+
+Rename the path and push; the next sync recovers without a restart. The error
+names one path at a time. To list them all, or to catch them in CI before they
+merge, run this in the repository:
+
+```bash
+bosun lint --repo-paths
+```
+
 ### A webhook request you cannot account for
 
 The request log carries two address fields, and they mean different things:

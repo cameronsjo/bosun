@@ -5,6 +5,9 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/go-git/go-git/v5"
+	"github.com/go-git/go-git/v5/plumbing/filemode"
+	"github.com/go-git/go-git/v5/plumbing/format/index"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -377,3 +380,41 @@ func TestValidateStackFile_EdgeCases(t *testing.T) {
 	})
 }
 
+func TestRunLint_RepoPaths(t *testing.T) {
+	require.NotNil(t, lintCmd.Flags().Lookup("repo-paths"))
+	oldRepoPaths := lintRepoPaths
+	lintRepoPaths = true
+	t.Cleanup(func() { lintRepoPaths = oldRepoPaths })
+
+	// The index is written directly because Worktree.Add refuses these paths.
+	track := func(t *testing.T, paths ...string) string {
+		t.Helper()
+		dir := t.TempDir()
+		repo, err := git.PlainInit(dir, false)
+		require.NoError(t, err)
+		idx := &index.Index{Version: 2}
+		for _, path := range paths {
+			idx.Entries = append(idx.Entries, &index.Entry{Name: path, Mode: filemode.Regular})
+		}
+		require.NoError(t, repo.Storer.SetIndex(idx))
+		return dir
+	}
+
+	t.Run("refused path fails without a bosun project", func(t *testing.T) {
+		err := runLint(lintCmd, []string{track(t, "README.md", "app/aux.mjs")})
+		assert.EqualError(t, err, "1 of 2 tracked path(s) cannot be checked out by bosun")
+	})
+
+	t.Run("accepted paths pass", func(t *testing.T) {
+		assert.NoError(t, runLint(lintCmd, []string{track(t, "README.md")}))
+	})
+
+	t.Run("defaults to the current directory", func(t *testing.T) {
+		t.Chdir(track(t, "lpt1/readme.md"))
+		assert.EqualError(t, runLint(lintCmd, nil), "1 of 1 tracked path(s) cannot be checked out by bosun")
+	})
+
+	t.Run("outside a repository fails", func(t *testing.T) {
+		assert.ErrorIs(t, runLint(lintCmd, []string{t.TempDir()}), git.ErrRepositoryNotExists)
+	})
+}

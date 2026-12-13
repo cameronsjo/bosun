@@ -1159,17 +1159,22 @@ Validates all manifest files including provisions, services, and stacks. Checks 
 
 | Argument | Required | Description |
 |----------|----------|-------------|
-| `target` | No | Specific manifest to validate |
+| `target` | No | Specific manifest to validate; with `--repo-paths`, a directory in the repository to check (default: current directory) |
 
 **Flags:**
 
-None
+| Flag | Default | Description |
+|------|---------|-------------|
+| `--repo-paths` | `false` | Check that bosun can check out every path tracked in a git repository, instead of validating manifests. Needs no bosun project |
 
 **Examples:**
 
 ```bash
 # Validate all manifests
 bosun lint
+
+# In a deployment repository's CI: catch names go-git refuses, such as aux.mjs
+bosun lint --repo-paths
 
 # Using pirate mode
 bosun inspect
@@ -1179,8 +1184,8 @@ bosun inspect
 
 | Code | Meaning |
 |------|---------|
-| `0` | All manifests valid |
-| `1` | Validation errors found |
+| `0` | All manifests valid, or every tracked path accepted |
+| `1` | Validation errors found, a tracked path refused, or nothing to check |
 
 **Related Commands:**
 
