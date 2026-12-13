@@ -47,6 +47,10 @@ func setupComposePSDockerShim(t *testing.T) {
 		"    exit 0\n" +
 		"  fi\n" +
 		"done\n" +
+		// A health failure after recreate: running containers alone do
+		// not make a compose failure unhealthy-only (CAM-1920).
+		"echo ' Container web  Recreated' >&2\n" +
+		"echo 'dependency failed to start: container web is unhealthy' >&2\n" +
 		"exit 1\n"
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "docker"), []byte(shim), 0o755))
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
@@ -72,7 +76,7 @@ func TestDeployRemoteDispatch_UnhealthyIsNonFatal(t *testing.T) {
 	// no-ops every /boot command for both its mkdir and stream legs.
 	scpLog := setupSCPTripwire(t)
 	setupSha256sumShim(t)
-	setupComposePSDockerShim(t) // compose up fails, ps reports unhealthy-only
+	setupComposePSDockerShim(t) // compose up fails on health, ps reports unhealthy-only
 
 	stagingDir, infra, remoteAppdata := buildRemoteStaging(t)
 	cfg := &Config{
