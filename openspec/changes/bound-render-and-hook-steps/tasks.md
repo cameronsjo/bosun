@@ -14,5 +14,9 @@
   timeout make `Run()` return an error and record no deploy; hook errors within
   the deadline stay non-fatal; env parsing table.
 - [x] 6. Docs and onboard skill.
-- [ ] 7. Follow-up: decryption deadline. Needs a context-aware replacement for
+- [x] 7. Review round 1: staging clear checks the deadline between entries
+  (secret-bearing cleanup stays uninterruptible); spec states the
+  cooperative render boundary with a test that pins it; delay-budget warning
+  at daemon config validation and before each hook pass; upgrade note in docs.
+- [ ] 8. Follow-up: decryption deadline. Needs a context-aware replacement for
   go-sops `decrypt.File` (see proposal).

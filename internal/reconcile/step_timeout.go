@@ -60,3 +60,44 @@ func (r *Reconciler) postSyncHookTimeout() time.Duration {
 	}
 	return DefaultPostSyncHookTimeout
 }
+
+// PostSyncHookDelayBudget returns the settle delay plus every hook's own delay:
+// the time a pass over hooks spends waiting before counting any restart or
+// exec. A budget at or above PostSyncHookTimeout means the pass cannot finish.
+func PostSyncHookDelayBudget(hooks []PostSyncHook, settle time.Duration) time.Duration {
+	budget := max(settle, 0)
+	for _, hook := range hooks {
+		budget += max(hook.Delay.Duration, 0)
+	}
+	return budget
+}
+
+// PostSyncHookBudgetWarnings reports each hook list (root and per target) whose
+// configured delays alone reach PostSyncHookTimeout. Such a pass always times
+// out and, since CAM-2283, fails the reconcile, so the circuit breaker trips
+// after three cycles. The settle delay is the larger of the local and remote
+// deploy paths' effective values.
+func (c *Config) PostSyncHookBudgetWarnings() []string {
+	timeout := c.PostSyncHookTimeout
+	if timeout <= 0 {
+		timeout = DefaultPostSyncHookTimeout
+	}
+	settle := max(resolveHookSettleDelay(c.HookSettleDelay, c.LocalAppdataPath),
+		resolveHookSettleDelay(c.HookSettleDelay, c.RemoteAppdataPath))
+	var warnings []string
+	check := func(scope string, hooks []PostSyncHook) {
+		if len(hooks) == 0 {
+			return
+		}
+		if budget := PostSyncHookDelayBudget(hooks, settle); budget >= timeout {
+			warnings = append(warnings, fmt.Sprintf(
+				"%s post-sync hook delays (settle %s plus per-hook delays, %s in total) reach BOSUN_POST_SYNC_HOOK_TIMEOUT (%s); every hook pass will time out and fail the reconcile",
+				scope, settle, budget, timeout))
+		}
+	}
+	check("root", c.PostSyncHooks.Value)
+	for _, target := range c.Targets {
+		check(fmt.Sprintf("target %q", target.Name), target.PostSyncHooks)
+	}
+	return warnings
+}

@@ -3128,6 +3128,9 @@ func ValidateConfig(cfg *Config) error {
 		if err := reconcile.ValidatePostSyncHooks(cfg.ReconcileConfig.PostSyncHooks.Value); err != nil {
 			errs = append(errs, err.Error())
 		}
+		for _, w := range cfg.ReconcileConfig.PostSyncHookBudgetWarnings() {
+			log.Warn().Str("component", "post_sync_hooks").Msg(w)
+		}
 		for _, target := range cfg.ReconcileConfig.Targets {
 			if err := reconcile.ValidatePostSyncHooks(target.PostSyncHooks); err != nil {
 				errs = append(errs, fmt.Sprintf("target %q: %v", target.Name, err))

@@ -1492,6 +1492,12 @@ func (r *Reconciler) executePostSyncHooks(ctx context.Context, previousCommit, c
 		deployPath = r.config.LocalAppdataPath
 	}
 	settleDelay := resolveHookSettleDelay(r.config.HookSettleDelay, deployPath)
+	if budget, timeout := PostSyncHookDelayBudget(matched, settleDelay), r.postSyncHookTimeout(); budget >= timeout {
+		logger.Warn().
+			Dur("delay_budget", budget).
+			Dur("timeout", timeout).
+			Msg("Post-sync hook delays reach BOSUN_POST_SYNC_HOOK_TIMEOUT; this pass will time out and fail the reconcile")
+	}
 
 	ui.Info("Executing %d post-sync hook(s)...", len(matched))
 	if err := ExecutePostSyncHooks(ctx, client, matched, settleDelay); err != nil {
@@ -1676,7 +1682,8 @@ func (r *Reconciler) cleanupStaging() error {
 		return fmt.Errorf("refusing unsafe staging cleanup: %w", err)
 	}
 	ops := r.stagingOps.withDefaults()
-	if err := removeStagingTree(root, ops); err != nil {
+	// Secret-bearing staging cleanup must run to completion: no deadline.
+	if err := removeStagingTree(context.Background(), root, ops); err != nil {
 		cleanupErr := fmt.Errorf("failed to remove staging directory: %w", err)
 		ui.Warning("Failed to cleanup staging directory; securing retained tree: %v", err)
 		if _, securityErr := protectOrDeleteStaging(context.Background(), r.config.TargetName, root, ops, "cleanup_failure"); securityErr != nil {
@@ -2161,7 +2168,7 @@ func (r *Reconciler) renderTemplates(ctx context.Context, secrets map[string]any
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if err := removeStagingTree(stagingRoot, ops); err != nil {
+	if err := removeStagingTree(ctx, stagingRoot, ops); err != nil {
 		logger.Error().
 			Err(err).
 			Str(log.FieldPath, stagingRoot).

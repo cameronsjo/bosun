@@ -866,7 +866,12 @@ After deployment:
 | Post-sync hook pass, delays included (`BOSUN_POST_SYNC_HOOK_TIMEOUT`) | 5 minutes |
 
 A render or hook pass that runs past its deadline fails the reconcile; neither
-is skipped. Secret decryption has no step deadline of its own: the go-sops
+is skipped. The render deadline is cooperative (checked between staging
+entries, between files, and on every template output write), so one blocked
+filesystem call or a template that loops without output is not interrupted.
+Hook passes had no limit before: if settle plus per-hook delays can exceed
+5 minutes, raise `BOSUN_POST_SYNC_HOOK_TIMEOUT`. The daemon warns at startup
+when the configured delays alone reach it. Secret decryption has no step deadline of its own: the go-sops
 library does not accept a context, so it is bounded only by the daemon's cycle
 timeout, which cannot interrupt it either (CAM-2283).
 

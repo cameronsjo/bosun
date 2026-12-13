@@ -26,6 +26,16 @@ them.
   `NeedsRedeploy` stays set, and the next reconcile retries the hooks. A hook
   that fails while the deadline is live stays non-fatal, as before.
 - No hook starts after the pass's context has ended.
+- The render deadline is cooperative: it is checked between staging entries,
+  between files, and on every template output write. A single blocked
+  filesystem call, or a template that loops without writing output, is not
+  interrupted.
+- Upgrade risk: hook passes had no time limit before. A configuration whose
+  settle delay plus per-hook delays (plus exec run time) exceeds 5 minutes now
+  fails every reconcile and trips the circuit breaker after three. The daemon
+  warns at startup when the configured delays alone reach the deadline, and
+  the reconciler warns before such a pass; raise
+  `BOSUN_POST_SYNC_HOOK_TIMEOUT` to keep those configurations working.
 - Invalid or non-positive values warn and keep the default, matching
   `BOSUN_BACKUP_TIMEOUT`.
 

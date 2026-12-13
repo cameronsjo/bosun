@@ -832,7 +832,7 @@ func TestProtectAndRemoveStagingFaultBoundaries(t *testing.T) {
 	})
 
 	t.Run("remove rejects unsafe path", func(t *testing.T) {
-		require.Error(t, removeStagingTree(".", defaultStagingEvidenceOps()))
+		require.Error(t, removeStagingTree(context.Background(), ".", defaultStagingEvidenceOps()))
 	})
 
 	t.Run("remove detects retained root", func(t *testing.T) {
@@ -840,7 +840,7 @@ func TestProtectAndRemoveStagingFaultBoundaries(t *testing.T) {
 		require.NoError(t, os.Mkdir(root, 0o700))
 		ops := defaultStagingEvidenceOps()
 		ops.removeAll = func(string) error { return nil }
-		err := removeStagingTree(root, ops)
+		err := removeStagingTree(context.Background(), root, ops)
 		require.Error(t, err)
 		assert.ErrorContains(t, err, "still exists after removal")
 	})
@@ -850,7 +850,7 @@ func TestProtectAndRemoveStagingFaultBoundaries(t *testing.T) {
 		require.NoError(t, os.Mkdir(root, 0o700))
 		ops := defaultStagingEvidenceOps()
 		ops.lstat = func(string) (fs.FileInfo, error) { return nil, errors.New("verify removal injected") }
-		err := removeStagingTree(root, ops)
+		err := removeStagingTree(context.Background(), root, ops)
 		require.Error(t, err)
 		assert.ErrorContains(t, err, "verify staging removal")
 		assert.ErrorContains(t, err, "verify removal injected")

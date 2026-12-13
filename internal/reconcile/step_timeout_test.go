@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"io/fs"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -195,4 +197,107 @@ func TestStepTimeoutDefaults(t *testing.T) {
 	cfg := DefaultConfig()
 	assert.Equal(t, DefaultRenderTimeout, cfg.RenderTimeout)
 	assert.Equal(t, DefaultPostSyncHookTimeout, cfg.PostSyncHookTimeout)
+}
+
+// TestRunFailsWhenTemplateOutputExceedsRenderTimeout pins the render deadline's
+// boundary for template execution: every template output write checks the
+// context, so a long-running template that writes output stops at the deadline.
+// A template that loops without writing output is not interrupted; that limit
+// is documented in the spec and not exercised here.
+func TestRunFailsWhenTemplateOutputExceedsRenderTimeout(t *testing.T) {
+	r, stateFile := newTestReconciler(t, &mockGit{changed: true, before: "aaa111", after: "bbb222"})
+	// 10^8 small writes: far longer than the deadline, without a large allocation.
+	require.NoError(t, os.WriteFile(filepath.Join(r.config.RepoDir, "slow.yml.tmpl"),
+		[]byte(`{{range until 10000}}{{range until 10000}}x{{end}}{{end}}`), 0o644))
+	r.config.RenderTimeout = 100 * time.Millisecond
+
+	start := time.Now()
+	err := r.Run(context.Background())
+	elapsed := time.Since(start)
+
+	require.Error(t, err)
+	assert.ErrorIs(t, err, ErrStepTimeout)
+	assert.ErrorIs(t, err, context.DeadlineExceeded)
+	assert.Less(t, elapsed, stubBlockLimit/2, "template output writes must stop at the render deadline")
+	assert.Empty(t, LoadState(stateFile).LastDeployedCommit)
+}
+
+func TestRemoveStagingTreeChecksContextBetweenEntries(t *testing.T) {
+	root := filepath.Join(evalSymlinks(t, t.TempDir()), "staging")
+	require.NoError(t, os.Mkdir(root, 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(root, "a"), []byte("a"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(root, "b"), []byte("b"), 0o600))
+
+	t.Run("expired context removes nothing", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		ops := defaultStagingEvidenceOps()
+		var removed []string
+		ops.removeAll = func(path string) error { removed = append(removed, path); return os.RemoveAll(path) }
+
+		err := removeStagingTree(ctx, root, ops)
+		require.ErrorIs(t, err, context.Canceled)
+		assert.Empty(t, removed)
+		assert.DirExists(t, root)
+	})
+
+	t.Run("context ending mid-clear stops before the next entry", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		ops := defaultStagingEvidenceOps()
+		var removed []string
+		ops.removeAll = func(path string) error {
+			removed = append(removed, path)
+			cancel() // the deadline passes during the first removal
+			return os.RemoveAll(path)
+		}
+
+		err := removeStagingTree(ctx, root, ops)
+		require.ErrorIs(t, err, context.Canceled)
+		assert.Len(t, removed, 1, "no entry may be removed after the context ends")
+		assert.DirExists(t, root)
+	})
+
+	t.Run("live context removes every entry and the root", func(t *testing.T) {
+		require.NoError(t, removeStagingTree(context.Background(), root, defaultStagingEvidenceOps()))
+		assert.NoDirExists(t, root)
+	})
+}
+
+func TestPostSyncHookBudgetWarnings(t *testing.T) {
+	delayed := func(container string, d time.Duration) PostSyncHook {
+		h := restartHook(container)
+		h.Delay.Duration = d
+		return h
+	}
+	assert.Equal(t, 7*time.Second, PostSyncHookDelayBudget(
+		[]PostSyncHook{delayed("a", 2*time.Second), delayed("b", 3*time.Second)}, 2*time.Second))
+	assert.Equal(t, time.Duration(0), PostSyncHookDelayBudget(nil, -time.Second), "negative delays count as zero")
+
+	t.Run("within budget is silent", func(t *testing.T) {
+		cfg := &Config{PostSyncHooks: NewConfigField([]PostSyncHook{delayed("a", time.Minute)})}
+		assert.Empty(t, cfg.PostSyncHookBudgetWarnings())
+	})
+
+	t.Run("root and target delays at the timeout warn", func(t *testing.T) {
+		cfg := &Config{
+			PostSyncHookTimeout: time.Minute,
+			HookSettleDelay:     NewConfigField(30 * time.Second),
+			PostSyncHooks:       NewConfigField([]PostSyncHook{delayed("a", 30*time.Second)}),
+			Targets: []Target{
+				{Name: "slow", PostSyncHooks: []PostSyncHook{delayed("b", 45*time.Second)}},
+				{Name: "fast", PostSyncHooks: []PostSyncHook{delayed("c", time.Second)}},
+			},
+		}
+		warnings := cfg.PostSyncHookBudgetWarnings()
+		require.Len(t, warnings, 2)
+		assert.Contains(t, warnings[0], "root post-sync hook delays")
+		assert.Contains(t, warnings[0], "BOSUN_POST_SYNC_HOOK_TIMEOUT (1m0s)")
+		assert.Contains(t, warnings[1], `target "slow"`)
+	})
+
+	t.Run("default timeout applies when unset", func(t *testing.T) {
+		cfg := &Config{PostSyncHooks: NewConfigField([]PostSyncHook{delayed("a", DefaultPostSyncHookTimeout)})}
+		assert.Len(t, cfg.PostSyncHookBudgetWarnings(), 1)
+	})
 }

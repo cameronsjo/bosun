@@ -37,3 +37,27 @@ pass's context is live SHALL remain non-fatal.
 
 - **WHEN** a restart hook returns an error before `PostSyncHookTimeout`
 - **THEN** the reconcile records the deploy as successful
+
+### Requirement: Cooperative Render Deadline Boundary
+
+The render deadline SHALL be checked before each staging entry is cleared,
+before each file is copied or rendered, and on every template output write.
+A single blocked filesystem call and a template that loops without writing
+output are NOT interrupted by it; they run until they return.
+
+#### Scenario: Template that writes output past the deadline
+
+- **WHEN** a template keeps writing output past `RenderTimeout`
+- **THEN** rendering stops at the next write and the reconcile returns an error
+
+### Requirement: Post-Sync Hook Delay Budget Warning
+
+When the effective settle delay plus the sum of per-hook delays reaches
+`PostSyncHookTimeout`, for the root hooks or any target's hooks, the daemon
+SHALL log a warning at startup configuration validation, and the reconciler
+SHALL log a warning before running a matched hook pass whose delays reach it.
+
+#### Scenario: Delays exceed the hook deadline
+
+- **WHEN** the root hooks' settle and per-hook delays total at least `PostSyncHookTimeout`
+- **THEN** daemon startup logs a warning naming `BOSUN_POST_SYNC_HOOK_TIMEOUT`
