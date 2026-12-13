@@ -202,6 +202,31 @@ func TestPlanSelfHealBriefResolutionKeepsBudget(t *testing.T) {
 	})
 }
 
+func TestPlanSelfHealCleanCheckWithoutBudget(t *testing.T) {
+	now := time.Date(2026, time.August, 23, 20, 0, 0, 0, time.UTC)
+	cfg := enabledSelfHealConfig(3, 0)
+
+	t.Run("no tracking stays empty", func(t *testing.T) {
+		state := &reconcile.DeployState{}
+		planSelfHeal(state, selfHealReport(), cfg, false, now)
+		assert.Nil(t, state.DriftSelfHeal)
+	})
+
+	t.Run("released budget keeps only the cooldown timestamp", func(t *testing.T) {
+		state := &reconcile.DeployState{DriftSelfHeal: &reconcile.DriftSelfHealTracking{LastAttemptAt: now}}
+		planSelfHeal(state, selfHealReport(), cfg, false, now.Add(time.Minute))
+		require.NotNil(t, state.DriftSelfHeal)
+		assert.Equal(t, now, state.DriftSelfHeal.LastAttemptAt)
+		assert.True(t, state.DriftSelfHeal.CleanSince.IsZero(), "nothing left to release, so no interval starts")
+	})
+
+	t.Run("sustained clean without any attempt clears tracking", func(t *testing.T) {
+		state := &reconcile.DeployState{DriftSelfHeal: &reconcile.DriftSelfHealTracking{Signature: "sig", CleanSince: now}}
+		planSelfHeal(state, selfHealReport(), cfg, false, now.Add(selfHealCleanResetInterval))
+		assert.Nil(t, state.DriftSelfHeal)
+	})
+}
+
 func TestPlanSelfHealResolutionDoesNotEraseGlobalCooldown(t *testing.T) {
 	now := time.Date(2026, time.August, 23, 20, 0, 0, 0, time.UTC)
 	state := &reconcile.DeployState{}
