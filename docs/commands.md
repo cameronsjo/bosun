@@ -527,6 +527,10 @@ bosun upgrade traefik --dynamic ./traefik/conf.d     # Specify dynamic config di
 
 **Exit status:** non-zero when the compose file is missing or has no Traefik service, when a prompt is needed but stdin is not a terminal (use `--yes` or `--dry-run`), or when a fix cannot be applied. `--dry-run` and a declined prompt exit 0.
 
+**YAML anchors and merge keys:** a Traefik service defined through a merge key (`<<: *base`) is found and edited. When its command is inherited or aliased, the service gets its own copy of the command with the fixes added, and the shared anchor is left as it was. An edit that would change something other services can share is refused with an error naming the case: a service written as a bare alias (`traefik: *base`), a service mapping, `services:` mapping, command or matching command flag that carries an anchor (`&name`), or a `services:` key that is itself an alias, is merged in, or merges services in (`<<:` under `services:`).
+
+**How files are written:** the complete new content is first written to a temp file and fsynced. A symlink is followed and stays a symlink. A plain file is then replaced by an atomic rename, so an interrupted run leaves the old file or the new one, never half of each. Some files cannot be renamed over: a second hard link, an owner the writer cannot give the temp file, or a single file bind-mounted into a container, where rename fails. These are overwritten in place and fsynced. That overwrite is not atomic, and an interruption can leave the file partial, but the complete temp copy already exists and survives the interruption; if the overwrite fails, the error names it. When no temp file can be created beside the target (a read-only directory), the copy is staged in the system temp directory; when that fails too, the write is refused and the file is left unchanged. The file's permission bits are kept; a new file gets `0644`.
+
 ## Emergency Commands
 
 ### mayday

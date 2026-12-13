@@ -474,12 +474,11 @@ func runUpgradeTraefik(cmd *cobra.Command, args []string) error {
 	fmt.Println()
 
 	// Find Traefik compose file
+	// Every failure below is returned, and cobra prints it once; the command
+	// prints no line of its own that repeats it.
 	composePath, err := findTraefikComposeFile(cfg, upgradeComposePath)
 	if err != nil {
-		_, _ = ui.Yellow.Printf("  ! %v\n", err)
-		fmt.Println()
-		fmt.Println("Specify the compose file with --compose <path>")
-		return fmt.Errorf("find Traefik compose file: %w", err)
+		return fmt.Errorf("find Traefik compose file: %w (specify one with --compose <path>)", err)
 	}
 
 	_, _ = ui.Green.Printf("  Found Traefik in: %s\n", composePath)
@@ -499,7 +498,6 @@ func runUpgradeTraefik(cmd *cobra.Command, args []string) error {
 			showGenericRecommendations()
 			return nil
 		}
-		_, _ = ui.Red.Println("  x Failed to parse Traefik service from compose file")
 		if err != nil {
 			return fmt.Errorf("parse Traefik service from %s: %w", composePath, err)
 		}
@@ -580,7 +578,6 @@ func runUpgradeTraefik(cmd *cobra.Command, args []string) error {
 	fmt.Println()
 	apply, err := promptYesNo("Apply these fixes?")
 	if err != nil {
-		_, _ = ui.Yellow.Printf("  ! %v\n", err)
 		return fmt.Errorf("prompt to apply fixes: %w", err)
 	}
 	if !apply {
@@ -680,7 +677,6 @@ func applyFixes(fixes []traefikCheck, svc *traefikComposeService, composePath, d
 	// Apply command flag fixes to compose file
 	if len(commandFlags) > 0 {
 		if err := applyCommandFixes(composePath, svc, commandFlags); err != nil {
-			_, _ = ui.Red.Printf("  x Failed to update compose file: %v\n", err)
 			applyErrs = append(applyErrs, fmt.Errorf("update compose file %s: %w", composePath, err))
 		} else {
 			_, _ = ui.Green.Printf("  * Updated %s with %d command flags\n", composePath, len(commandFlags))
@@ -703,7 +699,6 @@ func applyFixes(fixes []traefikCheck, svc *traefikComposeService, composePath, d
 				strings.Join(skipped, ", ")))
 		} else {
 			if err := applyDynamicFixes(dynamicDir, dynamicFixes); err != nil {
-				_, _ = ui.Red.Printf("  x Failed to update dynamic config: %v\n", err)
 				applyErrs = append(applyErrs, fmt.Errorf("update dynamic config in %s: %w", dynamicDir, err))
 			} else {
 				_, _ = ui.Green.Printf("  * Updated dynamic config in %s\n", dynamicDir)
@@ -713,7 +708,9 @@ func applyFixes(fixes []traefikCheck, svc *traefikComposeService, composePath, d
 
 	fmt.Println()
 	if len(applyErrs) > 0 {
-		_, _ = ui.Yellow.Println("Some fixes could not be applied. Review the errors above and apply manually.")
+		// The joined error names each failure and cobra prints it; this line
+		// only says what to do, without repeating it.
+		_, _ = ui.Yellow.Println("Some fixes could not be applied; apply them by hand.")
 		return errors.Join(applyErrs...)
 	}
 	_, _ = ui.Green.Println("Fixes applied! Restart Traefik to pick up changes.")
@@ -761,30 +758,85 @@ func addCommandFlagsToNode(doc *yaml.Node, flags []string) error {
 	// Find "services" key
 	servicesNode := findMapValue(root, "services")
 	if servicesNode == nil {
+		if findMergedMapValue(root, "services") != nil {
+			return errors.New("'services' comes from a YAML merge key; edit the compose file by hand")
+		}
 		return fmt.Errorf("no 'services' key found")
+	}
+	if servicesNode.Kind == yaml.AliasNode {
+		return errors.New("'services' is a YAML alias; editing it would change the anchor it points to, so edit the compose file by hand")
+	}
+	if hasYAMLMergeKey(servicesNode) {
+		// Services merged in from elsewhere decode as services, but editing
+		// them would mean editing the shared source; and treating "<<" as a
+		// service name would pick the wrong service.
+		return errors.New("services come from a YAML merge key ('<<' under 'services'); edit the compose file by hand")
+	}
+	if servicesNode.Anchor != "" {
+		return fmt.Errorf("'services' carries the YAML anchor &%s that other mappings may merge; edit the compose file by hand", servicesNode.Anchor)
 	}
 
 	// Find the Traefik service by image or name, as parseTraefikService does.
-	traefikNode := findTraefikServiceNode(servicesNode)
+	traefikNode, traefikName := findTraefikServiceNode(servicesNode)
 	if traefikNode == nil {
 		return fmt.Errorf("no traefik service found (image traefik or a service named traefik)")
+	}
+	if traefikNode.Kind == yaml.AliasNode {
+		// `traefik: *base` has no mapping of its own to add a command to, and
+		// editing the anchor would change every service that shares it.
+		return fmt.Errorf("service %q is a YAML alias (*%s); editing it would change the shared anchor, so add the flags by hand or give the service its own mapping (<<: *%s)",
+			traefikName, traefikNode.Value, traefikNode.Value)
+	}
+	if traefikNode.Kind != yaml.MappingNode {
+		return fmt.Errorf("service %q is not a mapping", traefikName)
+	}
+	if traefikNode.Anchor != "" {
+		// Other services may merge this mapping (<<: *name); a command added
+		// or edited here would flow into theirs.
+		return fmt.Errorf("service %q carries the YAML anchor &%s that other services may merge; add the flags by hand",
+			traefikName, traefikNode.Anchor)
 	}
 
 	// Find or create "command" key
 	commandNode := findMapValue(traefikNode, "command")
-	if commandNode == nil {
-		// Add command as a sequence
-		keyNode := &yaml.Node{Kind: yaml.ScalarNode, Value: "command"}
+	if commandNode == nil || commandNode.Kind == yaml.AliasNode {
+		// No command of the service's own: it may inherit one through a merge
+		// key, or alias a shared one. Either way the service gets its own copy
+		// with the flags added, which overrides the inherited value for this
+		// service only and leaves the shared anchor as it was.
+		inherited := findMergedMapValue(traefikNode, "command")
 		valueNode := &yaml.Node{Kind: yaml.SequenceNode}
-		mergeCommandFlags(valueNode, flags)
+		inheritedNull := inherited != nil && inherited.Kind == yaml.ScalarNode && inherited.Tag == "!!null"
+		if inherited != nil && !inheritedNull {
+			local, err := localCommandSequence(inherited)
+			if err != nil {
+				return err
+			}
+			valueNode = local
+		}
+		if err := mergeCommandFlags(valueNode, flags); err != nil {
+			return err
+		}
+		if commandNode != nil {
+			// Replace the alias in place, keeping the key where it is.
+			*commandNode = *valueNode
+			return nil
+		}
+		keyNode := &yaml.Node{Kind: yaml.ScalarNode, Value: "command"}
 		traefikNode.Content = append(traefikNode.Content, keyNode, valueNode)
 		return nil
 	}
 
+	if commandNode.Anchor != "" {
+		// Other services may alias this command (*name); editing it here would
+		// change theirs too.
+		return fmt.Errorf("the command of service %q carries the YAML anchor &%s that other services may share; add the flags by hand",
+			traefikName, commandNode.Anchor)
+	}
+
 	// Merge flags into the existing command
 	if commandNode.Kind == yaml.SequenceNode {
-		mergeCommandFlags(commandNode, flags)
-		return nil
+		return mergeCommandFlags(commandNode, flags)
 	}
 
 	// If command is a scalar string, convert to sequence
@@ -800,8 +852,7 @@ func addCommandFlagsToNode(doc *yaml.Node, flags []string) error {
 				Value: item,
 			})
 		}
-		mergeCommandFlags(commandNode, flags)
-		return nil
+		return mergeCommandFlags(commandNode, flags)
 	}
 
 	return fmt.Errorf("unsupported command format")
@@ -810,29 +861,121 @@ func addCommandFlagsToNode(doc *yaml.Node, flags []string) error {
 // findTraefikServiceNode returns the Traefik service in a compose services
 // mapping, matched by image or name like parseTraefikService. With several
 // matches it returns the one with the lowest name, so both functions agree.
-func findTraefikServiceNode(services *yaml.Node) *yaml.Node {
-	if services.Kind != yaml.MappingNode {
-		return nil
+// Like the YAML decoder parseTraefikService uses, it follows aliases and merge
+// keys (<<: *base) to find the image. The returned node is the service's own
+// value, which is an alias node when the service is written as `name: *base`.
+func findTraefikServiceNode(services *yaml.Node) (node *yaml.Node, name string) {
+	services = resolveYAMLAlias(services)
+	if services == nil || services.Kind != yaml.MappingNode {
+		return nil, ""
 	}
 
 	var best *yaml.Node
 	bestName := ""
 	for i := 0; i+1 < len(services.Content); i += 2 {
-		name := services.Content[i].Value
-		node := services.Content[i+1]
-
-		image := ""
-		if imageNode := findMapValue(node, "image"); imageNode != nil {
-			image = imageNode.Value
-		}
-		if !isTraefikService(name, image) {
+		if isYAMLMergeKey(services.Content[i]) {
+			// Not a service; addCommandFlagsToNode refuses this layout.
 			continue
 		}
-		if best == nil || name < bestName {
-			best, bestName = node, name
+		serviceName := resolveYAMLAlias(services.Content[i]).Value
+		serviceNode := services.Content[i+1]
+
+		image := ""
+		if imageNode := findMergedMapValue(resolveYAMLAlias(serviceNode), "image"); imageNode != nil && imageNode.Kind == yaml.ScalarNode {
+			image = imageNode.Value
+		}
+		if !isTraefikService(serviceName, image) {
+			continue
+		}
+		if best == nil || serviceName < bestName {
+			best, bestName = serviceNode, serviceName
 		}
 	}
-	return best
+	return best, bestName
+}
+
+// maxYAMLMergeDepth bounds merge-key chains (base merging base merging ...).
+// yaml.v3 rejects alias cycles at parse time; the bound is a second guard.
+const maxYAMLMergeDepth = 32
+
+// resolveYAMLAlias follows alias nodes to the node they refer to.
+func resolveYAMLAlias(n *yaml.Node) *yaml.Node {
+	for i := 0; n != nil && n.Kind == yaml.AliasNode && i < maxYAMLMergeDepth; i++ {
+		n = n.Alias
+	}
+	return n
+}
+
+// hasYAMLMergeKey reports whether a mapping has a merge key (<<) of its own.
+func hasYAMLMergeKey(mapping *yaml.Node) bool {
+	for i := 0; i+1 < len(mapping.Content); i += 2 {
+		if isYAMLMergeKey(mapping.Content[i]) {
+			return true
+		}
+	}
+	return false
+}
+
+// isYAMLMergeKey reports whether a mapping key is the merge key <<.
+func isYAMLMergeKey(key *yaml.Node) bool {
+	return key.Kind == yaml.ScalarNode && key.Value == "<<" && (key.Tag == "!!merge" || key.Tag == "")
+}
+
+// findMergedMapValue looks key up in mapping the way the YAML decoder does: the
+// mapping's own key wins, then the mappings its merge key names, in order. The
+// result has its aliases resolved.
+func findMergedMapValue(mapping *yaml.Node, key string) *yaml.Node {
+	return findMergedMapValueDepth(mapping, key, 0)
+}
+
+func findMergedMapValueDepth(mapping *yaml.Node, key string, depth int) *yaml.Node {
+	mapping = resolveYAMLAlias(mapping)
+	if mapping == nil || mapping.Kind != yaml.MappingNode || depth > maxYAMLMergeDepth {
+		return nil
+	}
+	if value := findMapValue(mapping, key); value != nil {
+		return resolveYAMLAlias(value)
+	}
+	for i := 0; i+1 < len(mapping.Content); i += 2 {
+		if !isYAMLMergeKey(mapping.Content[i]) {
+			continue
+		}
+		source := resolveYAMLAlias(mapping.Content[i+1])
+		sources := []*yaml.Node{source}
+		if source != nil && source.Kind == yaml.SequenceNode {
+			sources = source.Content
+		}
+		for _, src := range sources {
+			if value := findMergedMapValueDepth(src, key, depth+1); value != nil {
+				return value
+			}
+		}
+	}
+	return nil
+}
+
+// localCommandSequence returns a new command sequence holding a copy of an
+// inherited or aliased command, so editing it never changes the anchor that
+// other services share.
+func localCommandSequence(inherited *yaml.Node) (*yaml.Node, error) {
+	seq := &yaml.Node{Kind: yaml.SequenceNode}
+	switch inherited.Kind {
+	case yaml.ScalarNode:
+		for _, item := range strings.Fields(inherited.Value) {
+			seq.Content = append(seq.Content, &yaml.Node{Kind: yaml.ScalarNode, Value: item})
+		}
+	case yaml.SequenceNode:
+		for _, item := range inherited.Content {
+			resolved := resolveYAMLAlias(item)
+			if resolved == nil || resolved.Kind != yaml.ScalarNode {
+				return nil, fmt.Errorf("unsupported command format")
+			}
+			seq.Content = append(seq.Content, &yaml.Node{Kind: yaml.ScalarNode, Value: resolved.Value})
+		}
+	default:
+		return nil, fmt.Errorf("unsupported command format")
+	}
+	return seq, nil
 }
 
 // commandFlagKey returns the part of a command flag before its value, such as
@@ -845,15 +988,28 @@ func commandFlagKey(flag string) string {
 // mergeCommandFlags applies flags to a command sequence. A flag whose name is
 // already present (ignoring case) has its value replaced in place, so a fix
 // never leaves two settings for one option; a flag that is absent is appended.
-func mergeCommandFlags(command *yaml.Node, flags []string) {
+// An item that matches and carries an anchor (&name) is refused: other
+// services may alias it, and replacing it would drop the anchor they need.
+func mergeCommandFlags(command *yaml.Node, flags []string) error {
 	for _, flag := range flags {
 		key := commandFlagKey(flag)
 		replaced := false
 		for _, item := range command.Content {
-			if item.Kind == yaml.ScalarNode && strings.EqualFold(commandFlagKey(item.Value), key) {
-				item.Value = flag
-				replaced = true
+			resolved := resolveYAMLAlias(item)
+			if resolved == nil || resolved.Kind != yaml.ScalarNode || !strings.EqualFold(commandFlagKey(resolved.Value), key) {
+				continue
 			}
+			switch {
+			case item.Kind == yaml.AliasNode:
+				// Replace the alias, not the anchored scalar it points to.
+				*item = yaml.Node{Kind: yaml.ScalarNode, Value: flag}
+			case item.Anchor != "":
+				return fmt.Errorf("command flag %q carries the YAML anchor &%s that other services may share; set %s by hand",
+					item.Value, item.Anchor, flag)
+			default:
+				item.Value = flag
+			}
+			replaced = true
 		}
 		if !replaced {
 			command.Content = append(command.Content, &yaml.Node{
@@ -862,6 +1018,7 @@ func mergeCommandFlags(command *yaml.Node, flags []string) {
 			})
 		}
 	}
+	return nil
 }
 
 // findMapValue finds a value node in a YAML mapping by key.
@@ -1063,16 +1220,6 @@ func applyDynamicFixes(dynamicDir string, fixes []traefikCheck) error {
 	}
 
 	return writeFilePreservePerms(targetFile, buf.Bytes())
-}
-
-// writeFilePreservePerms writes data to a file, preserving existing permissions.
-// Falls back to 0644 if the file doesn't exist or can't be stat'd.
-func writeFilePreservePerms(path string, data []byte) error {
-	mode := os.FileMode(0644)
-	if info, err := os.Stat(path); err == nil {
-		mode = info.Mode().Perm()
-	}
-	return os.WriteFile(path, data, mode)
 }
 
 // configDomain returns the domain from config, or empty string if config is nil.
