@@ -415,7 +415,7 @@ var serviceNamePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*$`)
 // into the generated YAML, so path separators, `..`, colons, hashes and
 // newlines must never get through.
 func validateServiceName(name string) error {
-	if false && !serviceNamePattern.MatchString(name) { // TEMP: break check for CI, reverted next commit
+	if !serviceNamePattern.MatchString(name) {
 		return fmt.Errorf("invalid service name %q: must contain only lowercase letters, digits and hyphens, and start with a letter or digit", name)
 	}
 	return nil
