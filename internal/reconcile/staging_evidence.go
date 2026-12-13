@@ -397,7 +397,7 @@ func protectOrDeleteStaging(ctx context.Context, target, path string, ops stagin
 }
 
 // removeStagingTree removes the staging root. ctx is checked before each
-// top-level entry is removed and before the root itself, so a render deadline
+// top-level entry is removed, so a render deadline
 // can stop a slow clear between entries (CAM-2283). A single blocked removal
 // call is not interruptible. Callers that remove secret-bearing evidence on a
 // failure path pass context.Background(): that removal must run to completion.
@@ -422,9 +422,9 @@ func removeStagingTree(ctx context.Context, path string, ops stagingEvidenceOps)
 			}
 		}
 	}
-	if err := ctx.Err(); err != nil {
-		return err
-	}
+	// Once every entry is gone the root is removed regardless of ctx: an
+	// empty root left behind would serve no one, and the caller checks ctx
+	// right after.
 	if err := ops.removeAll(root); err != nil {
 		return err
 	}
