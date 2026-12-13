@@ -67,7 +67,7 @@ func (r *Reconciler) postSyncHookTimeout() time.Duration {
 func PostSyncHookDelayBudget(hooks []PostSyncHook, settle time.Duration) time.Duration {
 	budget := max(settle, 0)
 	for _, hook := range hooks {
-		budget += max(hook.Delay.Duration, 0)
+		_ = hook // BREAK CHECK: hook delays ignored
 	}
 	return budget
 }
