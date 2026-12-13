@@ -583,15 +583,11 @@ func (d *DeployOps) backupRemoteExcluding(ctx context.Context, host, excludeDir,
 	// would resolve against the LOCAL cwd, which is wrong — so require an absolute
 	// excludeDir for the exclude to match the path tar walks; skip (with a warning)
 	// otherwise rather than emit an exclude that silently matches nothing.
-	var sshCmd string
-	if filepath.IsAbs(excludeDir) {
-		sshCmd = fmt.Sprintf("tar -czf - --exclude %s %s",
-			shellquote.Join(excludeDir), shellquote.Join(remotePaths...))
-	} else {
+	if !filepath.IsAbs(excludeDir) {
 		logger.Warn().Str(log.FieldPath, excludeDir).
 			Msg("Remote backup destination is not absolute; self-exclusion skipped")
-		sshCmd = fmt.Sprintf("tar -czf - %s", shellquote.Join(remotePaths...))
 	}
+	sshCmd := buildRemoteBackupCommand(excludeDir, remotePaths)
 
 	// Retry with backoff on transient SSH errors. The output file is created
 	// (truncating) fresh INSIDE each attempt: a failed attempt that streamed a
@@ -606,9 +602,20 @@ func (d *DeployOps) backupRemoteExcluding(ctx context.Context, host, excludeDir,
 		}
 
 		var stderr bytes.Buffer
-		cmd := sshExecCommand(ctx, host, sshCmd)
+		cmd := sshExecCommand(ctx, remoteBackupSSHArgs(host, sshCmd)...)
 		cmd.Stdout = outFile
 		cmd.Stderr = &stderr
+		// Hold the channel's stdin open for the life of the command. The
+		// remote wrapper treats stdin EOF as "the client is gone" and kills
+		// tar, so stdin must not be /dev/null (which is EOF at once). Wait
+		// closes this pipe after ssh exits; nothing is ever written to it.
+		if _, err := cmd.StdinPipe(); err != nil {
+			_ = outFile.Close()
+			return fmt.Errorf("failed to open ssh stdin: %w", err)
+		}
+		// After a cancel kills ssh, stop waiting for its stderr after a short
+		// grace: a ProxyCommand child can keep that pipe open indefinitely.
+		cmd.WaitDelay = remoteBackupWaitDelay
 		runErr := cmd.Run()
 
 		// Close before returning so the bytes are flushed regardless of outcome.
@@ -646,6 +653,89 @@ func (d *DeployOps) backupRemoteExcluding(ctx context.Context, host, excludeDir,
 		Msg("Successfully created remote backup")
 
 	return backupName, nil
+}
+
+// Keepalive settings for the remote backup ssh. Without them a link that dies
+// silently (no FIN, no RST) leaves ssh blocked on the read until the kernel's
+// TCP timeout, which is far longer than any reconcile budget. With them ssh
+// gives up after about ServerAliveInterval * ServerAliveCountMax seconds.
+const (
+	remoteBackupServerAliveInterval = 15
+	remoteBackupServerAliveCountMax = 3
+)
+
+// remoteBackupWaitDelay bounds how long Wait keeps reading ssh's stderr after
+// ssh itself has exited or been killed by a cancelled context.
+const remoteBackupWaitDelay = 2 * time.Second
+
+// remoteBackupSSHArgs is the argument list (after the host-key options) for the
+// backup ssh: keepalive options, then the host, then the one remote command
+// string. Options precede the host so ssh parses them as its own.
+func remoteBackupSSHArgs(host, remoteCmd string) []string {
+	return []string{
+		"-o", fmt.Sprintf("ServerAliveInterval=%d", remoteBackupServerAliveInterval),
+		"-o", fmt.Sprintf("ServerAliveCountMax=%d", remoteBackupServerAliveCountMax),
+		host,
+		remoteCmd,
+	}
+}
+
+// buildRemoteBackupCommand returns the remote command string for a backup: the
+// tar stream, wrapped by wrapDieWithStdin so that it ends when the ssh client
+// goes away (CAM-2221). excludeDir is only honored when absolute; see the
+// caller for why.
+func buildRemoteBackupCommand(excludeDir string, remotePaths []string) string {
+	var tarCmd string
+	if filepath.IsAbs(excludeDir) {
+		tarCmd = fmt.Sprintf("tar -czf - --exclude %s %s",
+			shellquote.Join(excludeDir), shellquote.Join(remotePaths...))
+	} else {
+		tarCmd = fmt.Sprintf("tar -czf - %s", shellquote.Join(remotePaths...))
+	}
+	return wrapDieWithStdin(tarCmd)
+}
+
+// dieWithStdinScript runs %s (the inner command) in the foreground while a
+// background watcher blocks reading the original stdin. The ssh client never
+// writes to stdin, so the watcher only returns at EOF, which happens when sshd
+// closes the session: the client was killed (a cancelled context) or the
+// connection dropped. The watcher then sends SIGTERM to its whole process
+// group. sshd starts each session in a new session and process group, and a
+// non-interactive sh keeps background jobs in the shell's group, so it is
+// exactly this command and its children (tar, and gzip if tar forks it).
+//
+// Details that matter:
+//   - Background jobs in a non-interactive sh get stdin from /dev/null unless
+//     redirected explicitly, so stdin is first duplicated to fd 3 and the
+//     watcher reads <&3.
+//   - The watcher uses only builtins (read, kill), so it is one process. On a
+//     normal finish the shell kills it by PID and nothing else holds the
+//     channel's descriptors; its stdout and stderr go to /dev/null so it never
+//     holds the channel's output open either.
+//   - The inner command runs in a subshell so an exit inside it cannot skip
+//     the watcher cleanup. sshd may give the session a socketpair as both
+//     stdin and stdout; a watcher left holding stdin would then hold stdout
+//     too, and the channel would never see EOF.
+//   - The inner command's exit status is the script's exit status.
+const dieWithStdinScript = `exec 3<&0
+{ while read -r _; do :; done; kill -TERM 0; } <&3 >/dev/null 2>&1 &
+w=$!
+exec 3<&-
+(
+%s
+)
+s=$?
+kill "$w" 2>/dev/null
+exit "$s"`
+
+// wrapDieWithStdin wraps inner so the remote process ends when the ssh channel
+// closes, without a second connection or a tty. The script runs under an
+// explicit sh -c so its syntax does not depend on the remote login shell.
+//
+// A forced tty (ssh -tt) was rejected: the pty would translate the binary
+// tar.gz stream (onlcr turns \n into \r\n) and merge stderr into it.
+func wrapDieWithStdin(inner string) string {
+	return shellquote.Join("sh", "-c", fmt.Sprintf(dieWithStdinScript, inner))
 }
 
 // LatestVerifiedBackup returns the path to the most recent backup directory
