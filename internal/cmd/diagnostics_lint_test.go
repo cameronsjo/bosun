@@ -402,7 +402,7 @@ func TestRunLint_RepoPaths(t *testing.T) {
 
 	t.Run("refused path fails without a bosun project", func(t *testing.T) {
 		err := runLint(lintCmd, []string{track(t, "README.md", "app/aux.mjs")})
-		assert.EqualError(t, err, "1 of 2 tracked path(s) cannot be checked out by bosun")
+		assert.ErrorContains(t, err, "1 of 2 tracked path(s)")
 	})
 
 	t.Run("accepted paths pass", func(t *testing.T) {
@@ -411,7 +411,7 @@ func TestRunLint_RepoPaths(t *testing.T) {
 
 	t.Run("defaults to the current directory", func(t *testing.T) {
 		t.Chdir(track(t, "lpt1/readme.md"))
-		assert.EqualError(t, runLint(lintCmd, nil), "1 of 1 tracked path(s) cannot be checked out by bosun")
+		assert.ErrorContains(t, runLint(lintCmd, nil), "1 of 1 tracked path(s)")
 	})
 
 	t.Run("outside a repository fails", func(t *testing.T) {

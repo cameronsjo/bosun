@@ -4,11 +4,14 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"os"
 	"strconv"
 	"strings"
 
 	"github.com/go-git/go-billy/v5/memfs"
 	"github.com/go-git/go-git/v5"
+	"github.com/go-git/go-git/v5/plumbing"
+	"github.com/go-git/go-git/v5/plumbing/object"
 	"github.com/go-git/go-git/v5/storage/memory"
 )
 
@@ -40,39 +43,73 @@ func reservedNameIn(path string) string {
 	return ""
 }
 
-// explainRefusedPath names the cause and the fix when err is go-git refusing a
-// path with a reserved device name. Any other error is returned unchanged.
+// refusedReservedPath returns the path and reserved name when err is go-git
+// refusing a path with a reserved device name.
 //
-// go-git returns no typed error here, so the path is read back from the quoted
-// text. The explanation precedes that text because alert providers cut long
-// messages at the end.
-func explainRefusedPath(err error) error {
+// go-git returns no typed error here, so the path is read back from the text,
+// which ends with `invalid path: "<path>"`. Anything else after the marker is
+// not that error: a tracked path can itself contain the marker.
+func refusedReservedPath(err error) (path, reserved string, ok bool) {
 	if err == nil {
-		return nil
+		return "", "", false
 	}
 	_, rest, found := strings.Cut(err.Error(), "invalid path: ")
-	if !found {
-		return err
+	if !found || !strings.HasPrefix(rest, `"`) {
+		return "", "", false
 	}
-	quoted, quoteErr := strconv.QuotedPrefix(rest)
-	if quoteErr != nil {
-		return err
+	path, unquoteErr := strconv.Unquote(rest)
+	if unquoteErr != nil {
+		return "", "", false
 	}
-	path, quoteErr := strconv.Unquote(quoted)
-	if quoteErr != nil {
-		return err
-	}
-	reserved := reservedNameIn(path)
-	if reserved == "" {
+	reserved = reservedNameIn(path)
+	return path, reserved, reserved != ""
+}
+
+// explainRefusedPath names the cause and the fix when err is go-git refusing a
+// tracked path with a reserved device name. Any other error is returned
+// unchanged. The explanation precedes go-git's text because alert providers cut
+// long messages at the end.
+func explainRefusedPath(err error) error {
+	path, reserved, ok := refusedReservedPath(err)
+	if !ok {
 		return err
 	}
 	return fmt.Errorf("tracked path %q uses the reserved name %q, which go-git will not check out; rename it to fix the sync: %w", path, reserved, err)
 }
 
-// newCheckoutPathValidator returns go-git's own checkout path check, as a
-// default-configured clone applies it. The check is unexported, so this reaches
-// it through the filesystem wrapper of an empty in-memory worktree, where a
-// path that passes the check is simply absent.
+// explainResetError is explainRefusedPath for a hard reset of the checkout at
+// dir to commit. A reset also removes files the commit does not track, and
+// go-git refuses that for a reserved name too. Renaming the path in the
+// repository cannot fix that case: the leftover file has to go.
+func explainResetError(repo *git.Repository, commit plumbing.Hash, dir string, err error) error {
+	path, reserved, ok := refusedReservedPath(err)
+	if !ok || commitTracks(repo, commit, path) {
+		return explainRefusedPath(err)
+	}
+	return fmt.Errorf("leftover file %q uses the reserved name %q, which go-git will not remove; delete it from the checkout at %s to fix the sync: %w", path, reserved, dir, err)
+}
+
+// commitTracks reports whether commit has an entry at path. It says yes when it
+// cannot tell, so only a proven absence changes the advice.
+func commitTracks(repo *git.Repository, commit plumbing.Hash, path string) bool {
+	commitObj, err := repo.CommitObject(commit)
+	if err != nil {
+		return true
+	}
+	tree, err := commitObj.Tree()
+	if err != nil {
+		return true
+	}
+	_, err = tree.FindEntry(path)
+	return !errors.Is(err, object.ErrEntryNotFound) && !errors.Is(err, object.ErrDirectoryNotFound)
+}
+
+// newCheckoutPathValidator returns go-git's own checkout path checks, as a
+// default-configured clone applies them. Both are unexported, so this reaches
+// them through an empty tree and the filesystem wrapper of an empty in-memory
+// worktree, where a path that passes is simply absent. A reset runs both: only
+// the tree lookup refuses HFS+ spellings of .git on every platform, and only
+// the wrapper refuses reserved device names.
 func newCheckoutPathValidator() (func(path string) error, error) {
 	repo, err := git.Init(memory.NewStorage(), memfs.New())
 	if err != nil {
@@ -82,7 +119,12 @@ func newCheckoutPathValidator() (func(path string) error, error) {
 	if err != nil {
 		return nil, fmt.Errorf("open in-memory worktree: %w", err)
 	}
+	tree := &object.Tree{}
 	return func(path string) error {
+		if _, err := tree.FindEntry(path); err != nil &&
+			!errors.Is(err, object.ErrEntryNotFound) && !errors.Is(err, object.ErrDirectoryNotFound) {
+			return err
+		}
 		if _, err := worktree.Filesystem.Lstat(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return err
 		}
@@ -90,30 +132,46 @@ func newCheckoutPathValidator() (func(path string) error, error) {
 	}, nil
 }
 
+// TrackedPathCheck is the result of CheckTrackedPaths.
+type TrackedPathCheck struct {
+	Root    string  // worktree root of the repository that was checked
+	Checked int     // number of tracked paths
+	Refused []error // one error per path go-git refuses
+}
+
 // CheckTrackedPaths checks every path in the git index of the repository
-// containing dir against go-git's checkout path validation. It returns how many
-// paths it checked and one error per refused path. A repository that tracks no
-// paths is an error, so an empty check cannot read as a pass.
-func CheckTrackedPaths(dir string) (checked int, refused []error, err error) {
+// containing dir against go-git's checkout path validation. A missing dir is an
+// error, because go-git would otherwise check whichever repository encloses it.
+// So is a repository that tracks no paths: an empty check must not pass.
+func CheckTrackedPaths(dir string) (*TrackedPathCheck, error) {
+	if _, err := os.Stat(dir); err != nil {
+		return nil, fmt.Errorf("open directory to check: %w", err)
+	}
 	repo, err := git.PlainOpenWithOptions(dir, &git.PlainOpenOptions{DetectDotGit: true, EnableDotGitCommonDir: true})
 	if err != nil {
-		return 0, nil, fmt.Errorf("open git repository at %s: %w", dir, err)
+		return nil, fmt.Errorf("open git repository at %s: %w", dir, err)
 	}
+	worktree, err := repo.Worktree()
+	if err != nil {
+		return nil, fmt.Errorf("open git worktree at %s: %w", dir, err)
+	}
+	result := &TrackedPathCheck{Root: worktree.Filesystem.Root()}
 	idx, err := repo.Storer.Index()
 	if err != nil {
-		return 0, nil, fmt.Errorf("read git index at %s: %w", dir, err)
+		return nil, fmt.Errorf("read git index of %s: %w", result.Root, err)
 	}
-	if len(idx.Entries) == 0 {
-		return 0, nil, fmt.Errorf("git repository at %s tracks no paths, so there is nothing to check", dir)
+	result.Checked = len(idx.Entries)
+	if result.Checked == 0 {
+		return nil, fmt.Errorf("git repository at %s tracks no paths, so there is nothing to check", result.Root)
 	}
 	validate, err := newCheckoutPathValidator()
 	if err != nil {
-		return 0, nil, err
+		return nil, err
 	}
 	for _, entry := range idx.Entries {
 		if pathErr := validate(entry.Name); pathErr != nil {
-			refused = append(refused, explainRefusedPath(pathErr))
+			result.Refused = append(result.Refused, explainRefusedPath(pathErr))
 		}
 	}
-	return len(idx.Entries), refused, nil
+	return result, nil
 }

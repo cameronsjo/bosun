@@ -163,17 +163,17 @@ func runLint(cmd *cobra.Command, args []string) error {
 
 // lintTrackedPaths reports every tracked path that would fail a bosun sync.
 func lintTrackedPaths(dir string) error {
-	checked, refused, err := reconcile.CheckTrackedPaths(dir)
+	result, err := reconcile.CheckTrackedPaths(dir)
 	if err != nil {
 		return fmt.Errorf("check tracked paths: %w", err)
 	}
-	for _, pathErr := range refused {
+	for _, pathErr := range result.Refused {
 		ui.Error("%v", pathErr)
 	}
-	if len(refused) > 0 {
-		return fmt.Errorf("%d of %d tracked path(s) cannot be checked out by bosun", len(refused), checked)
+	if len(result.Refused) > 0 {
+		return fmt.Errorf("%d of %d tracked path(s) in %s cannot be checked out by bosun", len(result.Refused), result.Checked, result.Root)
 	}
-	ui.Success("All %d tracked path(s) can be checked out by bosun", checked)
+	ui.Success("All %d tracked path(s) in %s can be checked out by bosun", result.Checked, result.Root)
 	return nil
 }
 

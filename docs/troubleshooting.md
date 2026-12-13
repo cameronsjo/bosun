@@ -243,8 +243,12 @@ on every platform and in any letter case: `aux`, `con`, `nul`, `prn`, `com1` to
 `com9`, `lpt1` to `lpt9`, `conin$`, and `conout$`. An extension does not help:
 `aux.mjs` is refused and `auxiliary.mjs` is not.
 
-Rename the path and push; the next sync recovers without a restart. The error
-names one path at a time. To list them all, or to catch them in CI before they
+Rename the path and push; the next sync recovers without a restart. If the error
+then says `leftover file` instead of `tracked path`, the old file is still in
+bosun's checkout, written by a version that did not refuse the name. go-git will
+not remove it either, so delete it from the checkout directory the error names.
+
+The error names one path at a time. To list them all, or to catch them in CI before they
 merge, run this in the repository:
 
 ```bash

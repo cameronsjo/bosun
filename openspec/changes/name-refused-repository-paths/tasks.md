@@ -6,6 +6,7 @@
 - [x] 1.2 Explain the refusal in `GitOps.Clone` and `GitOps.Pull`, with the cause before go-git's text
 - [x] 1.3 Pin the reserved-name list to go-git's own validator
 - [x] 1.4 Test that renaming the path restores sync
+- [x] 1.5 Separate advice for a leftover file that the commit does not track
 
 ## 2. Lint
 

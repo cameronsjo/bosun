@@ -83,6 +83,33 @@ func TestGitOps_Sync_ReservedPath(t *testing.T) {
 		assert.FileExists(t, filepath.Join(target, "app", "helper.mjs"))
 	})
 
+	// A checkout made before go-git refused these names has the file on disk.
+	t.Run("leftover file on disk gets different advice, and deleting it recovers", func(t *testing.T) {
+		source := t.TempDir()
+		repo, err := git.PlainInit(source, false)
+		require.NoError(t, err)
+		commitPaths(t, repo, "README.md")
+
+		target := filepath.Join(t.TempDir(), "target")
+		gitOps := NewGitOps(source, "master", target)
+		_, _, _, err = gitOps.Sync(ctx)
+		require.NoError(t, err)
+		leftover := filepath.Join(target, "app", "aux.mjs")
+		require.NoError(t, os.MkdirAll(filepath.Dir(leftover), 0o755))
+		require.NoError(t, os.WriteFile(leftover, []byte("content"), 0o600))
+
+		commitPaths(t, repo, "README.md", "app/helper.mjs")
+		_, _, _, err = gitOps.Sync(ctx)
+		require.ErrorContains(t, err, `leftover file "app/aux.mjs" uses the reserved name "aux"`)
+		assert.ErrorContains(t, err, "delete it from the checkout at "+target)
+		assert.NotContains(t, err.Error(), "rename it")
+
+		require.NoError(t, os.Remove(leftover))
+		_, _, _, err = gitOps.Sync(ctx)
+		require.NoError(t, err)
+		assert.FileExists(t, filepath.Join(target, "app", "helper.mjs"))
+	})
+
 	t.Run("first clone names the cause", func(t *testing.T) {
 		source := t.TempDir()
 		repo, err := git.PlainInit(source, false)
@@ -123,6 +150,9 @@ func TestExplainRefusedPath(t *testing.T) {
 		"reserved name as prefix": `lstat: invalid path: "auxiliary.mjs"`,
 		"reserved name as suffix": `lstat: invalid path: "my.aux"`,
 		"unquoted path":           "lstat: invalid path: aux",
+		"marker inside the path":  "lstat: invalid path \"invalid path: `aux`\\x01\": contains control character",
+		"backquoted path":         "lstat: invalid path: `aux`",
+		"text after the path":     `lstat: invalid path: "aux" and more`,
 	} {
 		t.Run(name+" is returned unchanged", func(t *testing.T) {
 			original := errors.New(message)
@@ -174,13 +204,29 @@ func TestCheckTrackedPaths(t *testing.T) {
 		subdir := filepath.Join(dir, "sub")
 		require.NoError(t, os.Mkdir(subdir, 0o755))
 
-		checked, refused, err := CheckTrackedPaths(subdir)
+		result, err := CheckTrackedPaths(subdir)
 		require.NoError(t, err)
-		assert.Equal(t, 4, checked)
+		assert.Equal(t, dir, result.Root)
+		assert.Equal(t, 4, result.Checked)
+		refused := result.Refused
 		require.Len(t, refused, 3)
 		assertExplainsReservedPath(t, refused[0].Error(), "app/aux.mjs", "aux")
 		assert.ErrorContains(t, refused[1], "control character")
 		assertExplainsReservedPath(t, refused[2].Error(), "lpt1/readme.md", "lpt1")
+	})
+
+	// A reset refuses this name on every platform, but go-git's filesystem
+	// check alone accepts it outside macOS.
+	t.Run("reports an HFS+ spelling of .git", func(t *testing.T) {
+		dir := t.TempDir()
+		repo, err := git.PlainInit(dir, false)
+		require.NoError(t, err)
+		trackPaths(t, repo, "README.md", "app/.g\u200cit/x")
+
+		result, err := CheckTrackedPaths(dir)
+		require.NoError(t, err)
+		require.Len(t, result.Refused, 1)
+		assert.ErrorContains(t, result.Refused[0], "invalid path component")
 	})
 
 	t.Run("ignores untracked files and the repository's own protectNTFS", func(t *testing.T) {
@@ -194,28 +240,37 @@ func TestCheckTrackedPaths(t *testing.T) {
 		trackPaths(t, repo, "README.md")
 		require.NoError(t, os.WriteFile(filepath.Join(dir, "aux.txt"), nil, 0o600))
 
-		checked, refused, err := CheckTrackedPaths(dir)
+		result, err := CheckTrackedPaths(dir)
 		require.NoError(t, err)
-		assert.Equal(t, 1, checked)
-		assert.Empty(t, refused)
+		assert.Equal(t, 1, result.Checked)
+		assert.Empty(t, result.Refused)
 
 		trackPaths(t, repo, "aux.txt")
-		_, refused, err = CheckTrackedPaths(dir)
+		result, err = CheckTrackedPaths(dir)
 		require.NoError(t, err)
-		assert.Len(t, refused, 1, "bosun's clone does not inherit the consumer's local git config")
+		assert.Len(t, result.Refused, 1, "bosun's clone does not inherit the consumer's local git config")
 	})
 
 	t.Run("an empty index is an error", func(t *testing.T) {
 		dir := t.TempDir()
 		_, err := git.PlainInit(dir, false)
 		require.NoError(t, err)
-		_, _, err = CheckTrackedPaths(dir)
+		_, err = CheckTrackedPaths(dir)
 		assert.ErrorContains(t, err, "tracks no paths")
 	})
 
 	t.Run("outside a repository is an error", func(t *testing.T) {
-		_, _, err := CheckTrackedPaths(t.TempDir())
+		_, err := CheckTrackedPaths(t.TempDir())
 		assert.ErrorIs(t, err, git.ErrRepositoryNotExists)
+	})
+
+	t.Run("a missing directory does not fall back to the enclosing repository", func(t *testing.T) {
+		dir := t.TempDir()
+		repo, err := git.PlainInit(dir, false)
+		require.NoError(t, err)
+		trackPaths(t, repo, "README.md")
+		_, err = CheckTrackedPaths(filepath.Join(dir, "deploy"))
+		assert.ErrorIs(t, err, os.ErrNotExist)
 	})
 
 	t.Run("a corrupt index is an error", func(t *testing.T) {
@@ -223,7 +278,7 @@ func TestCheckTrackedPaths(t *testing.T) {
 		_, err := git.PlainInit(dir, false)
 		require.NoError(t, err)
 		require.NoError(t, os.WriteFile(filepath.Join(dir, ".git", "index"), []byte("not an index"), 0o600))
-		_, _, err = CheckTrackedPaths(dir)
+		_, err = CheckTrackedPaths(dir)
 		assert.ErrorContains(t, err, "read git index")
 	})
 }
