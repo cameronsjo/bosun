@@ -2,7 +2,6 @@ package cmd
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -212,20 +211,49 @@ func buildReconcileConfigFromEnv() (*reconcile.Config, error) {
 }
 
 // buildReconcileConfigWith is buildReconcileConfigFromEnv over explicit flag
-// values.
+// values. Everything the environment and the project config decide comes from
+// config.BuildReconcileConfigFromEnv, the builder the daemon also calls; only
+// the one-shot's own settings (the flags, FORCE, the appdata paths and Source)
+// are applied here.
 func buildReconcileConfigWith(flags reconcileFlagInputs) (*reconcile.Config, error) {
-	cfg := reconcile.DefaultConfig()
+	opts := config.ReconcileEnvOptions{TargetHost: flags.remote, DryRun: flags.dryRun}
+	// --local wins over BOSUN_DEPLOY_MODE.
+	if flags.local {
+		opts.DeployMode = "local"
+	}
+	res := config.BuildReconcileConfigFromEnv(opts)
+	cfg := res.Config
+	// --remote names a host for this invocation. A BOSUN_DEPLOY_MODE=local from
+	// the environment would force local before the host is consulted and
+	// silently deploy to this machine, so the flag clears it and auto-detection
+	// sees the host. --local --remote keeps forcing local, as before.
+	if flags.remote != "" && !flags.local && cfg.DeployMode == "local" {
+		log.Warn().Str("flag", "--remote").Msg("Ignoring BOSUN_DEPLOY_MODE=local. Reason: --remote names a deploy host")
+		cfg.DeployMode = ""
+	}
 
-	// Required: repo URL. BOSUN_REPO_URL takes precedence over legacy REPO_URL.
-	cfg.RepoURL = config.BosunEnv("REPO_URL")
 	if cfg.RepoURL == "" {
 		return nil, errors.New("BOSUN_REPO_URL (or legacy REPO_URL) environment variable is required")
 	}
-	// Optional settings from environment.
-	if branch := config.BosunEnv("REPO_BRANCH"); branch != "" {
-		cfg.RepoBranch = branch
+	if res.SecretsErr != nil {
+		return nil, res.SecretsErr
 	}
-	reconcile.ApplyWorkDirsFromEnv(cfg, os.Getenv)
+	if res.InvalidProjectConfig() {
+		return nil, fmt.Errorf("invalid configuration: %w", res.ProjectErr)
+	}
+	// Unlike the daemon, which warns and ignores a list override that does not
+	// decode, the one-shot refuses to run: a sync blocklist that is set but
+	// silently dropped deploys the paths it was meant to keep out.
+	if len(res.ListErrs) > 0 {
+		errs := make([]error, len(res.ListErrs))
+		for i, perr := range res.ListErrs {
+			errs[i] = perr
+		}
+		return nil, errors.Join(errs...)
+	}
+
+	// The one-shot points at its own appdata mounts; the daemon's are fixed by
+	// its image.
 	if localAppdata := os.Getenv("LOCAL_APPDATA"); localAppdata != "" {
 		cfg.LocalAppdataPath = localAppdata
 	}
@@ -233,163 +261,14 @@ func buildReconcileConfigWith(flags reconcileFlagInputs) (*reconcile.Config, err
 		cfg.RemoteAppdataPath = remoteAppdata
 	}
 
-	// Secret files from environment. config.SplitAndTrim is the daemon's own
-	// parser: both paths must read these the same way.
-	//
-	// A set-but-all-empty value is refused rather than silently yielding no
-	// secrets: reconciling with an empty list skips SOPS entirely and renders
-	// templates with empty secret values, which then deploy.
-	secretsFiles, secretsSet, err := config.SecretsFilesFromEnv(os.LookupEnv)
-	if err != nil {
-		return nil, err
-	}
-	if secretsSet {
-		cfg.SecretsFiles = secretsFiles
-	}
-
-	// Infrastructure directory, the same read the daemon does. Without it a
-	// CLI dry run renders from the repo root while the daemon renders from
-	// <infra dir>, so the two produce different staging trees.
-	if infraDir := os.Getenv("BOSUN_INFRA_DIR"); infraDir != "" {
-		cfg.InfraSubDir = infraDir
-	}
-
-	// Target host from environment or flags.
-	if target := os.Getenv("DEPLOY_TARGET"); target != "" {
-		cfg.TargetHost = target
-	}
-	if flags.remote != "" {
-		cfg.TargetHost = flags.remote
-	}
-
-	// Force local mode if --local flag is set.
-	if flags.local {
-		cfg.DeployMode = "local"
-	}
-
-	// Dry run from environment or flags. Same boolean spellings as the daemon:
-	// a DRY_RUN=yes environment must not make the one-shot deploy for real.
-	if envBoolOrWarn("DRY_RUN") {
-		cfg.DryRun = true
-	}
-	if flags.dryRun {
-		cfg.DryRun = true
-	}
-
-	// Force from environment or flags, with the same grammar as DRY_RUN: two
+	// Force is per-invocation, with the same boolean grammar as DRY_RUN: two
 	// adjacent variables must not disagree about what a boolean is.
-	if envBoolOrWarn("FORCE") {
+	if envBoolOrWarn("FORCE") || flags.force {
 		cfg.Force = true
 	}
-	if flags.force {
-		cfg.Force = true
-	}
-
-	// State file from environment.
-	if stateDir := os.Getenv("BOSUN_STATE_DIR"); stateDir != "" {
-		cfg.StateFile = filepath.Join(stateDir, reconcile.DefaultStateFile)
-	}
-
-	// Load post-sync hooks, settle delay, and deploy paths from project config file.
-	projectCfg, projectCfgErr := config.Load()
-	if errors.Is(projectCfgErr, config.ErrInvalidPostSyncHooks) || errors.Is(projectCfgErr, config.ErrInvalidPreDeployHooks) {
-		return nil, fmt.Errorf("invalid configuration: %w", projectCfgErr)
-	}
-	if projectCfgErr == nil {
-		config.ApplyInitialHookConfig(projectCfg, cfg)
-		cfg.DeployPaths.SetFromFile(projectCfg.DeployPaths())
-		cfg.TemplateIncludeDir = projectCfg.TemplateIncludeDir()
-		// The alert gates are a user-set key, and the daemon honors them at
-		// startup (daemon.go's alertCfg block). Without this the CLI runs on
-		// the built-in defaults until the post-clone config reload, so a run
-		// that fails before that alerts even with on_failure: false.
-		alertCfg := projectCfg.GetAlertConfig()
-		cfg.OnFailure, cfg.OnSuccess, cfg.OnRecovery = alertCfg.OnFailure, alertCfg.OnSuccess, alertCfg.OnRecovery
-	}
-
-	// Wire config reloader so the reconciler can re-read bosun.yaml from the repo.
-	cfg.ConfigReloader = config.LoadReloadedConfig
-
-	// Environment variable override for post-sync hooks (JSON, same as daemon).
-	if v := os.Getenv("BOSUN_POST_SYNC_HOOKS"); v != "" {
-		var hooks []reconcile.PostSyncHook
-		if err := json.Unmarshal([]byte(v), &hooks); err != nil {
-			log.Warn().Err(err).Msg("Failed to parse BOSUN_POST_SYNC_HOOKS, ignoring")
-		} else {
-			cfg.PostSyncHooks.SetFromEnv(hooks)
-		}
-	}
-
-	// Environment variable override for hook settle delay.
-	if v := os.Getenv("BOSUN_HOOK_SETTLE_DELAY"); v != "" {
-		if d, ok := config.ParseDurationValue(v); ok {
-			cfg.HookSettleDelay.SetFromEnv(d)
-		} else {
-			log.Warn().Str("value", v).Msg("Failed to parse BOSUN_HOOK_SETTLE_DELAY, ignoring")
-		}
-	}
-
-	// Environment variable override for deploy paths (JSON array).
-	if v := os.Getenv("BOSUN_DEPLOY_PATHS"); v != "" {
-		var paths []string
-		if err := json.Unmarshal([]byte(v), &paths); err != nil {
-			log.Warn().Err(err).Msg("Failed to parse BOSUN_DEPLOY_PATHS, ignoring")
-		} else {
-			cfg.DeployPaths.SetFromEnv(paths)
-		}
-	}
-
-	// Sync allow/blocklists, critical containers and drift ignore rules, read
-	// by the same code the daemon uses. Unlike the daemon, which warns and
-	// ignores a value that does not decode, the one-shot refuses to run: a
-	// sync blocklist that is set but silently dropped deploys the paths it was
-	// meant to keep out.
-	if perrs := reconcile.ApplyListOverridesFromEnv(cfg, os.Getenv); len(perrs) > 0 {
-		errs := make([]error, len(perrs))
-		for i, perr := range perrs {
-			errs[i] = perr
-		}
-		return nil, errors.Join(errs...)
-	}
-
-	// Template include allowlist root. Precedence matches the daemon: the
-	// project-config value (assigned above) unless BOSUN_TEMPLATE_INCLUDE_DIR
-	// overrides it.
-	cfg.TemplateIncludeDir = templateIncludeDirForCLI(cfg.TemplateIncludeDir, os.Getenv("BOSUN_TEMPLATE_INCLUDE_DIR"))
 
 	// Set source for state tracking.
 	cfg.Source = "cli"
-
-	// Load targets and operational defaults from project config if available.
-	if projectCfgErr == nil {
-		if len(cfg.Targets) == 0 {
-			if targets := projectCfg.Targets(); len(targets) > 0 {
-				cfg.Targets = targets
-			}
-		}
-		// Hydrate base config with project-level operational defaults so
-		// ConfigForTarget can inherit them for named targets.
-		if len(cfg.CriticalContainers.Value) == 0 && !cfg.CriticalContainers.FromEnv() {
-			cfg.CriticalContainers.SetFromFile(projectCfg.CriticalContainers())
-		}
-		if len(cfg.DeploySyncPaths.Value) == 0 && !cfg.DeploySyncPaths.FromEnv() {
-			cfg.DeploySyncPaths.SetFromFile(projectCfg.DeploySyncPaths())
-		}
-		if len(cfg.DeploySyncExclude.Value) == 0 && !cfg.DeploySyncExclude.FromEnv() {
-			cfg.DeploySyncExclude.SetFromFile(projectCfg.DeploySyncExclude())
-		}
-		if len(cfg.ComposeIgnore.Value) == 0 {
-			cfg.ComposeIgnore.SetFromFile(projectCfg.ComposeIgnore())
-		}
-		if len(cfg.PreDeployHooks.Value) == 0 {
-			cfg.PreDeployHooks.SetFromFile(projectCfg.PreDeployHooks())
-		}
-	}
-
-	// BOSUN_TARGETS env var overrides config file targets.
-	if v := os.Getenv("BOSUN_TARGETS"); v != "" {
-		applyTargetsOverrideForCLI(cfg, v)
-	}
 
 	return cfg, nil
 }
@@ -524,29 +403,6 @@ func validateDriftIgnoreForCLI(cfg *reconcile.Config) error {
 		log.Warn().Str("component", "drift_ignore").Msg(w)
 	}
 	return nil
-}
-
-func applyTargetsOverrideForCLI(cfg *reconcile.Config, value string) {
-	targets, apply, err := reconcile.ParseTargetsOverride(value)
-	if err != nil {
-		log.Warn().Err(err).Msg("Failed to parse BOSUN_TARGETS, ignoring")
-		return
-	}
-	if !apply {
-		return
-	}
-
-	// Validate security-sensitive fields on each target parsed from env.
-	// Warn and clear (rather than skip) to mirror the YAML-load semantics in
-	// extractTargets — a single bad field must not block the whole target.
-	targets = reconcile.ValidateAndSanitizeTargets(targets, func(target, field string, err error) {
-		log.Warn().Err(err).
-			Str("target", target).
-			Str(field, "").
-			Msgf("BOSUN_TARGETS: invalid %s — ignoring and inheriting global value", field)
-	})
-	cfg.Targets = targets
-	cfg.TargetsFromEnv = true
 }
 
 // reconcilerOptionsForCLI builds the reconciler options for a one-shot run.

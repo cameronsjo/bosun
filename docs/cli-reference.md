@@ -1344,7 +1344,7 @@ bosun restore [backup-name]
 
 Restores infrastructure configs from a previous backup created by the reconcile command. Backups contain tarball archives of configuration files.
 
-The backup name must be a `backup-*` directory shown by `--list`, and its `configs.tar.gz` must be a regular file inside the backup directory. Path separators, `..`, unprefixed names, and symlinked backup directories or archives are refused.
+The backup name must be a `backup-*` directory in the backup directory, and its `configs.tar.gz` must be a regular file inside the backup directory. Path separators, `..`, unprefixed names, and symlinked backup directories or archives are refused. `--list` and shell completion show only `backup-YYYYMMDD-HHMMSS` directories, the same names retention keeps, so a named target's directory under a shared backup root (for example `backup-pi`) is not listed as a backup.
 
 **Arguments:**
 

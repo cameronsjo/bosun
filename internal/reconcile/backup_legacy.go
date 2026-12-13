@@ -24,7 +24,7 @@ func legacySharedBackupCount(root string) int {
 	}
 	count := 0
 	for _, e := range entries {
-		if !e.IsDir() || !isBackupDirName(e.Name()) {
+		if !e.IsDir() || !IsBackupDirName(e.Name()) {
 			continue
 		}
 		info, statErr := os.Lstat(filepath.Join(root, e.Name(), "configs.tar.gz"))

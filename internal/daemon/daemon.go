@@ -4,7 +4,6 @@ package daemon
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -241,6 +240,10 @@ type Daemon struct {
 	// uses TriggerReconcile; tests replace it to exercise cancellation and panic
 	// behavior without running the full deploy pipeline.
 	triggerReconcileFn func(context.Context, string, bool) error
+
+	// reconcileCycleFn runs one reconcile cycle for TriggerReconcile. nil means
+	// executeReconcileTrigger; tests replace it to script cycle results.
+	reconcileCycleFn reconcileCycle
 
 	// apiWriteDeadlines overrides the TCP API's response-deadline policy. Nil
 	// means the production defaults; tests set a sub-second policy so a fast
@@ -607,7 +610,7 @@ func (d *Daemon) Run(ctx context.Context) (err error) {
 	ctx = d.resetLifecycleContext(ctx)
 	defer d.cancelLifecycle()
 
-	sigCh, stopSignals := notifyShutdown(syscall.SIGTERM, syscall.SIGINT)
+	sigCh, stopSignals := notifyShutdownSignals(syscall.SIGTERM, syscall.SIGINT)
 	defer stopSignals()
 
 	// Error channel for goroutines
@@ -687,9 +690,18 @@ func (d *Daemon) Run(ctx context.Context) (err error) {
 
 		logger.Info().Msg("Running initial reconciliation")
 		ui.Info("Running initial reconciliation...")
-		if err := d.TriggerReconcile(ctx, "startup", false); err != nil {
-			logger.Error().Err(err).Msg("Initial reconciliation failed")
-			ui.Error("Initial reconciliation failed: %v", err)
+		outcome := d.triggerReconcileOutcome(ctx, "startup", false)
+		switch {
+		case outcome.recovered():
+			// A coalesced cycle succeeded after the startup cycle failed: the
+			// daemon is ready, so "failed" would misreport it.
+			logger.Warn().
+				Err(outcome.err).
+				Msg("Initial reconciliation recovered: a coalesced cycle succeeded after a failed cycle")
+			ui.Warning("Initial reconciliation recovered after a failed cycle: %v", outcome.err)
+		case outcome.err != nil:
+			logger.Error().Err(outcome.err).Msg("Initial reconciliation failed")
+			ui.Error("Initial reconciliation failed: %v", outcome.err)
 			return
 		}
 		logger.Info().Msg("Daemon ready to serve requests")
@@ -852,6 +864,10 @@ func notifyShutdown(sigs ...os.Signal) (<-chan os.Signal, func()) {
 	signal.Notify(ch, sigs...)
 	return ch, func() { signal.Stop(ch) }
 }
+
+// notifyShutdownSignals is the notifyShutdown Run calls. Tests replace it to
+// observe that Run calls the stop func before returning.
+var notifyShutdownSignals = notifyShutdown
 
 // shutdown performs graceful shutdown of all components.
 func (d *Daemon) shutdown() error {
@@ -1024,6 +1040,12 @@ func (d *Daemon) clearPendingTriggers() {
 // returns immediately. All triggers in the batch contribute to the next run;
 // force remains sticky if any queued trigger requests it.
 func (d *Daemon) TriggerReconcile(ctx context.Context, source string, force bool) error {
+	return d.triggerReconcileOutcome(ctx, source, force).err
+}
+
+// triggerReconcileOutcome is TriggerReconcile with the final cycle's result
+// kept beside the loop error, for the startup path that reports recovery.
+func (d *Daemon) triggerReconcileOutcome(ctx context.Context, source string, force bool) reconcileLoopOutcome {
 	trigger := newReconcileTrigger(source, force)
 
 	// Add reconcile ID to context and stash enriched logger for downstream propagation.
@@ -1071,7 +1093,8 @@ func (d *Daemon) TriggerReconcile(ctx context.Context, source string, force bool
 				Err(waitErr).
 				Str(log.FieldSource, source).
 				Msg("Abandoned reconcile trigger while waiting for drift check to finish")
-			return fmt.Errorf("wait for drift check before reconcile from %s: %w", source, waitErr)
+			waitFailed := fmt.Errorf("wait for drift check before reconcile from %s: %w", source, waitErr)
+			return reconcileLoopOutcome{err: waitFailed, finalErr: waitFailed}
 		}
 	}
 
@@ -1087,7 +1110,7 @@ func (d *Daemon) TriggerReconcile(ctx context.Context, source string, force bool
 			Msg("Reconcile already in progress, queued trigger")
 
 		ui.Info("Reconcile already in progress, queued trigger from %s", source)
-		return nil
+		return reconcileLoopOutcome{}
 	}
 
 	// Mark as reconciling.
@@ -1101,16 +1124,40 @@ func (d *Daemon) TriggerReconcile(ctx context.Context, source string, force bool
 
 	// Run the reconcile loop (may run multiple times if pending triggers
 	// arrive). reconcileLoop flips readiness after each successful cycle.
-	return d.reconcileLoop(ctx, trigger, d.executeReconcileTrigger)
+	execute := d.reconcileCycleFn
+	if execute == nil {
+		execute = d.executeReconcileTrigger
+	}
+	return d.runReconcileLoop(ctx, trigger, execute)
 }
 
 // reconcileCycle executes one reconcile using the trigger metadata selected for
 // that cycle. The function type keeps the coalescing loop independently testable.
 type reconcileCycle func(context.Context, reconcileTrigger) error
 
+// reconcileLoopOutcome is how one reconcile loop ended. err is the loop's
+// return contract: the most recent failing cycle's error, nil only when every
+// cycle succeeded. finalErr is the last cycle's own error, so a loop whose
+// coalesced cycle recovered after a failure has err set and finalErr nil.
+type reconcileLoopOutcome struct {
+	err      error
+	finalErr error
+}
+
+// recovered reports that a cycle failed but the loop's final cycle succeeded.
+func (o reconcileLoopOutcome) recovered() bool {
+	return o.err != nil && o.finalErr == nil
+}
+
 // reconcileLoop runs reconciliation, atomically draining triggers that arrived
-// during each cycle into the following coalesced cycle.
+// during each cycle into the following coalesced cycle. It returns the most
+// recent failing cycle's error, even when a later coalesced cycle succeeded.
 func (d *Daemon) reconcileLoop(ctx context.Context, trigger reconcileTrigger, execute reconcileCycle) error {
+	return d.runReconcileLoop(ctx, trigger, execute).err
+}
+
+// runReconcileLoop is reconcileLoop with the final cycle's result kept.
+func (d *Daemon) runReconcileLoop(ctx context.Context, trigger reconcileTrigger, execute reconcileCycle) reconcileLoopOutcome {
 	logger := log.ComponentCtx(ctx, log.ComponentDaemon)
 
 	var lastErr error
@@ -1168,7 +1215,7 @@ func (d *Daemon) reconcileLoop(ctx context.Context, trigger reconcileTrigger, ex
 			logger.Info().
 				Msg("Reconciliation loop completed successfully")
 		}
-		return lastErr
+		return reconcileLoopOutcome{err: lastErr, finalErr: err}
 	}
 }
 
@@ -2622,171 +2669,26 @@ func ConfigFromEnv() *Config {
 		}
 	}
 
-	// Reconcile config from environment
-	rcfg := reconcile.DefaultConfig()
-	rcfg.RepoURL = config.BosunEnv("REPO_URL")
-	if branch := config.BosunEnv("REPO_BRANCH"); branch != "" {
-		rcfg.RepoBranch = branch
-	}
-	// Working directories: the same reader as the one-shot command. The
-	// container image relies on the /app defaults; a host install (the
-	// generated systemd unit) points them inside its ReadWritePaths.
-	reconcile.ApplyWorkDirsFromEnv(rcfg, os.Getenv)
-
-	if target := os.Getenv("DEPLOY_TARGET"); target != "" {
-		rcfg.TargetHost = target
-	}
-
-	// A set-but-names-nothing value is refused here too: an empty list skips
-	// SOPS entirely, and the daemon would deploy templates rendered with blank
-	// secret values. ValidateConfig turns this into a startup failure.
-	if secretsFiles, secretsSet, err := config.SecretsFilesFromEnv(os.LookupEnv); err != nil {
-		cfg.secretsFilesError = err
-	} else if secretsSet {
-		rcfg.SecretsFiles = secretsFiles
-	}
-
-	rcfg.DryRun = parseBoolVal(os.Getenv("DRY_RUN"), false)
-
-	// Deploy mode override: "local" or "remote" skips auto-detection.
-	if mode := os.Getenv("BOSUN_DEPLOY_MODE"); mode != "" {
-		rcfg.DeployMode = mode
-	}
-
-	if infraDir := os.Getenv("BOSUN_INFRA_DIR"); infraDir != "" {
-		rcfg.InfraSubDir = infraDir
-	}
-
-	// State directory override
-	if stateDir := os.Getenv("BOSUN_STATE_DIR"); stateDir != "" {
-		rcfg.StateFile = filepath.Join(stateDir, reconcile.DefaultStateFile)
-	}
-
-	// Multi-target configuration: BOSUN_TARGETS (JSON array) overrides bosun.yaml targets.
-	// An explicit empty array ("[]") clears repo-defined targets, falling back to the
-	// implicit default target.
-	targetsFromEnv := false
-	if v := os.Getenv("BOSUN_TARGETS"); v != "" {
-		targets, apply, err := reconcile.ParseTargetsOverride(v)
-		if err != nil {
-			log.Warn().Err(err).Msg("Failed to parse BOSUN_TARGETS, ignoring")
-		} else if apply {
-			// Validate security-sensitive fields on each target parsed from env.
-			// Warn and clear (rather than skip) to mirror the YAML-load semantics
-			// in extractTargets — a single bad field must not block the whole target.
-			targets = reconcile.ValidateAndSanitizeTargets(targets, func(target, field string, err error) {
-				log.Warn().Err(err).
-					Str("target", target).
-					Str(field, "").
-					Msgf("BOSUN_TARGETS: invalid %s — ignoring and inheriting global value", field)
-			})
-			rcfg.Targets = targets
-			targetsFromEnv = true
-		}
-	}
-	rcfg.TargetsFromEnv = targetsFromEnv
-
+	// Reconcile config: the same builder the one-shot reconcile command calls
+	// (CAM-2198), so every reconcile setting read from the environment or the
+	// project config is honored by both paths. The daemon's policy on what the
+	// builder reports: an empty secrets list and an invalid hook config fail
+	// startup (ValidateConfig); a list override that does not decode is logged
+	// and ignored.
+	built := config.BuildReconcileConfigFromEnv(config.ReconcileEnvOptions{})
+	rcfg := built.Config
 	cfg.ReconcileConfig = rcfg
-
-	// Compose up timeout override
-	if v := os.Getenv("BOSUN_COMPOSE_UP_TIMEOUT"); v != "" {
-		if d, ok := parseDurationOrSeconds(v); ok {
-			if d <= 0 {
-				log.Warn().Str("env", "BOSUN_COMPOSE_UP_TIMEOUT").Str("value", v).Msg("Skipping env var. Reason: duration must be positive")
-			} else {
-				rcfg.ComposeUpTimeout = d
-			}
-		} else {
-			log.Warn().Str("env", "BOSUN_COMPOSE_UP_TIMEOUT").Str("value", v).Msg("Skipping env var. Reason: invalid duration format")
-		}
+	cfg.secretsFilesError = built.SecretsErr
+	if built.InvalidProjectConfig() {
+		// Preserve graceful degradation for a missing or otherwise unreadable
+		// config, but an invalid exec hook or pre-deploy hook must fail startup.
+		cfg.projectConfigError = built.ProjectErr
 	}
-	// Backup timeout override
-	if v := os.Getenv("BOSUN_BACKUP_TIMEOUT"); v != "" {
-		if d, ok := parseDurationOrSeconds(v); ok {
-			if d <= 0 {
-				log.Warn().Str("env", "BOSUN_BACKUP_TIMEOUT").Str("value", v).Msg("Skipping env var. Reason: duration must be positive")
-			} else {
-				log.Debug().Str("env", "BOSUN_BACKUP_TIMEOUT").Int64("duration_ms", d.Milliseconds()).Msg("Backup timeout configured from environment")
-				rcfg.BackupTimeout = d
-			}
-		} else {
-			log.Warn().Str("env", "BOSUN_BACKUP_TIMEOUT").Str("value", v).Msg("Skipping env var. Reason: invalid duration format")
-		}
+	for _, perr := range built.ListErrs {
+		log.Warn().Err(perr.Err).Msg("Failed to parse " + perr.Name + ", ignoring")
 	}
-	// Render and post-sync hook step deadlines (CAM-2283). Same parsing as the
-	// compose-up and backup timeouts: Go duration or plain seconds, positive
-	// only; anything else warns and keeps the default.
-	for _, step := range []struct {
-		env   string
-		field *time.Duration
-	}{
-		{"BOSUN_RENDER_TIMEOUT", &rcfg.RenderTimeout},
-		{"BOSUN_POST_SYNC_HOOK_TIMEOUT", &rcfg.PostSyncHookTimeout},
-	} {
-		v := os.Getenv(step.env)
-		if v == "" {
-			continue
-		}
-		d, ok := parseDurationOrSeconds(v)
-		switch {
-		case !ok:
-			log.Warn().Str("env", step.env).Str("value", v).Msg("Skipping env var. Reason: invalid duration format")
-		case d <= 0:
-			log.Warn().Str("env", step.env).Str("value", v).Msg("Skipping env var. Reason: duration must be positive")
-		default:
-			log.Debug().Str("env", step.env).Int64("duration_ms", d.Milliseconds()).Msg("Step timeout configured from environment")
-			*step.field = d
-		}
-	}
-	if v := os.Getenv("BOSUN_HEALTH_CHECK_TIMEOUT"); v != "" {
-		if d, ok := parseDurationOrSeconds(v); ok {
-			if d < 0 {
-				log.Warn().Str("env", "BOSUN_HEALTH_CHECK_TIMEOUT").Str("value", v).Msg("Skipping env var. Reason: duration must not be negative")
-			} else {
-				rcfg.HealthCheckTimeout = d
-			}
-		} else {
-			log.Warn().Str("env", "BOSUN_HEALTH_CHECK_TIMEOUT").Str("value", v).Msg("Skipping env var. Reason: invalid duration format")
-		}
-	}
-	if v := os.Getenv("BOSUN_HEALTH_CHECK_INTERVAL"); v != "" {
-		if d, ok := parseDurationOrSeconds(v); ok {
-			if d <= 0 {
-				log.Warn().Str("env", "BOSUN_HEALTH_CHECK_INTERVAL").Str("value", v).Msg("Skipping env var. Reason: duration must be positive")
-			} else {
-				rcfg.HealthCheckInterval = d
-			}
-		} else {
-			log.Warn().Str("env", "BOSUN_HEALTH_CHECK_INTERVAL").Str("value", v).Msg("Skipping env var. Reason: invalid duration format")
-		}
-	}
-
-	// Restart circuit breaker configuration
-	if v := os.Getenv("BOSUN_RESTART_BREAKER"); v != "" {
-		rcfg.RestartBreakerEnabled = parseBoolVal(v, true)
-	}
-	if v := os.Getenv("BOSUN_RESTART_THRESHOLD"); v != "" {
-		if n, err := strconv.Atoi(v); err == nil {
-			if n <= 0 {
-				log.Warn().Str("env", "BOSUN_RESTART_THRESHOLD").Str("value", v).Msg("Skipping env var. Reason: threshold must be positive")
-			} else {
-				rcfg.RestartThreshold = n
-			}
-		} else {
-			log.Warn().Str("env", "BOSUN_RESTART_THRESHOLD").Str("value", v).Msg("Skipping env var. Reason: invalid integer")
-		}
-	}
-	if v := os.Getenv("BOSUN_RESTART_WINDOW"); v != "" {
-		if d, ok := parseDurationOrSeconds(v); ok {
-			if d <= 0 {
-				log.Warn().Str("env", "BOSUN_RESTART_WINDOW").Str("value", v).Msg("Skipping env var. Reason: duration must be positive")
-			} else {
-				rcfg.RestartWindow = d
-			}
-		} else {
-			log.Warn().Str("env", "BOSUN_RESTART_WINDOW").Str("value", v).Msg("Skipping env var. Reason: invalid duration format")
-		}
-	}
+	cfg.ContentHashSync = rcfg.ContentHashSync
+	cfg.RemoveOrphans = rcfg.RemoveOrphans.Value
 
 	// Timeout overrides
 	if v := os.Getenv("BOSUN_RECONCILE_TIMEOUT"); v != "" {
@@ -2911,127 +2813,24 @@ func ConfigFromEnv() *Config {
 		}
 	}
 
-	// Content-hash file sync (default: true)
-	if v := os.Getenv("BOSUN_CONTENT_HASH_SYNC"); v != "" {
-		cfg.ContentHashSync = parseBoolVal(v, true)
-	}
-	rcfg.ContentHashSync = cfg.ContentHashSync
-
-	// Orphan container cleanup (default: true)
-	if v := os.Getenv("BOSUN_REMOVE_ORPHANS"); v != "" {
-		cfg.RemoveOrphans = parseBoolVal(v, true)
-		rcfg.RemoveOrphans.SetFromEnv(cfg.RemoveOrphans)
-	} else {
-		rcfg.RemoveOrphans = reconcile.NewConfigField(cfg.RemoveOrphans)
-	}
-
-	// Safety overrides use strict lowercase "true" match — intentional.
-	// These gates guard against accidental activation of dangerous behavior;
-	// "yes", "1", "TRUE" etc. are rejected by design.
-	rcfg.AllowEmptyDeclaredState = os.Getenv("BOSUN_ALLOW_EMPTY_DECLARED_STATE") == "true"
-	rcfg.SkipDeployInvariant = os.Getenv("BOSUN_SKIP_DEPLOY_INVARIANT") == "true"
 	cfg.AllowUnauthenticatedWebhook = os.Getenv("BOSUN_ALLOW_UNAUTHENTICATED_WEBHOOK") == "true"
 
-	// Post-sync hooks, settle delay, deploy paths, alert flags, drift debounce, remove_orphans, and targets: load from project config, env var overrides.
-	if projectCfg, err := config.Load(); err == nil {
-		config.ApplyInitialHookConfig(projectCfg, rcfg)
+	// Daemon-only settings that also have a project-config key; the
+	// environment (parsed above) takes precedence.
+	if projectCfg := built.Project; projectCfg != nil {
 		// Keep the explicit root-level name only for startup posture reporting.
 		// Do not assign it to rcfg.ProjectName: per-target deployment and
 		// restart-breaker scope remain owned by the existing target model.
 		cfg.ProjectNameFromFile = projectCfg.ProjectNameFromFile()
-		rcfg.DeployPaths.SetFromFile(projectCfg.DeployPaths())
-		rcfg.CriticalContainers.SetFromFile(projectCfg.CriticalContainers())
-		rcfg.ComposeIgnore.SetFromFile(projectCfg.ComposeIgnore())
-		rcfg.PreDeployHooks.SetFromFile(projectCfg.PreDeployHooks())
-		rcfg.HealthGateScope = projectCfg.HealthGateScope()
-		rcfg.TemplateIncludeDir = projectCfg.TemplateIncludeDir()
-
-		// Load targets from project config; BOSUN_TARGETS env var (parsed above) takes precedence.
-		// Skip if env explicitly set targets (even to empty — that's an intentional override).
-		if !targetsFromEnv && len(rcfg.Targets) == 0 && len(projectCfg.Targets()) > 0 {
-			rcfg.Targets = projectCfg.Targets()
-		}
-
-		alertCfg := projectCfg.GetAlertConfig()
-		rcfg.OnFailure = alertCfg.OnFailure
-		rcfg.OnSuccess = alertCfg.OnSuccess
-		rcfg.OnRecovery = alertCfg.OnRecovery
-
-		// Config file debounce value: env var takes precedence (already parsed above).
 		if !cfg.DriftAlertDebounce.FromEnv() && projectCfg.DriftAlertDebounce() > 0 {
 			cfg.DriftAlertDebounce.SetFromFile(projectCfg.DriftAlertDebounce())
 		}
-
-		// Drift self-heal from config file; env var takes precedence.
 		if !cfg.DriftSelfHeal.FromEnv() {
 			cfg.DriftSelfHeal.SetFromFile(projectCfg.DriftSelfHeal())
 		}
 		if !cfg.DriftSelfHealCooldown.FromEnv() && projectCfg.DriftSelfHealCooldown() > 0 {
 			cfg.DriftSelfHealCooldown.SetFromFile(projectCfg.DriftSelfHealCooldown())
 		}
-
-		// Load remove_orphans from project config; env var (parsed above) takes precedence.
-		if !rcfg.RemoveOrphans.FromEnv() {
-			cfg.RemoveOrphans = projectCfg.RemoveOrphans()
-			rcfg.RemoveOrphans.SetFromFile(cfg.RemoveOrphans)
-		}
-	} else if errors.Is(err, config.ErrInvalidPostSyncHooks) || errors.Is(err, config.ErrInvalidPreDeployHooks) {
-		// Preserve graceful degradation for missing or otherwise unreadable
-		// config, but an invalid exec hook or pre-deploy hook must fail
-		// daemon startup.
-		cfg.projectConfigError = err
-	}
-
-	// Wire config reloader so the reconciler can re-read bosun.yaml from the repo.
-	rcfg.ConfigReloader = config.LoadReloadedConfig
-	if v := os.Getenv("BOSUN_POST_SYNC_HOOKS"); v != "" {
-		var hooks []reconcile.PostSyncHook
-		if err := json.Unmarshal([]byte(v), &hooks); err != nil {
-			log.Warn().Err(err).Msg("Failed to parse BOSUN_POST_SYNC_HOOKS, ignoring")
-		} else {
-			rcfg.PostSyncHooks.SetFromEnv(hooks)
-		}
-	}
-	if v := os.Getenv("BOSUN_HOOK_SETTLE_DELAY"); v != "" {
-		if d, ok := parseDurationOrSeconds(v); ok {
-			rcfg.HookSettleDelay.SetFromEnv(d)
-		} else {
-			log.Warn().Str("value", v).Msg("Failed to parse BOSUN_HOOK_SETTLE_DELAY, ignoring")
-		}
-	}
-	if v := os.Getenv("BOSUN_DEPLOY_PATHS"); v != "" {
-		var paths []string
-		if err := json.Unmarshal([]byte(v), &paths); err != nil {
-			log.Warn().Err(err).Msg("Failed to parse BOSUN_DEPLOY_PATHS, ignoring")
-		} else {
-			rcfg.DeployPaths.SetFromEnv(paths)
-		}
-	}
-	// Shared with the one-shot reconcile command. The daemon keeps its
-	// warn-and-ignore policy for a value that does not decode.
-	for _, perr := range reconcile.ApplyListOverridesFromEnv(rcfg, os.Getenv) {
-		log.Warn().Err(perr.Err).Msg("Failed to parse " + perr.Name + ", ignoring")
-	}
-	if v := os.Getenv("BOSUN_HEALTH_GATE_TIMEOUT"); v != "" {
-		if d, ok := parseDurationOrSeconds(v); ok {
-			if d < 0 {
-				log.Warn().Str("env", "BOSUN_HEALTH_GATE_TIMEOUT").Str("value", v).Msg("Skipping env var. Reason: duration must not be negative")
-			} else {
-				rcfg.HealthGateTimeout = d
-			}
-		} else {
-			log.Warn().Str("value", v).Msg("Failed to parse BOSUN_HEALTH_GATE_TIMEOUT, ignoring")
-		}
-	}
-	if v := os.Getenv("BOSUN_HEALTH_GATE_SCOPE"); v != "" {
-		if scope, err := reconcile.ResolveHealthGateScope(v); err == nil {
-			rcfg.HealthGateScope = scope
-		} else {
-			log.Warn().Err(err).Str("value", v).Msg("Invalid BOSUN_HEALTH_GATE_SCOPE, ignoring")
-		}
-	}
-	if v := os.Getenv("BOSUN_TEMPLATE_INCLUDE_DIR"); v != "" {
-		rcfg.TemplateIncludeDir = v
 	}
 
 	return cfg
@@ -3127,9 +2926,6 @@ func ValidateConfig(cfg *Config) error {
 
 		if err := reconcile.ValidatePostSyncHooks(cfg.ReconcileConfig.PostSyncHooks.Value); err != nil {
 			errs = append(errs, err.Error())
-		}
-		for _, w := range cfg.ReconcileConfig.PostSyncHookBudgetWarnings() {
-			log.Warn().Str("component", "post_sync_hooks").Msg(w)
 		}
 		for _, target := range cfg.ReconcileConfig.Targets {
 			if err := reconcile.ValidatePostSyncHooks(target.PostSyncHooks); err != nil {

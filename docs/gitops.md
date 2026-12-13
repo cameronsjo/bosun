@@ -797,7 +797,9 @@ bosun reconcile --remote root@192.168.1.8
 
 ### Mode Detection
 
-If `--local` is not specified, the system auto-detects:
+`--local` or `BOSUN_DEPLOY_MODE=local|remote` forces a mode. `--remote` overrides
+an environment `BOSUN_DEPLOY_MODE=local`, with a warning, so the named host is
+used. Otherwise the system auto-detects:
 
 1. If `--remote` or `DEPLOY_TARGET` is set, use remote mode
 2. If `LocalAppdataPath` exists on filesystem, use local mode

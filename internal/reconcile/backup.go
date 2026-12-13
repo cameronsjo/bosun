@@ -223,8 +223,10 @@ func resolveBackupFile(root, originalPath string) (string, bool) {
 // root (for example backup-pi) shares that prefix and is not a backup (#791).
 var backupDirNamePattern = regexp.MustCompile(`^backup-[0-9]{8}-[0-9]{6}$`)
 
-// isBackupDirName reports whether name is a backup directory name.
-func isBackupDirName(name string) bool {
+// IsBackupDirName reports whether name is a backup directory name. Every
+// reader of a backup root (retention, restore --list, shell completions) uses
+// it so they agree on what counts as a backup.
+func IsBackupDirName(name string) bool {
 	return backupDirNamePattern.MatchString(name)
 }
 
@@ -668,7 +670,7 @@ func (d *DeployOps) LatestVerifiedBackup(ctx context.Context, backupDir string) 
 
 	var backups []string
 	for _, e := range entries {
-		if e.IsDir() && isBackupDirName(e.Name()) {
+		if e.IsDir() && IsBackupDirName(e.Name()) {
 			backups = append(backups, e.Name())
 		}
 	}
@@ -724,7 +726,7 @@ func (d *DeployOps) CleanupBackups(ctx context.Context, backupDir string, keep i
 	// than left to litter the directory and re-trip the eviction.
 	var valid, invalid []string
 	for _, e := range entries {
-		if !e.IsDir() || !isBackupDirName(e.Name()) {
+		if !e.IsDir() || !IsBackupDirName(e.Name()) {
 			continue
 		}
 		if err := ctx.Err(); err != nil {

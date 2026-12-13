@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -42,48 +43,34 @@ var comparedFields = []string{
 	"OnFailure",
 	"OnSuccess",
 	"OnRecovery",
+	// Read by config.BuildReconcileConfigFromEnv for both paths (CAM-2198).
+	"DeployMode",
+	"HealthGateTimeout",
+	"HealthGateScope",
+	"HealthCheckTimeout",
+	"HealthCheckInterval",
+	"ComposeUpTimeout",
+	"BackupTimeout",
+	"RestartBreakerEnabled",
+	"RestartThreshold",
+	"RestartWindow",
+	"ContentHashSync",
+	"RemoveOrphans",
+	"AllowEmptyDeclaredState",
+	"SkipDeployInvariant",
+	"DeploySyncPaths",
+	"DeploySyncExclude",
+	"CriticalContainers",
+	"DriftIgnore",
 }
 
-// allowedDifferences may differ between the two paths. Each reason is either a
-// design choice or a known gap; the gaps are tracked in bosun#676.
+// allowedDifferences may differ between the two paths, by design.
 var allowedDifferences = map[string]string{
 	"LocalAppdataPath":  "design: the one-shot points at its own appdata mounts; the daemon's are fixed by its image",
 	"RemoteAppdataPath": "design: same as LocalAppdataPath",
 	"Source":            "design: the CLI records \"cli\"; the daemon records its trigger",
 	"Force":             "design: FORCE/--force is per-invocation for the one-shot",
 	"ConfigReloader":    "design: both assign the same function; compared by pointer below",
-
-	"DeployMode":              "gap (bosun#676): daemon reads BOSUN_DEPLOY_MODE, CLI has --local only",
-	"HealthGateTimeout":       "gap (bosun#676): daemon reads BOSUN_HEALTH_GATE_TIMEOUT",
-	"HealthGateScope":         "gap (bosun#676): daemon reads BOSUN_HEALTH_GATE_SCOPE and the project config",
-	"HealthCheckTimeout":      "gap (bosun#676): daemon reads BOSUN_HEALTH_CHECK_TIMEOUT",
-	"HealthCheckInterval":     "gap (bosun#676): daemon reads BOSUN_HEALTH_CHECK_INTERVAL",
-	"ComposeUpTimeout":        "gap (bosun#676): daemon reads BOSUN_COMPOSE_UP_TIMEOUT",
-	"BackupTimeout":           "gap (bosun#676): daemon reads BOSUN_BACKUP_TIMEOUT",
-	"RenderTimeout":           "gap (bosun#676): daemon reads BOSUN_RENDER_TIMEOUT",
-	"PostSyncHookTimeout":     "gap (bosun#676): daemon reads BOSUN_POST_SYNC_HOOK_TIMEOUT",
-	"RestartBreakerEnabled":   "gap (bosun#676): daemon reads BOSUN_RESTART_BREAKER",
-	"RestartThreshold":        "gap (bosun#676): daemon reads BOSUN_RESTART_THRESHOLD",
-	"RestartWindow":           "gap (bosun#676): daemon reads BOSUN_RESTART_WINDOW",
-	"ContentHashSync":         "gap (bosun#676): daemon reads BOSUN_CONTENT_HASH_SYNC",
-	"RemoveOrphans":           "gap (bosun#676): daemon reads BOSUN_REMOVE_ORPHANS and the project config",
-	"AllowEmptyDeclaredState": "gap (bosun#676): daemon reads BOSUN_ALLOW_EMPTY_DECLARED_STATE",
-	"SkipDeployInvariant":     "gap (bosun#676): daemon reads BOSUN_SKIP_DEPLOY_INVARIANT",
-}
-
-// envOwnedFields are read from the environment by the same code on both paths
-// (reconcile.ApplyListOverridesFromEnv, CAM-1389). With the variable set, both
-// must hold the identical field, value and env source alike. With it unset,
-// both must hold the same value and neither may claim the environment as its
-// source. The file-or-default source tag is not compared there: the CLI still
-// reads these keys from the project file at startup and the daemon only on its
-// post-clone reload, which is the remaining file-side gap in CAM-2198 /
-// bosun#676. That tag is inert for these fields; only FromEnv gates a reload.
-var envOwnedFields = []string{
-	"DeploySyncPaths",
-	"DeploySyncExclude",
-	"CriticalContainers",
-	"DriftIgnore",
 }
 
 // unsetByBoth are fields neither path assigns, so comparing them proves
@@ -113,6 +100,11 @@ compose_ignore: [from-file]
 pre_deploy_hooks:
   - name: from-file
     command: ["true"]
+health_gate_scope: declared
+remove_orphans: false
+deploy_sync_paths: ["from-file/sync/**"]
+deploy_sync_exclude: ["from-file/secret/**"]
+critical_containers: [from-file-critical]
 post_sync_hooks:
   - paths: ["from-file/**"]
     action: restart
@@ -142,6 +134,20 @@ func parityEnv(t *testing.T, override bool) {
 	t.Setenv("DEPLOY_TARGET", "root@192.168.1.8")
 	t.Setenv("DRY_RUN", "yes")
 	t.Setenv("BOSUN_STATE_DIR", t.TempDir())
+	// Reconcile settings the CLI used to ignore (CAM-2198). Each differs from
+	// reconcile.DefaultConfig() and from the daemon's own defaults.
+	t.Setenv("BOSUN_DEPLOY_MODE", "remote")
+	t.Setenv("BOSUN_HEALTH_GATE_TIMEOUT", "13s")
+	t.Setenv("BOSUN_HEALTH_CHECK_TIMEOUT", "17")
+	t.Setenv("BOSUN_HEALTH_CHECK_INTERVAL", "3s")
+	t.Setenv("BOSUN_COMPOSE_UP_TIMEOUT", "19m")
+	t.Setenv("BOSUN_BACKUP_TIMEOUT", "23m")
+	t.Setenv("BOSUN_RESTART_BREAKER", "no")
+	t.Setenv("BOSUN_RESTART_THRESHOLD", "29")
+	t.Setenv("BOSUN_RESTART_WINDOW", "31m")
+	t.Setenv("BOSUN_CONTENT_HASH_SYNC", "off")
+	t.Setenv("BOSUN_ALLOW_EMPTY_DECLARED_STATE", "true")
+	t.Setenv("BOSUN_SKIP_DEPLOY_INVARIANT", "true")
 	// Working directories: both builders read these through
 	// reconcile.ApplyWorkDirsFromEnv (CAM-2504).
 	t.Setenv("REPO_DIR", "/parity/repo")
@@ -158,6 +164,8 @@ func parityEnv(t *testing.T, override bool) {
 	set("BOSUN_DEPLOY_SYNC_EXCLUDE", `["from-env/secret/**"]`)
 	set("BOSUN_CRITICAL_CONTAINERS", `["from-env-critical"]`)
 	set("BOSUN_DRIFT_IGNORE", `[{"service":"from-env","type":"missing"}]`)
+	set("BOSUN_HEALTH_GATE_SCOPE", "off")
+	set("BOSUN_REMOVE_ORPHANS", "true")
 	set("BOSUN_TARGETS", `[{"name":"unraid","project_name":"homelab-from-env"}]`)
 }
 
@@ -214,21 +222,6 @@ func TestReconcileConfigParityWithDaemon(t *testing.T) {
 				require.Equalf(t, cliV.FieldByName(name).Interface(), daemonV.FieldByName(name).Interface(),
 					"field %s: the CLI and the daemon must agree", name)
 			}
-			for _, name := range envOwnedFields {
-				classified[name] = true
-				cliF, daemonF := cliV.FieldByName(name), daemonV.FieldByName(name)
-				if tc.override {
-					require.Equalf(t, cliF.Interface(), daemonF.Interface(),
-						"field %s: with its variable set, the CLI and the daemon must agree", name)
-					continue
-				}
-				require.Equalf(t, cliF.FieldByName("Value").Interface(), daemonF.FieldByName("Value").Interface(),
-					"field %s: with its variable unset, the CLI and the daemon must hold the same value", name)
-				for path, f := range map[string]reflect.Value{"cli": cliF, "daemon": daemonF} {
-					require.NotEqualf(t, reconcile.SourceEnv, f.FieldByName("Source").Interface(),
-						"field %s: %s claims an environment source with the variable unset", name, path)
-				}
-			}
 			for name := range allowedDifferences {
 				classified[name] = true
 			}
@@ -272,6 +265,8 @@ func TestReconcileConfigParityPrecedence(t *testing.T) {
 			require.Equalf(t,
 				reconcile.EnvConfigField([]reconcile.DriftIgnoreRule{{Service: "from-env", Type: "missing"}}),
 				cfg.DriftIgnore, "%s: drift ignore", name)
+			require.Equalf(t, "off", cfg.HealthGateScope, "%s: health gate scope", name)
+			require.Equalf(t, reconcile.EnvConfigField(true), cfg.RemoveOrphans, "%s: remove orphans", name)
 		}
 	})
 
@@ -285,8 +280,79 @@ func TestReconcileConfigParityPrecedence(t *testing.T) {
 			require.Equalf(t, []string{"from-file"}, cfg.ComposeIgnore.Value, "%s: compose_ignore", name)
 			require.Lenf(t, cfg.PreDeployHooks.Value, 1, "%s: pre_deploy_hooks", name)
 			require.Equalf(t, "from-file", cfg.PreDeployHooks.Value[0].Name, "%s: pre_deploy_hooks", name)
+			require.Equalf(t, "declared", cfg.HealthGateScope, "%s: health_gate_scope", name)
+			require.Falsef(t, cfg.RemoveOrphans.Value, "%s: remove_orphans", name)
+			require.Equalf(t, []string{"from-file/sync/**"}, cfg.DeploySyncPaths.Value, "%s: deploy_sync_paths", name)
+			require.Equalf(t, []string{"from-file/secret/**"}, cfg.DeploySyncExclude.Value, "%s: deploy_sync_exclude", name)
+			require.Equalf(t, []string{"from-file-critical"}, cfg.CriticalContainers.Value, "%s: critical_containers", name)
 		}
 	})
+}
+
+// TestReconcileConfigHonorsDaemonEnvSettings pins the settings the one-shot
+// used to ignore while the daemon honored them (CAM-2198). The parity walk
+// above proves the two agree; this proves they agree on the environment's
+// value rather than both on a default.
+func TestReconcileConfigHonorsDaemonEnvSettings(t *testing.T) {
+	cli, daemonCfg := buildBothConfigs(t, true)
+	for name, cfg := range map[string]*reconcile.Config{"cli": cli, "daemon": daemonCfg} {
+		require.Equalf(t, "remote", cfg.DeployMode, "%s: BOSUN_DEPLOY_MODE", name)
+		require.Equalf(t, 13*time.Second, cfg.HealthGateTimeout, "%s: BOSUN_HEALTH_GATE_TIMEOUT", name)
+		require.Equalf(t, 17*time.Second, cfg.HealthCheckTimeout, "%s: BOSUN_HEALTH_CHECK_TIMEOUT", name)
+		require.Equalf(t, 3*time.Second, cfg.HealthCheckInterval, "%s: BOSUN_HEALTH_CHECK_INTERVAL", name)
+		require.Equalf(t, 19*time.Minute, cfg.ComposeUpTimeout, "%s: BOSUN_COMPOSE_UP_TIMEOUT", name)
+		require.Equalf(t, 23*time.Minute, cfg.BackupTimeout, "%s: BOSUN_BACKUP_TIMEOUT", name)
+		require.Falsef(t, cfg.RestartBreakerEnabled, "%s: BOSUN_RESTART_BREAKER", name)
+		require.Equalf(t, 29, cfg.RestartThreshold, "%s: BOSUN_RESTART_THRESHOLD", name)
+		require.Equalf(t, 31*time.Minute, cfg.RestartWindow, "%s: BOSUN_RESTART_WINDOW", name)
+		require.Falsef(t, cfg.ContentHashSync, "%s: BOSUN_CONTENT_HASH_SYNC", name)
+		require.Truef(t, cfg.AllowEmptyDeclaredState, "%s: BOSUN_ALLOW_EMPTY_DECLARED_STATE", name)
+		require.Truef(t, cfg.SkipDeployInvariant, "%s: BOSUN_SKIP_DEPLOY_INVARIANT", name)
+	}
+}
+
+// Content-hash sync defaults to on for the one-shot too; it used to be off
+// there while the daemon's default was on.
+func TestReconcileConfigContentHashSyncDefault(t *testing.T) {
+	resetReconcileFlags(t)
+	t.Chdir(t.TempDir())
+	t.Setenv("BOSUN_REPO_URL", "git@github.com:cameronsjo/homelab.git")
+	t.Setenv("BOSUN_CONTENT_HASH_SYNC", "")
+
+	cfg, err := buildReconcileConfigFromEnv()
+	require.NoError(t, err)
+	require.True(t, cfg.ContentHashSync)
+}
+
+// --local forces local over BOSUN_DEPLOY_MODE. --remote clears an
+// environment-forced local mode, which would otherwise deploy to this machine
+// while the flag named another host, and leaves any other mode alone.
+func TestReconcileConfigDeployModeFlags(t *testing.T) {
+	t.Chdir(t.TempDir())
+	t.Setenv("BOSUN_REPO_URL", "git@github.com:cameronsjo/homelab.git")
+
+	for _, tc := range []struct {
+		name    string
+		envMode string
+		flags   reconcileFlagInputs
+		want    string
+	}{
+		{"--local wins over an env remote", "remote", reconcileFlagInputs{local: true}, "local"},
+		{"--remote keeps an env remote", "remote", reconcileFlagInputs{remote: "root@host"}, "remote"},
+		{"--remote clears an env local", "local", reconcileFlagInputs{remote: "root@host"}, ""},
+		{"--local --remote still forces local", "local", reconcileFlagInputs{local: true, remote: "root@host"}, "local"},
+		{"no flags keep an env local", "local", reconcileFlagInputs{}, "local"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("BOSUN_DEPLOY_MODE", tc.envMode)
+			cfg, err := buildReconcileConfigWith(tc.flags)
+			require.NoError(t, err)
+			require.Equal(t, tc.want, cfg.DeployMode)
+			if tc.flags.remote != "" {
+				require.Equal(t, tc.flags.remote, cfg.TargetHost)
+			}
+		})
+	}
 }
 
 // A secrets variable that is set but names nothing used to yield an empty

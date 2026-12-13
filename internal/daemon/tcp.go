@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/cameronsjo/bosun/internal/log"
@@ -27,8 +28,12 @@ type TCPServer struct {
 	daemon      *Daemon
 	addr        string
 	bearerToken string
-	listener    net.Listener
 	httpServer  *http.Server
+
+	// listenerMu guards listener: Start writes it on the server goroutine
+	// while boundAddr may read it from any other.
+	listenerMu sync.Mutex
+	listener   net.Listener
 }
 
 // NewTCPServer creates a new TCP server with bearer token auth.
@@ -73,12 +78,27 @@ func (s *TCPServer) Start() error {
 			Msg("Failed to bind TCP socket")
 		return err
 	}
+	s.listenerMu.Lock()
 	s.listener = listener
+	s.listenerMu.Unlock()
 
 	logger.Info().Str("addr", s.addr).Msg("Successfully bound TCP socket, accepting connections")
 	ui.Info("TCP server listening on %s (bearer auth required)", s.addr)
 
 	return s.httpServer.Serve(listener)
+}
+
+// boundAddr returns the address the TCP listener actually bound, or nil before
+// Start has bound it. With a port-0 address it reports the port the kernel
+// chose, so a caller can bind first and learn the port after, instead of
+// picking a free port and hoping it stays free until Start binds it.
+func (s *TCPServer) boundAddr() net.Addr {
+	s.listenerMu.Lock()
+	defer s.listenerMu.Unlock()
+	if s.listener == nil {
+		return nil
+	}
+	return s.listener.Addr()
 }
 
 // Shutdown gracefully shuts down the TCP server.

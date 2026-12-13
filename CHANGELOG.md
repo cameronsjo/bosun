@@ -40,6 +40,37 @@ through an independent trusted channel before installing the entries. ssh-keysca
 does not authenticate a host. Deploys without a Bosun trust file still use strict
 OpenSSH default stores; container-only pins must be persisted.
 
+## [0.50.6](https://github.com/cameronsjo/bosun/compare/v0.50.5...v0.50.6) (2026-12-13)
+
+
+### Bug Fixes
+
+* **reconcile:** build the one-shot and daemon config from one env builder ([ca96b2d](https://github.com/cameronsjo/bosun/commit/ca96b2da2b1a8f69b4cb7312b36553dd58e9d152))
+
+## [0.50.5](https://github.com/cameronsjo/bosun/compare/v0.50.4...v0.50.5) (2026-12-13)
+
+
+### Bug Fixes
+
+* **daemon:** report a recovered startup reconcile, pin signal cleanup ([af4b777](https://github.com/cameronsjo/bosun/commit/af4b77702f11aa53d6601e9daa532f3b7bd23a8c))
+
+## [0.50.4](https://github.com/cameronsjo/bosun/compare/v0.50.3...v0.50.4) (2026-12-13)
+
+
+### Bug Fixes
+
+* **create:** validate service name before building paths ([c804ae8](https://github.com/cameronsjo/bosun/commit/c804ae8cba3c9bf110154b971be51a74e021e12f))
+
+## [0.50.3](https://github.com/cameronsjo/bosun/compare/v0.50.2...v0.50.3) (2026-12-13)
+
+
+### Bug Fixes
+
+* **reconcile:** read sync, critical and drift-ignore env lists in the CLI ([278d324](https://github.com/cameronsjo/bosun/commit/278d324581d6e841f62dca89e9327c00e5cd7295))
+* **reconcile:** read sync, critical and drift-ignore env lists in the CLI ([c834db4](https://github.com/cameronsjo/bosun/commit/c834db4ddca402d5f4dd84fb4e70b0804843563b))
+* **restore:** list and complete only timestamped backup names ([4ed40aa](https://github.com/cameronsjo/bosun/commit/4ed40aa0d149646c87b4997d15c15c125ce56125))
+* **restore:** list and complete only timestamped backup names ([77f13d4](https://github.com/cameronsjo/bosun/commit/77f13d4275dd7dbfd4898df865d00cd93b721675))
+
 ## [0.50.2](https://github.com/cameronsjo/bosun/compare/v0.50.1...v0.50.2) (2026-12-13)
 
 
