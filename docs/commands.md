@@ -271,6 +271,8 @@ bosun create worker myworker
 
 Creates a service manifest in `manifest/services/<name>.yml`.
 
+`<name>` must contain only lowercase letters, digits and hyphens, and start with a letter or digit (for example `my-app2`). Any other name, including one with `/`, `..`, `:`, `#` or a newline, is refused before any file is written.
+
 ### migrate
 
 Migrate manifests to the current schema, or convert legacy provision-based

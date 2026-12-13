@@ -392,3 +392,93 @@ func TestWriteProvisionOutputs(t *testing.T) {
 		assert.Contains(t, err.Error(), "write outputs")
 	})
 }
+
+// TestRunCreate_ServiceNameValidation pins CAM-1324: the name is joined into
+// a path under the services directory and pasted into the generated YAML, so
+// anything outside the allowlist must be refused before a file is written.
+func TestRunCreate_ServiceNameValidation(t *testing.T) {
+	// newProject builds <root>/project/{bosun.yaml,manifest/} and chdirs into
+	// it, so <root> is a sandbox in which every escape target can be checked.
+	newProject := func(t *testing.T) (root, project string) {
+		t.Helper()
+		root = evalSymlinks(t, t.TempDir())
+		project = filepath.Join(root, "project")
+		require.NoError(t, os.MkdirAll(filepath.Join(project, "manifest"), 0755))
+		require.NoError(t, os.WriteFile(filepath.Join(project, "bosun.yaml"), []byte("{}\n"), 0644))
+		t.Chdir(project)
+		return root, project
+	}
+	// listFiles returns every regular file under root, relative to it.
+	listFiles := func(t *testing.T, root string) []string {
+		t.Helper()
+		var files []string
+		require.NoError(t, filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
+			if err != nil {
+				return err
+			}
+			if !d.IsDir() {
+				rel, relErr := filepath.Rel(root, path)
+				require.NoError(t, relErr)
+				files = append(files, filepath.ToSlash(rel))
+			}
+			return nil
+		}))
+		return files
+	}
+
+	refused := []struct {
+		name    string
+		svcName string
+	}{
+		{"parent-path escape", "../../escaped"},
+		{"absolute path", "/tmp/cam1324-absolute"},
+		{"colon", "web: injected"},
+		{"hash", "web#comment"},
+		{"newline", "web\nprovisions: [evil]"},
+		{"empty", ""},
+		{"trailing newline", "web\n"},
+		{"uppercase", "Web"},
+		{"leading hyphen", "-web"},
+		{"embedded slash", "nested/web"},
+	}
+	for _, tc := range refused {
+		t.Run("refuses "+tc.name, func(t *testing.T) {
+			root, _ := newProject(t)
+			before := listFiles(t, root)
+
+			err := runCreate(createCmd, []string{"webapp", tc.svcName})
+
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), "invalid service name")
+			assert.Contains(t, err.Error(), "lowercase letters, digits and hyphens")
+			assert.Equal(t, before, listFiles(t, root), "a refused name must write nothing")
+			assert.NoDirExists(t, filepath.Join(root, "project", "manifest", "services"))
+		})
+	}
+
+	t.Run("absolute path target is not written", func(t *testing.T) {
+		newProject(t)
+		target := filepath.Join(evalSymlinks(t, t.TempDir()), "abs-target")
+
+		err := runCreate(createCmd, []string{"webapp", target})
+
+		require.Error(t, err)
+		assert.NoFileExists(t, target+".yml")
+	})
+
+	t.Run("valid name writes only inside the services directory", func(t *testing.T) {
+		root, project := newProject(t)
+
+		err := runCreate(createCmd, []string{"webapp", "my-app2"})
+
+		require.NoError(t, err)
+		assert.Equal(t, []string{"project/bosun.yaml", "project/manifest/services/my-app2.yml"}, listFiles(t, root))
+		data, readErr := os.ReadFile(filepath.Join(project, "manifest", "services", "my-app2.yml"))
+		require.NoError(t, readErr)
+		assert.Equal(t, generateServiceTemplate("webapp", "my-app2"), string(data))
+	})
+
+	t.Run("digit-leading name is accepted", func(t *testing.T) {
+		assert.NoError(t, validateServiceName("1password"))
+	})
+}
