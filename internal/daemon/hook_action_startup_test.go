@@ -13,11 +13,11 @@ import (
 )
 
 // TestDaemonStartup_RejectsUnknownHookActionFromEnv pins the daemon startup
-// gate for post-sync hooks supplied through the environment (CAM-2489). The
-// startup gate is ValidateConfig: runDaemon calls it on the ConfigFromEnv
-// result, and Run calls it again before binding any listener. ResolveTargets
-// also validates hooks, but it runs later, from the target status path, so it
-// is not what refuses startup.
+// gate for post-sync hooks supplied through the environment (CAM-2489).
+// ValidateConfig is the first refusal: runDaemon calls it on the ConfigFromEnv
+// result, and Run calls it again before binding any listener. Run then
+// re-validates hooks through targetSnapshot (ResolveTargets), also before any
+// listener binds.
 func TestDaemonStartup_RejectsUnknownHookActionFromEnv(t *testing.T) {
 	tests := []struct {
 		name       string
