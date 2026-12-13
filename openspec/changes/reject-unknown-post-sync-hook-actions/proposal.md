@@ -16,7 +16,7 @@
 - Affected code: `internal/reconcile/hooks.go` (`ValidatePostSyncHooks`, `ExecutePostSyncHooks`). Every path that runs hooks or checks their configuration calls that one validator, so none needs a code change of its own:
   - Config load: `internal/config/config.go` (`validatePostSyncHooks`, root and targets).
   - CLI startup: `internal/cmd/reconcile.go` (fails on `ErrInvalidPostSyncHooks` from `config.Load`), then `Reconciler.Run` in `internal/reconcile/reconcile.go`.
-  - Daemon startup: `internal/daemon/daemon.go` (`ValidateConfig`, covering hooks from `bosun.yaml`, `BOSUN_POST_SYNC_HOOKS` and `BOSUN_TARGETS`), and `ResolveTargets` in `internal/reconcile/target.go`.
+  - Daemon startup: `internal/daemon/daemon.go` (`ValidateConfig`, which covers hooks from `bosun.yaml`, `BOSUN_POST_SYNC_HOOKS` and `BOSUN_TARGETS`). `ValidateConfig` alone gives daemon startup its full coverage: `runDaemon` and `Daemon.Run` call it before any listener binds, and its structural target check is `ValidateMultiTargetLayout`, which does not validate hooks. `ResolveTargets` in `internal/reconcile/target.go` also calls the validator, but the daemon reaches it later, from the target status path, so it is not a startup check.
   - Repository reload: `internal/reconcile/config_reload.go`.
   - Execution: `executePostSyncHooks` in `internal/reconcile/reconcile.go`.
   - `bosun validate`: `internal/cmd/validate.go` builds the reconcile configuration and calls `ResolveTargets`, which reports an unknown action as a validation error.
