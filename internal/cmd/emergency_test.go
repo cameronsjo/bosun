@@ -311,8 +311,8 @@ func TestGetBackups(t *testing.T) {
 
 	t.Run("finds backup directories", func(t *testing.T) {
 		tmpDir := t.TempDir()
-		require.NoError(t, os.MkdirAll(filepath.Join(tmpDir, "backup-2024-01-01"), 0755))
-		require.NoError(t, os.MkdirAll(filepath.Join(tmpDir, "backup-2024-01-02"), 0755))
+		require.NoError(t, os.MkdirAll(filepath.Join(tmpDir, "backup-20240101-000000"), 0755))
+		require.NoError(t, os.MkdirAll(filepath.Join(tmpDir, "backup-20240102-000000"), 0755))
 		require.NoError(t, os.MkdirAll(filepath.Join(tmpDir, "not-a-backup"), 0755))
 
 		backups, err := getBackups(tmpDir)
@@ -322,20 +322,20 @@ func TestGetBackups(t *testing.T) {
 
 	t.Run("sorted newest first", func(t *testing.T) {
 		tmpDir := t.TempDir()
-		require.NoError(t, os.MkdirAll(filepath.Join(tmpDir, "backup-2024-01-01"), 0755))
-		require.NoError(t, os.MkdirAll(filepath.Join(tmpDir, "backup-2024-01-15"), 0755))
-		require.NoError(t, os.MkdirAll(filepath.Join(tmpDir, "backup-2024-01-10"), 0755))
+		require.NoError(t, os.MkdirAll(filepath.Join(tmpDir, "backup-20240101-000000"), 0755))
+		require.NoError(t, os.MkdirAll(filepath.Join(tmpDir, "backup-20240115-000000"), 0755))
+		require.NoError(t, os.MkdirAll(filepath.Join(tmpDir, "backup-20240110-000000"), 0755))
 
 		backups, err := getBackups(tmpDir)
 		require.NoError(t, err)
-		assert.Equal(t, "backup-2024-01-15", backups[0].Name)
-		assert.Equal(t, "backup-2024-01-10", backups[1].Name)
-		assert.Equal(t, "backup-2024-01-01", backups[2].Name)
+		assert.Equal(t, "backup-20240115-000000", backups[0].Name)
+		assert.Equal(t, "backup-20240110-000000", backups[1].Name)
+		assert.Equal(t, "backup-20240101-000000", backups[2].Name)
 	})
 
 	t.Run("detects tar.gz presence", func(t *testing.T) {
 		tmpDir := t.TempDir()
-		backupDir := filepath.Join(tmpDir, "backup-2024-01-01")
+		backupDir := filepath.Join(tmpDir, "backup-20240101-000000")
 		require.NoError(t, os.MkdirAll(backupDir, 0755))
 		require.NoError(t, os.WriteFile(filepath.Join(backupDir, "configs.tar.gz"), []byte("fake"), 0644))
 
@@ -346,7 +346,7 @@ func TestGetBackups(t *testing.T) {
 
 	t.Run("symlinked tar.gz is not reported as present", func(t *testing.T) {
 		tmpDir := t.TempDir()
-		backupDir := filepath.Join(tmpDir, "backup-2024-01-01")
+		backupDir := filepath.Join(tmpDir, "backup-20240101-000000")
 		require.NoError(t, os.MkdirAll(backupDir, 0755))
 		target := filepath.Join(t.TempDir(), "configs.tar.gz")
 		require.NoError(t, os.WriteFile(target, []byte("fake"), 0644))
@@ -357,14 +357,39 @@ func TestGetBackups(t *testing.T) {
 		assert.False(t, backups[0].HasTar)
 	})
 
+	t.Run("shared root lists only timestamped backups", func(t *testing.T) {
+		// CAM-1322: a named target's directory (backup-pi) and a stray
+		// backup-x file share the prefix but are not backups.
+		tmpDir := t.TempDir()
+		seedSharedBackupRoot(t, tmpDir)
+
+		backups, err := getBackups(tmpDir)
+		require.NoError(t, err)
+		require.Len(t, backups, 1)
+		assert.Equal(t, "backup-20240101-000000", backups[0].Name)
+		assert.True(t, backups[0].HasTar)
+	})
+
 	t.Run("reports missing tar.gz", func(t *testing.T) {
 		tmpDir := t.TempDir()
-		require.NoError(t, os.MkdirAll(filepath.Join(tmpDir, "backup-2024-01-01"), 0755))
+		require.NoError(t, os.MkdirAll(filepath.Join(tmpDir, "backup-20240101-000000"), 0755))
 
 		backups, err := getBackups(tmpDir)
 		require.NoError(t, err)
 		assert.False(t, backups[0].HasTar)
 	})
+}
+
+// seedSharedBackupRoot fills root with one real timestamped backup, a named
+// target's directory (backup-pi) holding its own backup, and a stray backup-x
+// file.
+func seedSharedBackupRoot(t *testing.T, root string) {
+	t.Helper()
+	backup := filepath.Join(root, "backup-20240101-000000")
+	require.NoError(t, os.MkdirAll(backup, 0755))
+	require.NoError(t, os.WriteFile(filepath.Join(backup, "configs.tar.gz"), []byte("fake"), 0644))
+	require.NoError(t, os.MkdirAll(filepath.Join(root, "backup-pi", "backup-20240102-000000"), 0755))
+	require.NoError(t, os.WriteFile(filepath.Join(root, "backup-x"), []byte("stray"), 0644))
 }
 
 // writeTestTarGz writes a gzipped tar holding files (name → content) to path.
@@ -647,6 +672,21 @@ func TestDoRestore_RestoresListedBackup(t *testing.T) {
 	assert.Equal(t, "restored", string(content))
 }
 
+// TestDoRestore_LookupUnchanged pins restore's own lookup: tightening the
+// --list filter (CAM-1322) must not change which backup-* names restore
+// accepts.
+func TestDoRestore_LookupUnchanged(t *testing.T) {
+	f := newRestoreFixture(t)
+	writeTestTarGz(t, filepath.Join(f.backupDir, "backup-manual", "configs.tar.gz"), map[string]string{"configs/x.yml": "restored"})
+
+	err := doRestore(context.Background(), f.backupDir, "backup-manual")
+
+	require.NoError(t, err)
+	content, readErr := os.ReadFile(f.restoredFile())
+	require.NoError(t, readErr)
+	assert.Equal(t, "restored", string(content))
+}
+
 func TestListBackups(t *testing.T) {
 	t.Run("non-existent directory", func(t *testing.T) {
 		err := listBackups("/nonexistent/backup/dir")
@@ -661,8 +701,8 @@ func TestListBackups(t *testing.T) {
 
 	t.Run("with backup directories", func(t *testing.T) {
 		tmpDir := t.TempDir()
-		require.NoError(t, os.MkdirAll(filepath.Join(tmpDir, "backup-2024-01-01"), 0755))
-		require.NoError(t, os.MkdirAll(filepath.Join(tmpDir, "backup-2024-01-02"), 0755))
+		require.NoError(t, os.MkdirAll(filepath.Join(tmpDir, "backup-20240101-000000"), 0755))
+		require.NoError(t, os.MkdirAll(filepath.Join(tmpDir, "backup-20240102-000000"), 0755))
 
 		err := listBackups(tmpDir)
 		assert.NoError(t, err)
