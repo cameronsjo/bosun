@@ -324,21 +324,35 @@ func TestReconcileConfigContentHashSyncDefault(t *testing.T) {
 	require.True(t, cfg.ContentHashSync)
 }
 
-// --local still forces local over BOSUN_DEPLOY_MODE; --remote only names the
-// host, as DEPLOY_TARGET does for the daemon.
+// --local forces local over BOSUN_DEPLOY_MODE. --remote clears an
+// environment-forced local mode, which would otherwise deploy to this machine
+// while the flag named another host, and leaves any other mode alone.
 func TestReconcileConfigDeployModeFlags(t *testing.T) {
 	t.Chdir(t.TempDir())
 	t.Setenv("BOSUN_REPO_URL", "git@github.com:cameronsjo/homelab.git")
-	t.Setenv("BOSUN_DEPLOY_MODE", "remote")
 
-	cfg, err := buildReconcileConfigWith(reconcileFlagInputs{local: true})
-	require.NoError(t, err)
-	require.Equal(t, "local", cfg.DeployMode)
-
-	cfg, err = buildReconcileConfigWith(reconcileFlagInputs{remote: "root@host"})
-	require.NoError(t, err)
-	require.Equal(t, "remote", cfg.DeployMode)
-	require.Equal(t, "root@host", cfg.TargetHost)
+	for _, tc := range []struct {
+		name    string
+		envMode string
+		flags   reconcileFlagInputs
+		want    string
+	}{
+		{"--local wins over an env remote", "remote", reconcileFlagInputs{local: true}, "local"},
+		{"--remote keeps an env remote", "remote", reconcileFlagInputs{remote: "root@host"}, "remote"},
+		{"--remote clears an env local", "local", reconcileFlagInputs{remote: "root@host"}, ""},
+		{"--local --remote still forces local", "local", reconcileFlagInputs{local: true, remote: "root@host"}, "local"},
+		{"no flags keep an env local", "local", reconcileFlagInputs{}, "local"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("BOSUN_DEPLOY_MODE", tc.envMode)
+			cfg, err := buildReconcileConfigWith(tc.flags)
+			require.NoError(t, err)
+			require.Equal(t, tc.want, cfg.DeployMode)
+			if tc.flags.remote != "" {
+				require.Equal(t, tc.flags.remote, cfg.TargetHost)
+			}
+		})
+	}
 }
 
 // A secrets variable that is set but names nothing used to yield an empty

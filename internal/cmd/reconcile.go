@@ -217,14 +217,20 @@ func buildReconcileConfigFromEnv() (*reconcile.Config, error) {
 // are applied here.
 func buildReconcileConfigWith(flags reconcileFlagInputs) (*reconcile.Config, error) {
 	opts := config.ReconcileEnvOptions{TargetHost: flags.remote, DryRun: flags.dryRun}
-	// --local wins over BOSUN_DEPLOY_MODE. --remote only names the host, as
-	// DEPLOY_TARGET does for the daemon: an explicit BOSUN_DEPLOY_MODE=local
-	// still forces local on both paths.
+	// --local wins over BOSUN_DEPLOY_MODE.
 	if flags.local {
 		opts.DeployMode = "local"
 	}
 	res := config.BuildReconcileConfigFromEnv(opts)
 	cfg := res.Config
+	// --remote names a host for this invocation. A BOSUN_DEPLOY_MODE=local from
+	// the environment would force local before the host is consulted and
+	// silently deploy to this machine, so the flag clears it and auto-detection
+	// sees the host. --local --remote keeps forcing local, as before.
+	if flags.remote != "" && !flags.local && cfg.DeployMode == "local" {
+		log.Warn().Str("flag", "--remote").Msg("Ignoring BOSUN_DEPLOY_MODE=local. Reason: --remote names a deploy host")
+		cfg.DeployMode = ""
+	}
 
 	if cfg.RepoURL == "" {
 		return nil, errors.New("BOSUN_REPO_URL (or legacy REPO_URL) environment variable is required")

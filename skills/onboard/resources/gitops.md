@@ -930,7 +930,7 @@ host is refused rather than accepted with TOFU. Set
 
 These configure the reconciliation pipeline (used by daemon and one-shot modes):
 
-The daemon and `bosun reconcile` build the pipeline configuration with one shared builder, so every reconciliation setting below, and the deploy mode, health gate and health check, compose-up and backup timeouts, restart breaker, content-hash sync, remove-orphans and safety-override variables, means the same on both. Only `LOCAL_APPDATA`, `REMOTE_APPDATA`, `FORCE` and the command's flags are the one-shot's own. `--local` wins over `BOSUN_DEPLOY_MODE`; `--remote` only names the host, so an explicit `BOSUN_DEPLOY_MODE=local` still forces local deployment.
+The daemon and `bosun reconcile` build the pipeline configuration with one shared builder, so every reconciliation setting below, and the deploy mode, health gate and health check, compose-up and backup timeouts, restart breaker, content-hash sync, remove-orphans and safety-override variables, means the same on both. Only `LOCAL_APPDATA`, `REMOTE_APPDATA`, `FORCE` and the command's flags are the one-shot's own. `--local` wins over `BOSUN_DEPLOY_MODE`. `--remote` overrides `BOSUN_DEPLOY_MODE=local` with a warning, so the named host is used; `--local --remote` still forces local.
 
 | Variable | Default | Description |
 |----------|---------|-------------|
