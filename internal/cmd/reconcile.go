@@ -225,18 +225,7 @@ func buildReconcileConfigWith(flags reconcileFlagInputs) (*reconcile.Config, err
 	if branch := config.BosunEnv("REPO_BRANCH"); branch != "" {
 		cfg.RepoBranch = branch
 	}
-	if repoDir := os.Getenv("REPO_DIR"); repoDir != "" {
-		cfg.RepoDir = repoDir
-	}
-	if stagingDir := os.Getenv("STAGING_DIR"); stagingDir != "" {
-		cfg.StagingDir = stagingDir
-	}
-	if backupDir := os.Getenv("BACKUP_DIR"); backupDir != "" {
-		cfg.BackupDir = backupDir
-	}
-	if logDir := os.Getenv("LOG_DIR"); logDir != "" {
-		cfg.LogDir = logDir
-	}
+	reconcile.ApplyWorkDirsFromEnv(cfg, os.Getenv)
 	if localAppdata := os.Getenv("LOCAL_APPDATA"); localAppdata != "" {
 		cfg.LocalAppdataPath = localAppdata
 	}

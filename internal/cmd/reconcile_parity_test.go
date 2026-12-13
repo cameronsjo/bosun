@@ -22,6 +22,10 @@ import (
 var comparedFields = []string{
 	"RepoURL",
 	"RepoBranch",
+	"RepoDir",
+	"StagingDir",
+	"BackupDir",
+	"LogDir",
 	"TargetHost",
 	"SecretsFiles",
 	"InfraSubDir",
@@ -43,12 +47,8 @@ var comparedFields = []string{
 // allowedDifferences may differ between the two paths. Each reason is either a
 // design choice or a known gap; the gaps are tracked in bosun#676.
 var allowedDifferences = map[string]string{
-	"RepoDir":           "design: the one-shot points at its own directories; the daemon's are fixed by its image",
-	"StagingDir":        "design: same as RepoDir",
-	"BackupDir":         "design: same as RepoDir",
-	"LogDir":            "design: same as RepoDir",
-	"LocalAppdataPath":  "design: same as RepoDir",
-	"RemoteAppdataPath": "design: same as RepoDir",
+	"LocalAppdataPath":  "design: the one-shot points at its own appdata mounts; the daemon's are fixed by its image",
+	"RemoteAppdataPath": "design: same as LocalAppdataPath",
 	"Source":            "design: the CLI records \"cli\"; the daemon records its trigger",
 	"Force":             "design: FORCE/--force is per-invocation for the one-shot",
 	"ConfigReloader":    "design: both assign the same function; compared by pointer below",
@@ -129,6 +129,12 @@ func parityEnv(t *testing.T, override bool) {
 	t.Setenv("DEPLOY_TARGET", "root@192.168.1.8")
 	t.Setenv("DRY_RUN", "yes")
 	t.Setenv("BOSUN_STATE_DIR", t.TempDir())
+	// Working directories: both builders read these through
+	// reconcile.ApplyWorkDirsFromEnv (CAM-2504).
+	t.Setenv("REPO_DIR", "/parity/repo")
+	t.Setenv("STAGING_DIR", "/parity/staging")
+	t.Setenv("BACKUP_DIR", "/parity/backups")
+	t.Setenv("LOG_DIR", "/parity/logs")
 	// Environment-vs-file precedence pairs. The delay is a bare integer so the
 	// shared seconds fallback is exercised, not just the canonical spelling.
 	set("BOSUN_TEMPLATE_INCLUDE_DIR", "from-env/templates")

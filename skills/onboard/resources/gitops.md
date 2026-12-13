@@ -1023,6 +1023,12 @@ sudo systemctl start bosund
 sudo systemctl status bosund
 ```
 
+**Working directories:** the unit runs with `ProtectSystem=strict`, so only
+`/var/lib/bosun` and `/var/log/bosun` are writable. It sets `REPO_DIR`,
+`STAGING_DIR` and `BACKUP_DIR` under `/var/lib/bosun` and `LOG_DIR` to
+`/var/log/bosun`; the container image's `/app/...` defaults would be read-only
+there. A value in `/etc/bosun/bosund.env` overrides the unit's.
+
 **Socket path:** the unit runs the daemon with `RuntimeDirectory=bosun`
 (mode `0700`), and `bosund.env.example` sets
 `BOSUN_SOCKET_PATH=/run/bosun/bosun.sock`. Client commands default to

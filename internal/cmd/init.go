@@ -699,6 +699,15 @@ Type=simple
 User=bosun
 Group=bosun
 
+# Working directories. The daemon's built-in defaults (/app/...) suit the
+# container image only; ProtectSystem=strict makes them read-only here, so
+# point every one inside ReadWritePaths below. Bosun creates the
+# subdirectories itself. Values in the EnvironmentFile override these.
+Environment=REPO_DIR=/var/lib/bosun/repo
+Environment=STAGING_DIR=/var/lib/bosun/staging
+Environment=BACKUP_DIR=/var/lib/bosun/backups
+Environment=LOG_DIR=/var/log/bosun
+
 # Environment file with secrets
 EnvironmentFile=/etc/bosun/bosund.env
 
