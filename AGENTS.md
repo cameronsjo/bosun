@@ -193,6 +193,7 @@ Split into focused modules:
 - **`ssh.go`** — SSH connectivity, retry logic, remote deploy/file sync
 - **`backup.go`** — backup creation, verification, cleanup
 - **`hooks.go`** — `PostSyncHook` type, `EvaluatePostSyncHooks()`, glob matching
+- **`transitions.go`** — managed-type-transition engine: pinned rename/delete helpers, `managedTypeTransition(s)` stage/promote/rollback, `removePinnedTree()`, `pinRemovalTree()`, fingerprint helpers, transition suffix constants
 
 Key multi-target types:
 - **`Target`** — named deployment target with per-target config overrides (JSON tags for `BOSUN_TARGETS` env var)
