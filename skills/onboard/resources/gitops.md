@@ -700,7 +700,7 @@ When drift is detected, bosun normally only sends alerts. With self-healing enab
 - Self-heal skips when a reconciliation is already in progress (prevents infinite loops).
 - Self-heal fires asynchronously so it does not block the drift check loop.
 - Attempts and cooldown state persist in the deploy state file, so restarting the daemon does not restore a consumed budget.
-- A changed drift signature starts a fresh attempt budget but still honors the last global cooldown; cleared drift re-arms a later recurrence.
+- A changed drift signature starts a fresh attempt budget but still honors the last global cooldown. Cleared drift re-arms a later recurrence only after drift checks stay clean for one hour (a clean check starts the interval, a clean check at least an hour later completes it, any drift in between restarts it); one briefly clean check, such as a crash-looping container caught running, keeps the consumed attempts and exhaustion.
 - After the final attempt, continued drift marks that signature exhausted and emits one bounded `self-heal-exhausted` alert. Alerts and new breaker logs expose only a short opaque signature identifier and item count, not service names or image values.
 - Periodic daemon drift fans out across each local target using its isolated
   state file and Compose project; remote targets retain cached state and are
