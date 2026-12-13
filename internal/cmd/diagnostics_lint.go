@@ -349,7 +349,11 @@ func extractSection(content, serviceName string) string {
 	return section.String()
 }
 
+func addLintFlags(cmd *cobra.Command) {
+	cmd.Flags().BoolVar(&lintRepoPaths, "repo-paths", false, "Check that bosun can check out every tracked path in a git repository")
+}
+
 func init() {
-	lintCmd.Flags().BoolVar(&lintRepoPaths, "repo-paths", false, "Check that bosun can check out every tracked path in a git repository")
+	addLintFlags(lintCmd)
 	rootCmd.AddCommand(lintCmd)
 }

@@ -4,7 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 
@@ -140,14 +140,22 @@ type TrackedPathCheck struct {
 }
 
 // CheckTrackedPaths checks every path in the git index of the repository
-// containing dir against go-git's checkout path validation. A missing dir is an
-// error, because go-git would otherwise check whichever repository encloses it.
-// So is a repository that tracks no paths: an empty check must not pass.
+// containing dir against go-git's checkout path validation.
+//
+// go-git searches for the repository by walking up the path as spelled, so a
+// missing or symlinked dir would check whichever repository encloses that
+// spelling. dir is therefore resolved first, and a missing dir is an error. So
+// is a repository that tracks no paths: an empty check must not pass.
 func CheckTrackedPaths(dir string) (*TrackedPathCheck, error) {
-	if _, err := os.Stat(dir); err != nil {
-		return nil, fmt.Errorf("open directory to check: %w", err)
+	absolute, err := filepath.Abs(dir)
+	if err != nil {
+		return nil, fmt.Errorf("resolve directory to check: %w", err)
 	}
-	repo, err := git.PlainOpenWithOptions(dir, &git.PlainOpenOptions{DetectDotGit: true, EnableDotGitCommonDir: true})
+	resolved, err := filepath.EvalSymlinks(absolute)
+	if err != nil {
+		return nil, fmt.Errorf("resolve directory to check: %w", err)
+	}
+	repo, err := git.PlainOpenWithOptions(resolved, &git.PlainOpenOptions{DetectDotGit: true, EnableDotGitCommonDir: true})
 	if err != nil {
 		return nil, fmt.Errorf("open git repository at %s: %w", dir, err)
 	}

@@ -197,7 +197,8 @@ func TestReservedNameMatchesGoGit(t *testing.T) {
 
 func TestCheckTrackedPaths(t *testing.T) {
 	t.Run("reports every refused path from a subdirectory", func(t *testing.T) {
-		dir := t.TempDir()
+		dir, err := filepath.EvalSymlinks(t.TempDir())
+		require.NoError(t, err)
 		repo, err := git.PlainInit(dir, false)
 		require.NoError(t, err)
 		trackPaths(t, repo, "README.md", "app/aux.mjs", "bad\x01name", "lpt1/readme.md")
@@ -271,6 +272,25 @@ func TestCheckTrackedPaths(t *testing.T) {
 		trackPaths(t, repo, "README.md")
 		_, err = CheckTrackedPaths(filepath.Join(dir, "deploy"))
 		assert.ErrorIs(t, err, os.ErrNotExist)
+	})
+
+	t.Run("a symlinked directory checks the repository it points into", func(t *testing.T) {
+		enclosing := t.TempDir()
+		enclosingRepo, err := git.PlainInit(enclosing, false)
+		require.NoError(t, err)
+		trackPaths(t, enclosingRepo, "README.md")
+
+		target := t.TempDir()
+		targetRepo, err := git.PlainInit(target, false)
+		require.NoError(t, err)
+		trackPaths(t, targetRepo, "hosts/aux.mjs")
+		require.NoError(t, os.Mkdir(filepath.Join(target, "hosts"), 0o755))
+
+		link := filepath.Join(enclosing, "deploy")
+		require.NoError(t, os.Symlink(filepath.Join(target, "hosts"), link))
+		result, err := CheckTrackedPaths(link)
+		require.NoError(t, err)
+		assert.Len(t, result.Refused, 1)
 	})
 
 	t.Run("a corrupt index is an error", func(t *testing.T) {

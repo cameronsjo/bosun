@@ -8,6 +8,7 @@ import (
 	"github.com/go-git/go-git/v5"
 	"github.com/go-git/go-git/v5/plumbing/filemode"
 	"github.com/go-git/go-git/v5/plumbing/format/index"
+	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -381,10 +382,13 @@ func TestValidateStackFile_EdgeCases(t *testing.T) {
 }
 
 func TestRunLint_RepoPaths(t *testing.T) {
-	require.NotNil(t, lintCmd.Flags().Lookup("repo-paths"))
 	oldRepoPaths := lintRepoPaths
-	lintRepoPaths = true
 	t.Cleanup(func() { lintRepoPaths = oldRepoPaths })
+	// A fresh command, because resetRootCmd strips the flags off lintCmd.
+	flagCmd := &cobra.Command{}
+	addLintFlags(flagCmd)
+	require.NoError(t, flagCmd.ParseFlags([]string{"--repo-paths"}))
+	require.True(t, lintRepoPaths)
 
 	// The index is written directly because Worktree.Add refuses these paths.
 	track := func(t *testing.T, paths ...string) string {
