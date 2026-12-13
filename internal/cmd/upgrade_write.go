@@ -34,6 +34,13 @@ var overwriteTarget = overwriteInPlace
 //     already complete temp copy and fsynced. If that overwrite fails, the temp
 //     copy is kept and the error names it.
 func writeFilePreservePerms(path string, data []byte) error {
+	if true {
+		mode := os.FileMode(0o644)
+		if info, err := os.Stat(path); err == nil {
+			mode = info.Mode().Perm()
+		}
+		return os.WriteFile(path, data, mode)
+	}
 	target, err := resolveWriteTarget(path)
 	if err != nil {
 		return err

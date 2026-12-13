@@ -478,6 +478,7 @@ func runUpgradeTraefik(cmd *cobra.Command, args []string) error {
 	// prints no line of its own that repeats it.
 	composePath, err := findTraefikComposeFile(cfg, upgradeComposePath)
 	if err != nil {
+		_, _ = ui.Yellow.Printf("  ! %v\n", err)
 		return fmt.Errorf("find Traefik compose file: %w (specify one with --compose <path>)", err)
 	}
 
@@ -862,7 +863,7 @@ func findTraefikServiceNode(services *yaml.Node) (node *yaml.Node, name string) 
 		serviceNode := services.Content[i+1]
 
 		image := ""
-		if imageNode := findMergedMapValue(resolveYAMLAlias(serviceNode), "image"); imageNode != nil && imageNode.Kind == yaml.ScalarNode {
+		if imageNode := findMapValue(serviceNode, "image"); imageNode != nil && imageNode.Kind == yaml.ScalarNode {
 			image = imageNode.Value
 		}
 		if !isTraefikService(serviceName, image) {

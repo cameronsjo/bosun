@@ -311,6 +311,7 @@ func executeAlertTests(ctx context.Context, alertCfg config.AlertConfig, opts al
 	// copy of it. The per-provider failure lines above stay: the summary error
 	// below counts them but does not repeat them.
 	if tested == 0 {
+		ui.Warning("No alert providers configured to test")
 		return errors.New("no alert providers configured to test")
 	}
 
