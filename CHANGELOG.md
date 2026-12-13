@@ -40,6 +40,16 @@ through an independent trusted channel before installing the entries. ssh-keysca
 does not authenticate a host. Deploys without a Bosun trust file still use strict
 OpenSSH default stores; container-only pins must be persisted.
 
+## [0.50.1](https://github.com/cameronsjo/bosun/compare/v0.50.0...v0.50.1) (2026-12-13)
+
+
+### Bug Fixes
+
+* **cmd:** resolve the linted directory before finding its repository ([a2b0557](https://github.com/cameronsjo/bosun/commit/a2b05576c657b0f134d54cd287bc3c40477f5f05))
+* **reconcile:** give leftover reserved files their own advice ([0b60c28](https://github.com/cameronsjo/bosun/commit/0b60c28bcc8225a27f8c1b428957d7027a410d7e))
+* **reconcile:** name the cause when go-git refuses a path ([8754b8d](https://github.com/cameronsjo/bosun/commit/8754b8d579c1d844f6a6dc98e39cbe9b7cd5292d))
+* **reconcile:** name the cause when go-git refuses a path ([dec25d7](https://github.com/cameronsjo/bosun/commit/dec25d7190e111d479a01c12aeca1f774487d482))
+
 ## [0.50.0](https://github.com/cameronsjo/bosun/compare/v0.49.25...v0.50.0) (2026-12-05)
 
 
