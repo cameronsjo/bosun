@@ -20,3 +20,12 @@
   at daemon config validation and before each hook pass; upgrade note in docs.
 - [ ] 8. Follow-up: decryption deadline. Needs a context-aware replacement for
   go-sops `decrypt.File` (see proposal).
+
+## Merge hold
+
+Branch commit `cf69d4f` carries a closing keyword for CAM-2283 in its body.
+This repository's squash message is `COMMIT_MESSAGES`, and plain merge
+commits are allowed too, so either merge style would close CAM-2283 while
+task 8 (#974) is open. Merge only by squash, with an explicit body that says
+"Part of CAM-2283", and confirm CAM-2283 is still open afterwards. Pushed
+history is not rewritten here.
