@@ -158,6 +158,7 @@ func TestHostKeyOptions_RefusesUnpinnedHostWhenNoCandidateResolves(t *testing.T)
 	cmd := newSSHTransferCommand(context.Background(), "user@host", "tar -C /srv -xf -")
 	require.Equal(t, []string{
 		"ssh",
+		"-o", "BatchMode=yes",
 		"-o", "StrictHostKeyChecking=yes",
 		"user@host", "tar -C /srv -xf -",
 	}, cmd.Args)
@@ -192,6 +193,7 @@ func TestSSHExecCommand_AppliesHostKeyOptions(t *testing.T) {
 	require.NotNil(t, cmd)
 	assert.Equal(t, []string{
 		"ssh",
+		"-o", "BatchMode=yes",
 		"-o", "StrictHostKeyChecking=yes",
 		"-o", "UserKnownHostsFile=" + kh,
 		"user@host", "mkdir", "-p", "/srv/app",

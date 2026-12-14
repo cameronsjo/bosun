@@ -42,9 +42,12 @@ Every reconciliation follows this 16-stage sequence:
  8. Deploy files (local copy or tar-over-SSH). Remote deploys use a
     locally round-tripped archive, verify its SHA-256 after transport,
     and verify the extracted entry set, types, contents, symlink targets,
-    and hard-link topology before promotion. Integrity failure preserves the
+    and hard-link topology before promotion. The transfer leg re-checks that
+    its staging directory is still a real directory owned by the deploying
+    user before writing. Integrity failure preserves the
     live target. The remote host needs POSIX `sh` plus `tar`, `find`,
-    `readlink`, `sha256sum`, and a `test` implementation with `-ef` support.
+    `readlink`, `sha256sum`, and a `test` implementation with `-ef` and `-O`
+    support.
     Successful remote deploys then use a
     retain-old rename-swap (move live target aside, move new tree in,
     remove the retained copy on success; restore it on failure) so an
@@ -863,8 +866,12 @@ bosun reconcile -r user@host
 
 Requires SSH key authentication and POSIX `sh` plus `tar`, `find`, `readlink`,
 `sha256sum`, `cat`, `chmod`, `mv`, `mkdir`, `rmdir`, and a `test`
-implementation with `-ef` support on the remote host. `sha256sum` applies to
-single files as well as directories.
+implementation with `-ef` and `-O` support on the remote host. `sha256sum`
+applies to single files as well as directories. The directory deploy's transfer
+leg refuses a staging directory that `test -O` does not report as owned by the
+deploying user, so a target filesystem that remaps ownership (a CIFS mount with
+a forced `uid=`, root-squashed NFS) fails directory deploys with
+`bosun: remote staging dir failed identity check`.
 Missing `sha256sum` fails the first attempt without retrying because integrity
 verification cannot succeed until the host capability changes. Any other failure
 reported by the remote command (exit status other than SSH's 255, such as a full
@@ -923,7 +930,9 @@ Git — ephemeral entries from manual `ssh` commands inside a container can
 cause go-git key mismatches. Remote deploy `ssh` commands use strict
 checking against the selected file; when no configured file exists they use
 OpenSSH's normal trust stores with `StrictHostKeyChecking=yes`, so an unpinned
-host is refused rather than accepted with TOFU. Set
+host is refused rather than accepted with TOFU. Every remote deploy `ssh`
+leg also passes `BatchMode=yes`, so a missing key fails fast instead of
+waiting on a password prompt. Set
 `BOSUN_SSH_INSECURE_HOST_KEY=true` only for an intentional bootstrap opt-out.
 
 ## Environment Variables

@@ -378,7 +378,7 @@ func TestDeployRemote_PartialExtractionCannotReplaceTarget(t *testing.T) {
 		"while [ $# -gt 0 ]; do case \"$1\" in -o) shift 2 ;; -*) shift ;; *) break ;; esac; done\n" +
 		"shift\n" +
 		"case \"$*\" in\n" +
-		"  *'cat > '*'.deploy-tmp-'*'/archive.tar'*) /bin/sh -c \"$*\"; tmp=$(echo \"$*\" | sed 's/.*tar -C \\([^ ]*\\) -xf.*/\\1/'); rm -f \"$tmp/omitted\"; exit 0 ;;\n" +
+		"  *'.deploy-tmp-'*'cat > archive.tar'*) /bin/sh -c \"$*\"; tmp=$(echo \"$*\" | sed 's/.*cd -P -- \\([^;]*\\);.*/\\1/')/tree; rm -f \"$tmp/omitted\"; exit 0 ;;\n" +
 		"  *) exec /bin/sh -c \"$*\" ;;\n" +
 		"esac\n"
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "ssh"), []byte(shim), 0o755))

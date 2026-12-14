@@ -1119,7 +1119,7 @@ Some operations log warnings but continue:
 
 1. **Host validation**: Rejects hosts with shell metacharacters (`;`, `&`, `|`, `$`, etc.)
 2. **Option injection prevention**: Rejects hosts starting with `-`
-3. **BatchMode**: Uses `-o BatchMode=yes` to prevent password prompts
+3. **BatchMode**: Every deploy ssh leg uses `-o BatchMode=yes` to prevent password prompts
 4. **Connection timeout**: 5 second timeout prevents hanging
 
 ### Input Validation
