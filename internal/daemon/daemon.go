@@ -1918,7 +1918,12 @@ func (d *Daemon) runDriftCheckForTarget(ctx context.Context, target reconcile.Ta
 		if !accepted {
 			// Shutdown won lifecycle admission, so no trigger occurred and no
 			// attempt may be consumed. Preserve all other drift state updates.
+			// This tick observed drift, so the restored budget must not keep a
+			// clean interval that planSelfHeal ended (CAM-320).
 			state.DriftSelfHeal = previousSelfHeal
+			if state.DriftSelfHeal != nil {
+				state.DriftSelfHeal.CleanSince = time.Time{}
+			}
 			selfHeal.trigger = false
 			selfHeal.reason = "daemon_shutting_down"
 		}

@@ -8,6 +8,14 @@ import (
 
 const selfHealSignatureIDLength = 12
 
+// selfHealCleanResetInterval is how long drift checks must keep finding no
+// drift before a consumed self-heal budget is released. Like the restart
+// breaker's stability check, release needs a clean observation that starts the
+// interval and a later clean observation at least this far past it, with no
+// drift seen in between. A crash-looping container caught briefly running
+// therefore keeps its attempt count and exhaustion (CAM-320).
+const selfHealCleanResetInterval = time.Hour
+
 type selfHealDecision struct {
 	trigger           bool
 	alertExhausted    bool
@@ -41,15 +49,15 @@ func planSelfHeal(
 	}
 
 	if !report.HasDrift() {
-		if state.DriftSelfHeal != nil && !state.DriftSelfHeal.LastAttemptAt.IsZero() {
-			state.DriftSelfHeal = &reconcile.DriftSelfHealTracking{
-				LastAttemptAt: state.DriftSelfHeal.LastAttemptAt,
-			}
-		} else {
-			state.DriftSelfHeal = nil
-		}
+		observeCleanSelfHeal(state, now)
 		decision.reason = "drift_resolved"
 		return decision
+	}
+
+	// Any drift observation ends a candidate clean interval, whether or not
+	// self-heal is enabled or able to act on this tick.
+	if state.DriftSelfHeal != nil {
+		state.DriftSelfHeal.CleanSince = time.Time{}
 	}
 
 	if !cfg.driftSelfHeal {
@@ -103,6 +111,33 @@ func planSelfHeal(
 	decision.attempts = tracking.Attempts
 
 	return decision
+}
+
+// observeCleanSelfHeal records a drift check that found no drift. A tracked
+// budget is kept until the clean interval is sustained; then only the global
+// cooldown timestamp survives.
+func observeCleanSelfHeal(state *reconcile.DeployState, now time.Time) {
+	tracking := state.DriftSelfHeal
+	if tracking == nil {
+		return
+	}
+	if tracking.Signature != "" {
+		if tracking.CleanSince.IsZero() || now.Before(tracking.CleanSince) {
+			// Start the interval, or restart it after a clock rollback.
+			tracking.CleanSince = now
+			return
+		}
+		if now.Sub(tracking.CleanSince) < selfHealCleanResetInterval {
+			return
+		}
+	}
+	if tracking.LastAttemptAt.IsZero() {
+		state.DriftSelfHeal = nil
+		return
+	}
+	state.DriftSelfHeal = &reconcile.DriftSelfHealTracking{
+		LastAttemptAt: tracking.LastAttemptAt,
+	}
 }
 
 func boundedSignatureID(signature string) string {

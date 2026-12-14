@@ -157,6 +157,11 @@ type DriftSelfHealTracking struct {
 	LastAttemptAt    time.Time `json:"last_attempt_at,omitempty"`
 	Exhausted        bool      `json:"exhausted,omitempty"`
 	ExhaustedAlerted bool      `json:"exhausted_alerted,omitempty"`
+	// CleanSince is the first drift check of a still-unbroken run of clean
+	// checks. The budget above is released only once that run is sustained,
+	// so a briefly clean observation cannot refresh it (CAM-320). Zero on
+	// state written before it was recorded, which starts a new run.
+	CleanSince time.Time `json:"clean_since,omitempty"`
 }
 
 // RestartTrackingEntry tracks the restart count for a container across drift checks.
