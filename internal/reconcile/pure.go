@@ -426,17 +426,15 @@ type composeFailureResult struct {
 // failure, e.g. "dependency failed to start: container db is unhealthy".
 var composeHealthFailurePattern = regexp.MustCompile(`(?i)\bunhealthy\b`)
 
-// composeRecreatedPattern matches compose progress lines showing that a
-// container was (re)created or started by this compose up.
-var composeRecreatedPattern = regexp.MustCompile(`(?mi)^\s*Container\s+\S+\s+(Recreated|Created|Started)\s*$`)
-
 // composeFailureIsHealthRelated reports whether a non-zero compose up exit is
 // attributable to container health: compose's output must name a health
-// failure AND show that services were actually recreated. Anything else (a
-// network that cannot be created, an image pull error) fails before the old
-// containers are touched, so their still running proves nothing (CAM-1920).
+// failure. That covers a dependency that was already unhealthy before this
+// deploy, which compose reports without recreating anything (Tolerant Compose
+// Up). Anything else, such as a network that cannot be created or an image
+// pull error, fails before the old containers are touched, so their still
+// running proves nothing (CAM-1920).
 func composeFailureIsHealthRelated(output string) bool {
-	return composeHealthFailurePattern.MatchString(output) && composeRecreatedPattern.MatchString(output)
+	return composeHealthFailurePattern.MatchString(output)
 }
 
 // maxLoggedComposeOutput bounds the compose stderr copied into a log line.

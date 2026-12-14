@@ -28,6 +28,13 @@ const composeHealthErrStderr = ` Container test-svc-b-1  Recreate
 dependency failed to start: container test-svc-b-1 is unhealthy
 `
 
+// Compose output for an unchanged file whose dependency was already unhealthy:
+// nothing is recreated, but compose still names the health failure.
+const composePreexistingUnhealthyStderr = ` Container test-svc-a-1  Running
+ Container test-svc-b-1  Running
+dependency failed to start: container test-svc-a-1 is unhealthy
+`
+
 // psOldContainersRunning reports the (old) containers as running, one of them
 // unhealthy: the state the pre-fix classifier read as "unhealthy only".
 const psOldContainersRunning = `[{"Name":"test-svc-a-1","State":"running","Health":""},{"Name":"test-svc-b-1","State":"running","Health":"unhealthy"}]`
@@ -55,7 +62,7 @@ func TestComposeUpMultiple_NonHealthFailureWithRunningContainersFails(t *testing
 	}{
 		{name: "network creation error", stderr: composeNetworkErrStderr, wantTolerated: false},
 		{name: "health error after recreate", stderr: composeHealthErrStderr, wantTolerated: true},
-		{name: "health wording without recreate", stderr: "container test-svc-b-1 is unhealthy\n", wantTolerated: false},
+		{name: "pre-existing unhealthy dependency without recreate", stderr: composePreexistingUnhealthyStderr, wantTolerated: true},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -157,8 +164,8 @@ func TestRun_ComposeNetworkErrorIsNotRecordedAsApplied(t *testing.T) {
 func TestComposeFailureIsHealthRelated(t *testing.T) {
 	assert.True(t, composeFailureIsHealthRelated(composeHealthErrStderr))
 	assert.False(t, composeFailureIsHealthRelated(composeNetworkErrStderr))
-	assert.False(t, composeFailureIsHealthRelated("dependency failed to start: container db is unhealthy"),
-		"no recreate shown: the old containers were not touched")
+	assert.True(t, composeFailureIsHealthRelated(composePreexistingUnhealthyStderr),
+		"a pre-existing unhealthy dependency stays tolerated without a recreate")
 	assert.False(t, composeFailureIsHealthRelated(" Container x  Recreated\nimage pull failed\n"))
 	assert.False(t, composeFailureIsHealthRelated(""))
 }

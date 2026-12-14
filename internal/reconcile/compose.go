@@ -130,7 +130,7 @@ func (d *DeployOps) ComposeUpMultiple(ctx context.Context, composeFiles []string
 
 		// Old containers still running is not evidence of a health failure:
 		// compose may have failed before touching them (CAM-1920). Tolerate
-		// only when compose itself named a health failure after recreating.
+		// only when compose itself named a health failure.
 		if result.Kind == failureUnhealthyOnly && composeFailureIsHealthRelated(stderrStr) {
 			logger.Warn().
 				Str(log.FieldOperation, "compose_up").
