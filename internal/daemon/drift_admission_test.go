@@ -374,6 +374,43 @@ func TestDaemonRunDriftCheck_SelfHealUsesRealAdmission(t *testing.T) {
 	d.reconcileMu.Unlock()
 }
 
+// A trigger refused at shutdown restores the prior self-heal budget, but the
+// tick still observed drift, so the restored budget must not keep its clean
+// interval (CAM-320).
+func TestDaemonRunDriftCheck_ShutdownRejectedSelfHealEndsCleanInterval(t *testing.T) {
+	mock := dockertest.NewMockDockerAPI()
+	d := newDockerDaemon(t, mock)
+	d.config.ReconcileConfig.RestartBreakerEnabled = false
+	d.config.DriftSelfHeal = reconcile.NewConfigField(true)
+	d.config.DriftSelfHealCooldown = reconcile.NewConfigField(time.Nanosecond)
+	d.config.MaxSelfHealAttempts = 3
+	stateFile := d.config.ReconcileConfig.StateFile
+	cleanSince := time.Now().Add(-time.Minute)
+	require.NoError(t, reconcile.SaveState(stateFile, &reconcile.DeployState{
+		LastDeployedCommit: "abc123",
+		DeclaredServices: []reconcile.DeclaredService{
+			{Name: "api", Image: "api:latest"},
+		},
+		DriftSelfHeal: &reconcile.DriftSelfHealTracking{
+			Signature:     "api:missing",
+			Attempts:      1,
+			LastAttemptAt: time.Now().Add(-time.Hour),
+			CleanSince:    cleanSince,
+		},
+	}))
+	d.lifecycleMu.Lock()
+	d.shuttingDown = true
+	d.lifecycleMu.Unlock()
+
+	d.runDriftCheck(context.Background())
+	waitForDaemonTasks(t, d, driftAdmissionWait)
+
+	state := reconcile.LoadState(stateFile)
+	require.NotNil(t, state.DriftSelfHeal)
+	assert.Equal(t, 1, state.DriftSelfHeal.Attempts, "a refused trigger consumes no attempt")
+	assert.True(t, state.DriftSelfHeal.CleanSince.IsZero(), "drift observed this tick must end the clean interval")
+}
+
 // TestDaemonRunDriftCheck_BreakerReusesDriftSnapshot pins #793 item 2b: one
 // container listing per local target per tick, shared by the drift comparison
 // and the restart breaker, while the breaker still stops the container ID it
