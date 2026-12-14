@@ -70,7 +70,7 @@ func TestBuildRemoteExtractCommand_RefusesSwappedStaging(t *testing.T) {
 
 		code, stderr := runExtract(t, root)
 		assert.Equal(t, 1, code)
-		assert.Contains(t, stderr, remoteStagingIdentityMarker)
+		assert.Contains(t, stderr, remoteStagingIdentityMarker+": "+stagingRootIdentityReason)
 		assert.NoFileExists(t, filepath.Join(elsewhere, "archive.tar"), "nothing may be written through the symlink")
 	})
 
@@ -84,7 +84,7 @@ func TestBuildRemoteExtractCommand_RefusesSwappedStaging(t *testing.T) {
 
 		code, stderr := runExtract(t, root)
 		assert.Equal(t, 1, code)
-		assert.Contains(t, stderr, remoteStagingIdentityMarker)
+		assert.Contains(t, stderr, remoteStagingIdentityMarker+": "+stagingTreeIdentityReason)
 		assert.NoFileExists(t, filepath.Join(root, "archive.tar"), "the archive must not be written before the tree check passes")
 	})
 
@@ -107,7 +107,9 @@ func TestBuildRemoteExtractCommand_RefusesSwappedStaging(t *testing.T) {
 
 		code, stderr := runExtract(t, root)
 		assert.Equal(t, 1, code)
-		assert.Contains(t, stderr, remoteStagingIdentityMarker)
+		// Pin the root-level check specifically: /usr has no tree subdir, so a
+		// bare marker match would pass even with the ownership checks removed.
+		assert.Contains(t, stderr, remoteStagingIdentityMarker+": "+stagingRootIdentityReason)
 		assert.NoFileExists(t, filepath.Join(root, "archive.tar"), "nothing may be written into a foreign-owned staging dir")
 	})
 

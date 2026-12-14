@@ -507,6 +507,14 @@ func buildRemoteStageCommand(tmpRoot, stagedDir string) string {
 // stage leg created.
 const remoteStagingIdentityMarker = "bosun: remote staging dir failed identity check"
 
+// Per-check reasons appended to remoteStagingIdentityMarker, so an operator
+// (and a test) can tell which check refused the staging dir.
+const (
+	stagingRootIdentityReason = "staging root is not a non-symlink directory owned by the deploying user"
+	stagingRootMovedReason    = "staging root resolved to a different physical path"
+	stagingTreeIdentityReason = "staging tree is not a non-symlink directory owned by the deploying user"
+)
+
 // buildRemoteExtractCommand returns the POSIX sh command for the tar write leg.
 // The stage leg (buildRemoteStageCommand) runs in an earlier ssh session, so
 // before writing anything this leg re-proves that tmpRoot and its tree are
@@ -523,7 +531,9 @@ func buildRemoteExtractCommand(tmpRoot, tmpDir, archiveSHA string) string {
 	tree := shellquote.Join(path.Base(tmpDir))
 	parent := shellquote.Join(path.Dir(tmpRoot))
 	base := shellquote.Join(path.Base(tmpRoot))
-	fail := "{ echo " + shellquote.Join(remoteStagingIdentityMarker) + " >&2; exit 1; }"
+	fail := func(reason string) string {
+		return "{ echo " + shellquote.Join(remoteStagingIdentityMarker+": "+reason) + " >&2; exit 1; }"
+	}
 	return fmt.Sprintf(
 		"set -eu; umask 077; command -v sha256sum >/dev/null 2>&1 || { echo 'sha256sum is required for transfer verification' >&2; exit %d; }; "+
 			"[ ! -L %s ] && [ -d %s ] && [ -O %s ] || %s; "+
@@ -531,9 +541,9 @@ func buildRemoteExtractCommand(tmpRoot, tmpDir, archiveSHA string) string {
 			"[ ! -L %s ] && [ -d %s ] && [ -O %s ] || %s; "+
 			"cat > archive.tar; actual=$(sha256sum < archive.tar); actual=${actual%%%% *}; [ \"$actual\" = %s ] || exit %d; tar -C %s -xf archive.tar; rm -f archive.tar",
 		remoteIntegrityUnavailableExit,
-		root, root, root, fail,
-		parent, base, root, fail,
-		tree, tree, tree, fail,
+		root, root, root, fail(stagingRootIdentityReason),
+		parent, base, root, fail(stagingRootMovedReason),
+		tree, tree, tree, fail(stagingTreeIdentityReason),
 		shellquote.Join(archiveSHA), remoteTransferChecksumMismatchExit,
 		tree,
 	)
