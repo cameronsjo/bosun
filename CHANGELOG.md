@@ -40,6 +40,16 @@ through an independent trusted channel before installing the entries. ssh-keysca
 does not authenticate a host. Deploys without a Bosun trust file still use strict
 OpenSSH default stores; container-only pins must be persisted.
 
+## [0.50.9](https://github.com/cameronsjo/bosun/compare/v0.50.8...v0.50.9) (2026-12-14)
+
+
+### Bug Fixes
+
+* **daemon:** end the clean interval when a refused self-heal is rolled back ([5dff54b](https://github.com/cameronsjo/bosun/commit/5dff54b030d44434b557a52d1328f22b0705964a))
+* **daemon:** keep self-heal budget until drift stays clean for an hour ([5499e6d](https://github.com/cameronsjo/bosun/commit/5499e6d24e8e8d8ef0100b48f44ac5cea9ddf11a))
+* **reconcile:** fail compose up errors unrelated to health ([c53c098](https://github.com/cameronsjo/bosun/commit/c53c098188804b053596cef1491178359e4ada34))
+* **reconcile:** tolerate pre-existing unhealthy dependencies without recreate ([15520c9](https://github.com/cameronsjo/bosun/commit/15520c9fbb5157284f901218efe39654ec5e629b))
+
 ## [0.50.8](https://github.com/cameronsjo/bosun/compare/v0.50.7...v0.50.8) (2026-12-14)
 
 
