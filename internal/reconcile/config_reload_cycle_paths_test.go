@@ -79,6 +79,28 @@ func movingReload(targetName, moved string) *ReloadedConfig {
 	}
 }
 
+// TestMovingReloadSetsEveryField keeps movingReload exhaustive. A field added
+// to ReloadedConfig or Target later -- the most likely way a path becomes
+// reloadable -- would otherwise stay zero in the moving snapshot, change
+// nothing, and leave the allowlist test below green. A new field fails here
+// until movingReload sets it and, if reload applies it to Config, it is
+// classified in reloadWritableConfigFields.
+func TestMovingReloadSetsEveryField(t *testing.T) {
+	reloaded := movingReload("unraid", t.TempDir())
+	assertEveryFieldSet(t, reflect.ValueOf(*reloaded))
+	require.Len(t, reloaded.Targets, 1)
+	assertEveryFieldSet(t, reflect.ValueOf(reloaded.Targets[0]))
+}
+
+func assertEveryFieldSet(t *testing.T, v reflect.Value) {
+	t.Helper()
+	typ := v.Type()
+	for i := 0; i < typ.NumField(); i++ {
+		assert.Falsef(t, v.Field(i).IsZero(),
+			"movingReload leaves %s.%s unset; set it so the reload tests exercise it", typ.Name(), typ.Field(i).Name)
+	}
+}
+
 // TestReloadProjectConfigWritesOnlyOperationalFields pins the invariant the
 // cycle depends on: a reload changes only operational fields, never a path,
 // the target host, or the target list, for both the implicit default target
