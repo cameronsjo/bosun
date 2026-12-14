@@ -5,7 +5,9 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
+	"unicode/utf8"
 )
 
 // shouldSkipDeploy returns true if the deploy should be skipped because the
@@ -418,6 +420,38 @@ type composeFailureResult struct {
 	Kind      composeFailureKind
 	Unhealthy []string // container names that are running but unhealthy
 	Failed    []string // container names that failed to start
+}
+
+// composeHealthFailurePattern matches compose output that names a health
+// failure, e.g. "dependency failed to start: container db is unhealthy".
+var composeHealthFailurePattern = regexp.MustCompile(`(?i)\bunhealthy\b`)
+
+// composeFailureIsHealthRelated reports whether a non-zero compose up exit is
+// attributable to container health: compose's output must name a health
+// failure. That covers a dependency that was already unhealthy before this
+// deploy, which compose reports without recreating anything (Tolerant Compose
+// Up). Anything else, such as a network that cannot be created or an image
+// pull error, fails before the old containers are touched, so their still
+// running proves nothing (CAM-1920).
+func composeFailureIsHealthRelated(output string) bool {
+	return composeHealthFailurePattern.MatchString(output)
+}
+
+// maxLoggedComposeOutput bounds the compose stderr copied into a log line.
+const maxLoggedComposeOutput = 4096
+
+// boundComposeOutput returns the tail of compose's output, at most
+// maxLoggedComposeOutput bytes: compose prints the failure cause last.
+func boundComposeOutput(output string) string {
+	output = strings.TrimSpace(output)
+	if len(output) <= maxLoggedComposeOutput {
+		return output
+	}
+	tail := output[len(output)-maxLoggedComposeOutput:]
+	for len(tail) > 0 && !utf8.RuneStart(tail[0]) {
+		tail = tail[1:]
+	}
+	return "[truncated] ..." + tail
 }
 
 // composePSEntry represents a single container from `docker compose ps --format json`.

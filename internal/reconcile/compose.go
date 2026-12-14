@@ -123,11 +123,15 @@ func (d *DeployOps) ComposeUpMultiple(ctx context.Context, composeFiles []string
 			logger.Warn().
 				Err(classifyErr).
 				Str(log.FieldOperation, "compose_up").
+				Str("compose_stderr", boundComposeOutput(stderrStr)).
 				Msg("Failed to classify compose failure, treating as start failure")
 			return originalErr
 		}
 
-		if result.Kind == failureUnhealthyOnly {
+		// Old containers still running is not evidence of a health failure:
+		// compose may have failed before touching them (CAM-1920). Tolerate
+		// only when compose itself named a health failure.
+		if result.Kind == failureUnhealthyOnly && composeFailureIsHealthRelated(stderrStr) {
 			logger.Warn().
 				Str(log.FieldOperation, "compose_up").
 				Strs("unhealthy_containers", result.Unhealthy).
@@ -140,8 +144,9 @@ func (d *DeployOps) ComposeUpMultiple(ctx context.Context, composeFiles []string
 			Err(err).
 			Str(log.FieldOperation, "compose_up").
 			Strs("failed_containers", result.Failed).
+			Str("compose_stderr", boundComposeOutput(stderrStr)).
 			Int64(log.FieldDurationMS, time.Since(start).Milliseconds()).
-			Msg("Docker compose up failed with container start failures")
+			Msg("Docker compose up failed")
 		return originalErr
 	}
 
@@ -485,8 +490,13 @@ func (d *DeployOps) ComposeUpRemote(ctx context.Context, host, composeDir string
 	})
 	if err != nil {
 		// Classify the remote failure by inspecting container state via SSH.
+		var remoteStderr string
+		var cmdErr *sshCommandError
+		if errors.As(err, &cmdErr) {
+			remoteStderr = cmdErr.stderr
+		}
 		result, classifyErr := d.classifyComposeFailureRemote(ctx, host, composeDir)
-		if classifyErr == nil && result.Kind == failureUnhealthyOnly {
+		if classifyErr == nil && result.Kind == failureUnhealthyOnly && composeFailureIsHealthRelated(remoteStderr) {
 			logger.Warn().
 				Str(log.FieldOperation, "compose_up_remote").
 				Str(log.FieldTarget, host).
@@ -500,6 +510,7 @@ func (d *DeployOps) ComposeUpRemote(ctx context.Context, host, composeDir string
 			Err(err).
 			Str(log.FieldOperation, "compose_up_remote").
 			Str(log.FieldTarget, host).
+			Str("compose_stderr", boundComposeOutput(remoteStderr)).
 			Int64(log.FieldDurationMS, time.Since(start).Milliseconds()).
 			Msg("Remote docker compose up failed")
 	} else {
