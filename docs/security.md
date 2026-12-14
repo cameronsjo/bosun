@@ -623,7 +623,7 @@ is the current directory.
 ### Template Function Allowlist
 
 **Implementation**: `internal/reconcile/template_funcs.go`, shared by
-reconciliation and `bosun render`.
+reconciliation, `bosun render`, and chart templates (`bosun provision`).
 
 Templates are offered an explicit allowlist of Sprig functions: Sprig's text
 function map minus `env`, `expandenv`, and `getHostByName`. The daemon's
