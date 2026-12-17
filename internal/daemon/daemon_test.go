@@ -1759,6 +1759,44 @@ func TestConfigFromEnv_BackupTimeout(t *testing.T) {
 	})
 }
 
+func TestConfigFromEnv_StepTimeouts(t *testing.T) {
+	// CAM-2283: render and post-sync hook deadlines parse like the backup
+	// timeout (Go duration or plain seconds, positive only) and fall back to
+	// their reconcile defaults otherwise.
+	steps := []struct {
+		env string
+		def time.Duration
+		get func(*Config) time.Duration
+	}{
+		{"BOSUN_RENDER_TIMEOUT", reconcile.DefaultRenderTimeout, func(c *Config) time.Duration { return c.ReconcileConfig.RenderTimeout }},
+		{"BOSUN_POST_SYNC_HOOK_TIMEOUT", reconcile.DefaultPostSyncHookTimeout, func(c *Config) time.Duration { return c.ReconcileConfig.PostSyncHookTimeout }},
+	}
+	cases := []struct {
+		name  string
+		value string
+		want  func(def time.Duration) time.Duration
+	}{
+		{"unset keeps default", "", func(def time.Duration) time.Duration { return def }},
+		{"Go duration", "90s", func(time.Duration) time.Duration { return 90 * time.Second }},
+		{"plain seconds", "120", func(time.Duration) time.Duration { return 2 * time.Minute }},
+		{"invalid keeps default", "soon", func(def time.Duration) time.Duration { return def }},
+		{"negative keeps default", "-1m", func(def time.Duration) time.Duration { return def }},
+		{"zero keeps default", "0", func(def time.Duration) time.Duration { return def }},
+	}
+	for _, step := range steps {
+		for _, tc := range cases {
+			t.Run(step.env+"/"+tc.name, func(t *testing.T) {
+				if tc.value != "" {
+					t.Setenv(step.env, tc.value)
+				}
+				cfg := ConfigFromEnv()
+				require.NotNil(t, cfg.ReconcileConfig)
+				assert.Equal(t, tc.want(step.def), step.get(cfg))
+			})
+		}
+	}
+}
+
 func TestConfigFromEnv_ReconcileTimeout(t *testing.T) {
 	// Unset/invalid/non-positive values must all fall back to the 10m default
 	// (DefaultConfig) rather than reach context.WithTimeout as zero — a zero

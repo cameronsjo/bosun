@@ -370,6 +370,24 @@ Two timing controls are available:
 - **`hook_settle_delay`** — global pause after deploy, before any hooks run (filesystem propagation)
 - **`delay`** — per-hook pause before restarting a specific container
 
+The whole hook pass (diff, settle delay, per-hook delays, restarts and execs)
+runs under `BOSUN_POST_SYNC_HOOK_TIMEOUT` (default `5m`), so keep the delays
+well inside it. A pass the deadline cuts off fails the reconcile: success is
+not recorded, `needs_redeploy` stays set, and the next reconcile retries the
+hooks. A hook that fails while the deadline is still live stays a non-fatal
+warning. Bosun stops waiting at the deadline, but Docker has no API to kill an
+exec, so an `exec` hook's process keeps running inside its container.
+**Upgrade note:** hook passes had no time limit before this deadline. If
+your settle delay plus per-hook delays (plus exec run time) can exceed `5m`,
+raise `BOSUN_POST_SYNC_HOOK_TIMEOUT`, or every reconcile fails and the circuit
+breaker trips after three. The daemon warns at startup, and before each such
+pass, when the configured delays alone reach the deadline.
+Template rendering has its own `BOSUN_RENDER_TIMEOUT` (default `5m`); a render
+past it fails the reconcile. The render deadline is cooperative: it is checked
+between staging entries, between files and on every template output write, so a
+single blocked filesystem call or a template that loops without writing output
+is not interrupted.
+
 When no file value or valid `BOSUN_HOOK_SETTLE_DELAY` duration is configured
 and the effective local deploy path is exactly `/mnt/user` or beneath it, bosun
 applies a 2-second settle delay before hooks. A valid environment duration

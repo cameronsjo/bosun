@@ -258,6 +258,16 @@ type Config struct {
 	// Zero means use DefaultBackupTimeout (5 minutes).
 	BackupTimeout time.Duration
 
+	// RenderTimeout bounds template rendering. A render that runs past it
+	// fails the reconcile. Zero means use DefaultRenderTimeout (5 minutes).
+	RenderTimeout time.Duration
+
+	// PostSyncHookTimeout bounds one post-sync hook pass, settle and per-hook
+	// delays included. A pass that runs past it fails the reconcile instead of
+	// being treated as a non-fatal hook error. Zero means use
+	// DefaultPostSyncHookTimeout (5 minutes).
+	PostSyncHookTimeout time.Duration
+
 	// ConfigReloader loads project config from a directory path.
 	// Set by daemon/CLI to break the config→reconcile import cycle.
 	// When nil, config reload is skipped.
@@ -794,7 +804,17 @@ func (r *Reconciler) Run(ctx context.Context) (runErr error) {
 	stagingLifecycleActive = true
 	spanCtx, finishSpan = sentrypkg.StartSpan(ctx, "reconcile.template", "Template rendering")
 	spanCtx, otelTemplateSpan := telemetry.Tracer("reconcile").Start(spanCtx, "reconcile.template")
-	if err := r.renderTemplates(spanCtx, secrets); err != nil {
+	// Rendering runs under its own deadline (CAM-2283). Every staging mutation
+	// and every template output write checks this context, so a stalled
+	// filesystem or a runaway template fails the reconcile here instead of
+	// holding the target lock for the rest of the cycle.
+	renderCtx, cancelRender := withStepTimeout(spanCtx, "template render", r.renderTimeout())
+	renderErr := r.renderTemplates(renderCtx, secrets)
+	if interrupted := stepInterrupted(renderCtx, renderErr); interrupted != nil {
+		renderErr = interrupted
+	}
+	cancelRender()
+	if err := renderErr; err != nil {
 		finishSpan(err)
 		telemetry.SpanError(otelTemplateSpan, err)
 		otelTemplateSpan.End()
@@ -949,7 +969,9 @@ func (r *Reconciler) Run(ctx context.Context) (runErr error) {
 		if errors.Is(err, fileutil.ErrPostWriteVerification) &&
 			deployResult != nil && r.dockerClientFn != nil && !r.config.DryRun &&
 			len(r.config.PostSyncHooks.Value) > 0 {
-			r.runPostSyncHooksWithSpan(ctx, state.LastDeployedCommit, after, deployResult, localDeploy)
+			if hookErr := r.runPostSyncHooksWithSpan(ctx, state.LastDeployedCommit, after, deployResult, localDeploy); hookErr != nil {
+				err = errors.Join(err, hookErr)
+			}
 		}
 		r.sendThrottledFailureAlert(ctx, state, err.Error(), err)
 		return fmt.Errorf("deployment failed: %w", err)
@@ -992,7 +1014,9 @@ func (r *Reconciler) Run(ctx context.Context) (runErr error) {
 			logger.Warn().Msg("Skipping post-sync hooks: health-gate rollback reverted the full managed tree; hooks skipped as belt-and-suspenders while the deploy retries")
 			ui.Warning("Skipping post-sync hooks: rollback reverted the full managed tree")
 		} else if r.dockerClientFn != nil && !r.config.DryRun && len(r.config.PostSyncHooks.Value) > 0 {
-			r.runPostSyncHooksWithSpan(ctx, state.LastDeployedCommit, after, deployResult, localDeploy)
+			if hookErr := r.runPostSyncHooksWithSpan(ctx, state.LastDeployedCommit, after, deployResult, localDeploy); hookErr != nil {
+				return fmt.Errorf("health gate failed: %w", errors.Join(healthGateErr, hookErr))
+			}
 		}
 		return fmt.Errorf("health gate failed: %w", healthGateErr)
 	}
@@ -1004,8 +1028,15 @@ func (r *Reconciler) Run(ctx context.Context) (runErr error) {
 	// Hooks run BEFORE health verification (so it observes the post-hook
 	// container state) and before success is recorded (so a local verify failure
 	// retries them on the next reconcile).
+	// A hook pass that runs past PostSyncHookTimeout (or is cut off by the
+	// cycle's cancellation) fails the reconcile: success is not recorded,
+	// NeedsRedeploy stays set from Step 5, and the next reconcile retries the
+	// hooks (CAM-2283). Ordinary hook errors remain non-fatal.
 	if r.dockerClientFn != nil && !r.config.DryRun && len(r.config.PostSyncHooks.Value) > 0 {
-		r.runPostSyncHooksWithSpan(ctx, previousCommit, after, deployResult, localDeploy)
+		if hookErr := r.runPostSyncHooksWithSpan(ctx, previousCommit, after, deployResult, localDeploy); hookErr != nil {
+			r.sendThrottledFailureAlert(ctx, state, "post-sync hooks did not finish", hookErr)
+			return hookErr
+		}
 	}
 
 	// Post-deploy health verification (LOCAL deploys only). Gating success on
@@ -1301,20 +1332,40 @@ func (r *Reconciler) verifyPostDeploy(ctx context.Context, state *DeployState, c
 	return nil
 }
 
-// runPostSyncHooksWithSpan wraps executePostSyncHooks with OTel tracing.
-func (r *Reconciler) runPostSyncHooksWithSpan(ctx context.Context, previousCommit, currentCommit string, deployResult *DeployResult, local bool) {
+// runPostSyncHooksWithSpan wraps executePostSyncHooks with OTel tracing and
+// the PostSyncHookTimeout deadline (CAM-2283).
+//
+// An ordinary hook error (a restart or exec that failed while the deadline was
+// still live) stays non-fatal and returns nil. A pass whose context ended before
+// it finished — its own deadline or the cycle's cancellation — returns an error:
+// the hooks did not complete, so the caller must fail the reconcile rather than
+// record success over hooks that never ran.
+func (r *Reconciler) runPostSyncHooksWithSpan(ctx context.Context, previousCommit, currentCommit string, deployResult *DeployResult, local bool) error {
 	spanCtx, span := telemetry.Tracer("reconcile").Start(ctx, "reconcile.post_sync_hooks",
 		trace.WithAttributes(telemetry.IntAttr("hook_count", len(r.config.PostSyncHooks.Value))),
 	)
 	defer span.End()
 
-	matched, err := r.executePostSyncHooks(spanCtx, previousCommit, currentCommit, deployResult, local)
+	hookCtx, cancel := withStepTimeout(spanCtx, "post-sync hooks", r.postSyncHookTimeout())
+	defer cancel()
+	matched, err := r.executePostSyncHooks(hookCtx, previousCommit, currentCommit, deployResult, local)
 	span.SetAttributes(telemetry.IntAttr("hooks_matched", matched))
+	if interrupted := stepInterrupted(hookCtx, err); interrupted != nil {
+		telemetry.SpanError(span, interrupted)
+		logger := log.ComponentCtx(ctx, log.ComponentReconcile)
+		logger.Error().
+			Err(interrupted).
+			Int("hooks_matched", matched).
+			Msg("Post-sync hooks did not finish before their deadline; failing the reconcile")
+		ui.Error("Post-sync hooks did not finish: %v", interrupted)
+		return fmt.Errorf("post-sync hooks interrupted: %w", interrupted)
+	}
 	if err != nil {
 		telemetry.SpanError(span, err)
 	} else {
 		telemetry.SpanOK(span)
 	}
+	return nil
 }
 
 // executePostSyncHooks detects changed deploy paths and restarts matching
@@ -1441,6 +1492,12 @@ func (r *Reconciler) executePostSyncHooks(ctx context.Context, previousCommit, c
 		deployPath = r.config.LocalAppdataPath
 	}
 	settleDelay := resolveHookSettleDelay(r.config.HookSettleDelay, deployPath)
+	if budget, timeout := PostSyncHookDelayBudget(matched, settleDelay), r.postSyncHookTimeout(); budget >= timeout {
+		logger.Warn().
+			Dur("delay_budget", budget).
+			Dur("timeout", timeout).
+			Msg("Post-sync hook delays reach BOSUN_POST_SYNC_HOOK_TIMEOUT; this pass will time out and fail the reconcile")
+	}
 
 	ui.Info("Executing %d post-sync hook(s)...", len(matched))
 	if err := ExecutePostSyncHooks(ctx, client, matched, settleDelay); err != nil {
@@ -1625,7 +1682,8 @@ func (r *Reconciler) cleanupStaging() error {
 		return fmt.Errorf("refusing unsafe staging cleanup: %w", err)
 	}
 	ops := r.stagingOps.withDefaults()
-	if err := removeStagingTree(root, ops); err != nil {
+	// Secret-bearing staging cleanup must run to completion: no deadline.
+	if err := removeStagingTree(context.Background(), root, ops); err != nil {
 		cleanupErr := fmt.Errorf("failed to remove staging directory: %w", err)
 		ui.Warning("Failed to cleanup staging directory; securing retained tree: %v", err)
 		if _, securityErr := protectOrDeleteStaging(context.Background(), r.config.TargetName, root, ops, "cleanup_failure"); securityErr != nil {
@@ -2110,7 +2168,7 @@ func (r *Reconciler) renderTemplates(ctx context.Context, secrets map[string]any
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if err := removeStagingTree(stagingRoot, ops); err != nil {
+	if err := removeStagingTree(ctx, stagingRoot, ops); err != nil {
 		logger.Error().
 			Err(err).
 			Str(log.FieldPath, stagingRoot).

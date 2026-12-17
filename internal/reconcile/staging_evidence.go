@@ -370,7 +370,7 @@ func protectOrDeleteStaging(ctx context.Context, target, path string, ops stagin
 		return "retained", nil
 	} else {
 		hardenErr := err
-		if removeErr := removeStagingTree(root, ops); removeErr == nil {
+		if removeErr := removeStagingTree(context.Background(), root, ops); removeErr == nil {
 			logger.Error().
 				Err(hardenErr).
 				Str("target", stagingTargetLabel(target)).
@@ -396,11 +396,35 @@ func protectOrDeleteStaging(ctx context.Context, target, path string, ops stagin
 	}
 }
 
-func removeStagingTree(path string, ops stagingEvidenceOps) error {
+// removeStagingTree removes the staging root. ctx is checked before each
+// top-level entry is removed, so a render deadline
+// can stop a slow clear between entries (CAM-2283). A single blocked removal
+// call is not interruptible. Callers that remove secret-bearing evidence on a
+// failure path pass context.Background(): that removal must run to completion.
+func removeStagingTree(ctx context.Context, path string, ops stagingEvidenceOps) error {
 	root, err := safeStagingRoot(path)
 	if err != nil {
 		return err
 	}
+	// Remove a real directory's entries one at a time. A symlink or other
+	// non-directory root falls through to removeAll, which never follows it.
+	if info, statErr := ops.lstat(root); statErr == nil && info.IsDir() && info.Mode()&fs.ModeSymlink == 0 {
+		entries, readErr := os.ReadDir(root)
+		if readErr != nil && !errors.Is(readErr, fs.ErrNotExist) {
+			return fmt.Errorf("list staging root: %w", readErr)
+		}
+		for _, entry := range entries {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			if err := ops.removeAll(filepath.Join(root, entry.Name())); err != nil {
+				return err
+			}
+		}
+	}
+	// Once every entry is gone the root is removed regardless of ctx: an
+	// empty root left behind would serve no one, and the caller checks ctx
+	// right after.
 	if err := ops.removeAll(root); err != nil {
 		return err
 	}
