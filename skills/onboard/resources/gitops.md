@@ -198,6 +198,13 @@ reconcile (GH#319, bosun-5qx):
   falls back to a directory walk, symlink entries are archived but never
   followed. Local backup writes the explicitly enumerated paths with Go's
   `archive/tar`; remote backup shell-quotes those paths in the SSH `tar` command.
+- **Remote backup cancellation.** The remote `tar` runs under a small `sh`
+  wrapper that watches the SSH session's stdin. When a cancelled or timed-out
+  backup kills the local `ssh`, or the connection drops, sshd closes that stdin
+  and the wrapper terminates `tar` at once, so a stale `tar` is not still
+  running at the next reconcile. The backup `ssh` also sets
+  `ServerAliveInterval=15` and `ServerAliveCountMax=3`, so a link that dies
+  without closing is noticed in about 45 seconds.
 - **Self-exclusion.** Bosun is itself a deploy target, and `BackupDir`
   (default `/app/backups` → host `/mnt/appdata/bosun/backups`) lives *inside* a
   backed-up path. The local Go archive writer resolves that destination and
