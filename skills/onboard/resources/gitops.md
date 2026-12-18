@@ -433,6 +433,12 @@ path fails closed with the path and the ownership/permission fix. Windows keeps
 its existing `LockFileEx` and inherited ACL behavior, so operators must enforce
 trusted reparse-point and ACL configuration there.
 
+The lock file must be on a local filesystem. After taking the lock, bosun opens
+a second descriptor on the file and tries to lock it again; if that succeeds
+(as on some network and FUSE filesystems, such as Unraid's shfs `/mnt/user`),
+the reconcile fails with `filesystem does not enforce file locks` and names the
+lock path. Releasing the lock never deletes the lock file.
+
 Only one reconciliation runs at a time. Triggers that arrive during a run increment a pending counter, retain every distinct source, and make `force` sticky for that batch. After the current run completes, bosun atomically drains the batch into one follow-up reconciliation. Triggers arriving during that follow-up form another batch, so the cycle-boundary reset cannot erase them.
 
 ### Multi-Target Reconciliation

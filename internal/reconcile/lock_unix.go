@@ -14,6 +14,10 @@ import (
 	"github.com/cameronsjo/bosun/internal/fileutil"
 )
 
+// flockFn is syscall.Flock, replaceable in tests to simulate a filesystem on
+// which flock(2) is a no-op.
+var flockFn = syscall.Flock
+
 // acquireLock acquires an exclusive lock to prevent concurrent runs.
 // On Unix systems, this uses flock(2) for file locking.
 //
@@ -65,13 +69,60 @@ func (r *Reconciler) acquireLock() error {
 	}
 
 	// Try non-blocking exclusive lock.
-	if err := syscall.Flock(int(fd.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+	if err := flockFn(int(fd.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
 		_ = fd.Close()
 		return fmt.Errorf("lock already held: %w", err)
 	}
 
+	if err := verifyLockEnforced(parent, name, fd, r.lockFile); err != nil {
+		_ = flockFn(int(fd.Fd()), syscall.LOCK_UN)
+		_ = fd.Close()
+		return err
+	}
+
 	r.lockFd = fd
 	return nil
+}
+
+// verifyLockEnforced self-tests the lock just taken on held. flock(2) locks
+// belong to the open file description, so a second open of the same file in
+// this process must be refused LOCK_EX with EWOULDBLOCK. A second lock that
+// succeeds means the filesystem ignores flock and the lock protects nothing.
+// Any other probe error fails closed.
+//
+// Limitation: this catches a filesystem that ignores flock, not one that
+// enforces it only on this host (an NFS mount with local_lock=flock, say).
+// Two hosts sharing such a lock file still both acquire it, which is why the
+// lock file must be on a local filesystem.
+func verifyLockEnforced(parent *os.Root, name string, held *os.File, path string) error {
+	probe, err := parent.OpenFile(name, os.O_RDWR, lockFileMode)
+	if err != nil {
+		return lockProbeError(path, fmt.Errorf("open second descriptor: %w", err))
+	}
+	defer func() { _ = probe.Close() }()
+
+	heldInfo, err := held.Stat()
+	if err != nil {
+		return lockProbeError(path, fmt.Errorf("stat held descriptor: %w", err))
+	}
+	probeInfo, err := probe.Stat()
+	if err != nil {
+		return lockProbeError(path, fmt.Errorf("stat second descriptor: %w", err))
+	}
+	if !os.SameFile(heldInfo, probeInfo) {
+		return fmt.Errorf("refusing reconcile lock %q: lock path identity changed during the lock self-test; restore a regular file owned by uid %d and chmod %#o", path, os.Geteuid(), lockFileMode)
+	}
+
+	err = flockFn(int(probe.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
+	switch {
+	case err == nil:
+		_ = flockFn(int(probe.Fd()), syscall.LOCK_UN)
+		return lockNotEnforcedError(path)
+	case errors.Is(err, syscall.EWOULDBLOCK):
+		return nil
+	default:
+		return lockProbeError(path, fmt.Errorf("second exclusive lock: %w", err))
+	}
 }
 
 // Validate identity before the owner/type check can repair file permissions.
@@ -244,9 +295,15 @@ func unixFileOwner(info os.FileInfo) (uint32, bool) {
 }
 
 // releaseLock releases the lock file.
+//
+// The lock file is deliberately left in place. Removing a flock file races
+// another process: one that opened the path just before the unlink locks the
+// orphaned inode, while a third process creates and locks a fresh file at the
+// same path, and both believe they hold the lock. An empty 0600 file in the
+// daemon's own directory costs nothing.
 func (r *Reconciler) releaseLock() {
 	if r.lockFd != nil {
-		_ = syscall.Flock(int(r.lockFd.Fd()), syscall.LOCK_UN)
+		_ = flockFn(int(r.lockFd.Fd()), syscall.LOCK_UN)
 		_ = r.lockFd.Close()
 		r.lockFd = nil
 	}
