@@ -818,7 +818,8 @@ Deploy targets are **auto-discovered** from the staging directory after template
 
 - `appdata/` children are expanded one level (per-service granularity)
 - `compose/` is handled specially (per-file isolated `docker compose up` with per-file rollback)
-- All other top-level entries are synced as-is
+- All other top-level directories are synced as-is
+- Loose files at the top level of the infra directory are **not deployed** (each is named in a warning): a top-level target lands directly in the appdata root, so a file there would overwrite a same-named host file and never match hook globs like `appdata/**`. Put deployable files under `appdata/<service>/` or `compose/`; list a loose file in `deploy_sync_exclude` to silence its warning
 
 Use `deploy_sync_paths` (allowlist) and `deploy_sync_exclude` (blocklist) in `bosun.yaml` or via `BOSUN_DEPLOY_SYNC_PATHS`/`BOSUN_DEPLOY_SYNC_EXCLUDE` env vars to filter which targets are deployed. Exclude wins over include. The daemon and one-shot `bosun reconcile` read these, `BOSUN_CRITICAL_CONTAINERS`, and `BOSUN_DRIFT_IGNORE` with the same parser. A value that is set but is not a JSON array is handled differently: the daemon logs a warning and ignores it, while `bosun reconcile` refuses to run, so a manual run never deploys without a blocklist you meant to set.
 

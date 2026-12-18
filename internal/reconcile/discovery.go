@@ -1,10 +1,14 @@
 package reconcile
 
 import (
+	"context"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
+
+	"github.com/cameronsjo/bosun/internal/log"
 )
 
 // DeployTarget represents a discovered directory or file in the staging area
@@ -32,7 +36,12 @@ type DeployTarget struct {
 //	  compose/         -> DeployTarget{RelPath: "compose", IsDir: true}
 //
 // For the "appdata" directory, targets are expanded one level deeper to get
-// per-service directories/files. All other top-level entries are returned as-is.
+// per-service directories/files. All other top-level directories are returned
+// as-is. Loose top-level files are never returned (CAM-2248): a top-level
+// target's path on the host is its bare name, so a file there would land
+// directly in the appdata root, overwriting any same-named file, and hook
+// globs such as appdata/** would never match it. Use
+// discoverDeployTargetsReport to learn which loose files were skipped.
 //
 // When syncPaths is non-empty, only targets matching at least one pattern are included.
 // When excludePaths is non-empty, targets matching any pattern are excluded.
@@ -40,9 +49,18 @@ type DeployTarget struct {
 //
 // Results are sorted by RelPath for deterministic deploy order.
 func discoverDeployTargets(stagingSubDir string, syncPaths, excludePaths []string) ([]DeployTarget, error) {
+	targets, _, err := discoverDeployTargetsReport(stagingSubDir, syncPaths, excludePaths)
+	return targets, err
+}
+
+// discoverDeployTargetsReport is discoverDeployTargets that also returns the
+// loose top-level files it skipped, sorted by name. A loose file is reported
+// only when the sync filters would otherwise have deployed it, so a file the
+// operator already excluded (or left out of an allowlist) produces no warning.
+func discoverDeployTargetsReport(stagingSubDir string, syncPaths, excludePaths []string) ([]DeployTarget, []string, error) {
 	entries, err := os.ReadDir(stagingSubDir)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
 	var targets []DeployTarget
@@ -54,7 +72,7 @@ func discoverDeployTargets(stagingSubDir string, syncPaths, excludePaths []strin
 			// Expand appdata one level to get per-service targets.
 			appdataTargets, err := expandAppdata(filepath.Join(stagingSubDir, "appdata"))
 			if err != nil {
-				return nil, err
+				return nil, nil, err
 			}
 			targets = append(targets, appdataTargets...)
 			continue
@@ -77,11 +95,45 @@ func discoverDeployTargets(stagingSubDir string, syncPaths, excludePaths []strin
 		targets = filterExclude(targets, excludePaths)
 	}
 
+	// Split loose top-level files out after filtering, so only files that
+	// would actually have been deployed are reported.
+	var loose []string
+	kept := targets[:0]
+	for _, t := range targets {
+		if !t.IsDir && !strings.Contains(t.RelPath, "/") {
+			loose = append(loose, t.RelPath)
+			continue
+		}
+		kept = append(kept, t)
+	}
+	if len(kept) == 0 {
+		kept = nil
+	}
+	targets = kept
+
 	sort.Slice(targets, func(i, j int) bool {
 		return targets[i].RelPath < targets[j].RelPath
 	})
+	sort.Strings(loose)
 
-	return targets, nil
+	return targets, loose, nil
+}
+
+// warnLooseTopLevelFiles logs one warning per loose top-level file that
+// discovery skipped, naming the file and where deployable files belong.
+func warnLooseTopLevelFiles(ctx context.Context, stagingSubDir string, loose []string) {
+	if len(loose) == 0 {
+		return
+	}
+	logger := log.ComponentCtx(ctx, log.ComponentReconcile)
+	for _, name := range loose {
+		logger.Warn().
+			Str(log.FieldPath, filepath.Join(stagingSubDir, name)).
+			Str("file", name).
+			Msgf("Skipping loose top-level file %q in the infra directory: it is not deployed. "+
+				"Deployable files belong under appdata/<service>/ (synced to the appdata root) or compose/; "+
+				"move it there, or add it to deploy_sync_exclude to silence this warning", name)
+	}
 }
 
 // expandAppdata reads the appdata directory and returns a DeployTarget for each child.
