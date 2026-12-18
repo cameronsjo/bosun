@@ -26,7 +26,7 @@ func TestAPIStatusEndpoint(t *testing.T) {
 	cfg.ReconcileConfig.RepoURL = "https://github.com/test/repo"
 	cfg.ReconcileConfig.DryRun = true
 
-	d, err := New(cfg)
+	d, err := newDaemonForTest(t, cfg)
 	if err != nil {
 		t.Fatalf("Failed to create daemon: %v", err)
 	}
@@ -72,7 +72,7 @@ func TestAPIStatusMethodNotAllowed(t *testing.T) {
 	cfg.ReconcileConfig.RepoURL = "https://github.com/test/repo"
 	cfg.ReconcileConfig.DryRun = true
 
-	d, err := New(cfg)
+	d, err := newDaemonForTest(t, cfg)
 	if err != nil {
 		t.Fatalf("Failed to create daemon: %v", err)
 	}
@@ -98,7 +98,7 @@ func TestAPITriggerEndpoint(t *testing.T) {
 	cfg.ReconcileConfig.RepoURL = "https://github.com/test/repo"
 	cfg.ReconcileConfig.DryRun = true
 
-	d, err := New(cfg)
+	d, err := newDaemonForTest(t, cfg)
 	if err != nil {
 		t.Fatalf("Failed to create daemon: %v", err)
 	}
@@ -136,7 +136,7 @@ func TestAPITriggerMethodNotAllowed(t *testing.T) {
 	cfg.ReconcileConfig.RepoURL = "https://github.com/test/repo"
 	cfg.ReconcileConfig.DryRun = true
 
-	d, err := New(cfg)
+	d, err := newDaemonForTest(t, cfg)
 	if err != nil {
 		t.Fatalf("Failed to create daemon: %v", err)
 	}
@@ -162,7 +162,7 @@ func TestAPIContainerLogsInvalidLines(t *testing.T) {
 	cfg.ReconcileConfig.RepoURL = "https://github.com/test/repo"
 	cfg.ReconcileConfig.DryRun = true
 
-	d, err := New(cfg)
+	d, err := newDaemonForTest(t, cfg)
 	if err != nil {
 		t.Fatalf("Failed to create daemon: %v", err)
 	}
@@ -192,7 +192,7 @@ func TestAPIContainerRestartMethodNotAllowed(t *testing.T) {
 	cfg.ReconcileConfig.RepoURL = "https://github.com/test/repo"
 	cfg.ReconcileConfig.DryRun = true
 
-	d, err := New(cfg)
+	d, err := newDaemonForTest(t, cfg)
 	if err != nil {
 		t.Fatalf("Failed to create daemon: %v", err)
 	}
@@ -218,7 +218,7 @@ func TestAPIContainerUnknownAction(t *testing.T) {
 	cfg.ReconcileConfig.RepoURL = "https://github.com/test/repo"
 	cfg.ReconcileConfig.DryRun = true
 
-	d, err := New(cfg)
+	d, err := newDaemonForTest(t, cfg)
 	if err != nil {
 		t.Fatalf("Failed to create daemon: %v", err)
 	}
@@ -312,7 +312,7 @@ func TestAPIDrift(t *testing.T) {
 			ReconcileConfig: &reconcile.Config{StateFile: stateFile},
 		}
 
-		d, err := New(cfg)
+		d, err := newDaemonForTest(t, cfg)
 		require.NoError(t, err)
 
 		mux := http.NewServeMux()
@@ -351,7 +351,7 @@ func TestAPIDrift(t *testing.T) {
 			ReconcileConfig: &reconcile.Config{StateFile: stateFile},
 		}
 
-		d, err := New(cfg)
+		d, err := newDaemonForTest(t, cfg)
 		require.NoError(t, err)
 
 		mux := http.NewServeMux()
@@ -379,7 +379,7 @@ func TestAPIDrift(t *testing.T) {
 			ReconcileConfig: &reconcile.Config{StateFile: stateFile},
 		}
 
-		d, err := New(cfg)
+		d, err := newDaemonForTest(t, cfg)
 		require.NoError(t, err)
 
 		mux := http.NewServeMux()

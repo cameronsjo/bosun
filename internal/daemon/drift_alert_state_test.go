@@ -34,7 +34,7 @@ func newDriftDaemonNoAlerter(t *testing.T) *Daemon {
 	cfg.ReconcileConfig.StateFile = filepath.Join(tmpDir, "state.json")
 	cfg.SocketPath = filepath.Join(tmpDir, "test.sock")
 
-	d, err := New(cfg)
+	d, err := newDaemonForTest(t, cfg)
 	require.NoError(t, err)
 	require.Nil(t, d.alerter, "this helper must build a daemon without an alert manager")
 	return d

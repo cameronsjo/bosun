@@ -70,7 +70,7 @@ func TestDaemonRunDriftCheck_UpdatesStateFile(t *testing.T) {
 	cfg.ReconcileConfig.StateFile = stateFile
 	cfg.ReconcileConfig.ProjectName = "myapp"
 
-	d, err := New(cfg)
+	d, err := newDaemonForTest(t, cfg)
 	if err != nil {
 		t.Fatalf("Failed to create daemon: %v", err)
 	}
@@ -106,7 +106,7 @@ func TestDaemonRunDriftCheck_NoStateFile(t *testing.T) {
 	cfg.ReconcileConfig.StateFile = "" // No state file
 	cfg.ReconcileConfig.ProjectName = "myapp"
 
-	d, err := New(cfg)
+	d, err := newDaemonForTest(t, cfg)
 	if err != nil {
 		t.Fatalf("Failed to create daemon: %v", err)
 	}

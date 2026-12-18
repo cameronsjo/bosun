@@ -2016,7 +2016,7 @@ func newConcurrencyDaemon(t *testing.T) *Daemon {
 	cfg.ReconcileConfig.StateFile = filepath.Join(tmpDir, "state.json")
 	cfg.SocketPath = filepath.Join(tmpDir, "test.sock")
 
-	d, err := New(cfg)
+	d, err := newDaemonForTest(t, cfg)
 	require.NoError(t, err)
 	return d
 }
@@ -2623,7 +2623,7 @@ func newAlertDaemon(t *testing.T, provider *testAlertProvider) *Daemon {
 	cfg.ReconcileConfig.StateFile = filepath.Join(tmpDir, "state.json")
 	cfg.SocketPath = filepath.Join(tmpDir, "test.sock")
 
-	d, err := New(cfg)
+	d, err := newDaemonForTest(t, cfg)
 	require.NoError(t, err)
 	return d
 }

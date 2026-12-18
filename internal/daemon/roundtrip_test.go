@@ -133,7 +133,7 @@ func TestTCPClient_Health(t *testing.T) {
 	cfg.ReconcileConfig.LockFile = privateLockPath(t, tmpDir, "test.lock")
 	cfg.ReconcileConfig.StateFile = filepath.Join(tmpDir, "state.json")
 
-	d, err := New(cfg)
+	d, err := newDaemonForTest(t, cfg)
 	require.NoError(t, err)
 	d.dockerClientOverride = docker.NewClientWithAPI(&dockertest.MockDockerAPI{})
 
@@ -188,7 +188,7 @@ func TestTCPClient_WrongToken(t *testing.T) {
 	cfg.ReconcileConfig.LockFile = privateLockPath(t, tmpDir, "test.lock")
 	cfg.ReconcileConfig.StateFile = filepath.Join(tmpDir, "state.json")
 
-	d, err := New(cfg)
+	d, err := newDaemonForTest(t, cfg)
 	require.NoError(t, err)
 	d.dockerClientOverride = docker.NewClientWithAPI(&dockertest.MockDockerAPI{})
 

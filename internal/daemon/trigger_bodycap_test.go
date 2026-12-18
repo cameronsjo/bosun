@@ -72,7 +72,7 @@ func TestTriggerBodyCapPerSite(t *testing.T) {
 		}
 		cfg.ReconcileConfig.RepoURL = "https://github.com/test/repo"
 		cfg.ReconcileConfig.DryRun = true
-		d, err := New(cfg)
+		d, err := newDaemonForTest(t, cfg)
 		require.NoError(t, err)
 
 		mux := http.NewServeMux()
