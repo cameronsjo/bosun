@@ -68,7 +68,7 @@ func allServersDaemon(t *testing.T, tcpAddr, httpAddr string) *Daemon {
 	cfg.ReconcileConfig.LockFile = privateLockPath(t, tmpDir, "test.lock")
 	cfg.ReconcileConfig.StateFile = filepath.Join(tmpDir, "state.json")
 
-	d, err := New(cfg)
+	d, err := newDaemonForTest(t, cfg)
 	require.NoError(t, err)
 	require.NotNil(t, d.httpServer)
 	require.NotNil(t, d.tcpServer)

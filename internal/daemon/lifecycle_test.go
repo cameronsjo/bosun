@@ -57,7 +57,7 @@ func startDaemonSocket(t *testing.T) (*Daemon, string) {
 	cfg.ReconcileConfig.LockFile = privateLockPath(t, tmpDir, "test.lock")
 	cfg.ReconcileConfig.StateFile = filepath.Join(tmpDir, "state.json")
 
-	d, err := New(cfg)
+	d, err := newDaemonForTest(t, cfg)
 	require.NoError(t, err)
 
 	// Inject mock Docker client so health checks report docker as healthy.
@@ -179,7 +179,7 @@ func TestTCPLifecycle_StartAcceptShutdown(t *testing.T) {
 	cfg.ReconcileConfig.LockFile = privateLockPath(t, tmpDir, "test.lock")
 	cfg.ReconcileConfig.StateFile = filepath.Join(tmpDir, "state.json")
 
-	d, err := New(cfg)
+	d, err := newDaemonForTest(t, cfg)
 	require.NoError(t, err)
 
 	// Inject mock Docker client so health checks report docker as healthy.
@@ -247,7 +247,7 @@ func TestTCPLifecycle_AuthRequired(t *testing.T) {
 	cfg.ReconcileConfig.LockFile = privateLockPath(t, tmpDir, "test.lock")
 	cfg.ReconcileConfig.StateFile = filepath.Join(tmpDir, "state.json")
 
-	d, err := New(cfg)
+	d, err := newDaemonForTest(t, cfg)
 	require.NoError(t, err)
 
 	// Pre-bind listener.
@@ -330,7 +330,7 @@ func TestDaemonRun_InvalidTargetLayoutFailsBeforeStartup(t *testing.T) {
 	cfg.DriftInterval = 0
 	cfg.InitialDelay = 24 * time.Hour
 
-	d, err := New(cfg)
+	d, err := newDaemonForTest(t, cfg)
 	require.NoError(t, err)
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -421,7 +421,7 @@ func TestDaemonRun_UnwritableStateDirFailsBeforeStartup(t *testing.T) {
 	cfg.ReconcileConfig.DryRun = true
 	cfg.ReconcileConfig.StateFile = filepath.Join(stateDir, "deploy-state.json")
 
-	d, err := New(cfg)
+	d, err := newDaemonForTest(t, cfg)
 	require.NoError(t, err)
 	err = d.Run(context.Background())
 	require.Error(t, err)
@@ -460,7 +460,7 @@ func TestDaemonRun_PreparesNestedStateFileForNamedTarget(t *testing.T) {
 		StateFile: nestedStateFile,
 	}}
 
-	d, err := New(cfg)
+	d, err := newDaemonForTest(t, cfg)
 	require.NoError(t, err)
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
@@ -501,7 +501,7 @@ func TestDaemonRun_CancelledContext(t *testing.T) {
 	cfg.ReconcileConfig.LockFile = privateLockPath(t, tmpDir, "test.lock")
 	cfg.ReconcileConfig.StateFile = filepath.Join(tmpDir, "state.json")
 
-	d, err := New(cfg)
+	d, err := newDaemonForTest(t, cfg)
 	require.NoError(t, err)
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -550,7 +550,7 @@ func TestDaemonRun_InitialReconcileFailure_StaysNotReady(t *testing.T) {
 	cfg.ReconcileConfig.LockFile = privateLockPath(t, tmpDir, "test.lock")
 	cfg.ReconcileConfig.StateFile = filepath.Join(tmpDir, "state.json")
 
-	d, err := New(cfg)
+	d, err := newDaemonForTest(t, cfg)
 	require.NoError(t, err)
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -621,7 +621,7 @@ func TestDaemonRun_LaterReconcileSucceeds_BecomesReady(t *testing.T) {
 	cfg.ReconcileConfig.StateFile = filepath.Join(tmpDir, "state.json")
 	require.NoError(t, os.MkdirAll(cfg.ReconcileConfig.LocalAppdataPath, 0755))
 
-	d, err := New(cfg)
+	d, err := newDaemonForTest(t, cfg)
 	require.NoError(t, err)
 
 	ctx, cancel := context.WithCancel(context.Background())

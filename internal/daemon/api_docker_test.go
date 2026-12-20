@@ -37,7 +37,7 @@ func newDockerDaemon(t *testing.T, mockAPI *dockertest.MockDockerAPI) *Daemon {
 	cfg.ReconcileConfig.LockFile = privateLockPath(t, tmpDir, "test.lock")
 	cfg.ReconcileConfig.StateFile = filepath.Join(tmpDir, "state.json")
 
-	d, err := New(cfg)
+	d, err := newDaemonForTest(t, cfg)
 	require.NoError(t, err)
 
 	// Inject mock Docker client via override.
