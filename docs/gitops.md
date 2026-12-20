@@ -910,6 +910,17 @@ root or another uid needs its own `0700` directory at `/run/bosun`, such as
 `tmpfs: ["/run/bosun:mode=0700,size=1m"]`; see
 [Security § Filesystem Confinement](security.md#filesystem-confinement) for the full rule.
 
+The lock file must be on a local filesystem. On some network and FUSE
+filesystems, Unraid's shfs user shares (`/mnt/user`) among them, `flock`
+reports success without locking anything, so two daemons could both hold the
+lock. Every time bosun takes the lock it self-tests it: it opens a second
+descriptor on the same file and tries to lock it again. If that second lock
+succeeds, the reconcile fails with `filesystem does not enforce file locks`,
+naming the lock path. Move the lock file to a local filesystem such as
+`/var/run` or `/tmp`. The self-test cannot detect a filesystem that enforces
+locks only on the local host (for example NFS with `local_lock=flock`), so never
+share one lock file between hosts.
+
 ### Unix Implementation
 
 Uses `flock(2)` system call with `LOCK_EX | LOCK_NB` for non-blocking exclusive lock.
@@ -927,6 +938,9 @@ Uses `LockFileEx` with `LOCKFILE_EXCLUSIVE_LOCK | LOCKFILE_FAIL_IMMEDIATELY`.
 - If lock is held by another process, the reconciliation is skipped gracefully
 - Lock is released on normal completion, error, or process termination
 - Stale locks (from crashed processes) are automatically cleaned up by the OS
+- The lock file is never deleted on release: removing a locked file races
+  another process that has already opened the old path, so two processes could
+  each lock a different file at the same path
 
 ## Backup System
 
