@@ -6,7 +6,6 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
-	"strings"
 
 	"github.com/cameronsjo/bosun/internal/log"
 )
@@ -100,7 +99,9 @@ func discoverDeployTargetsReport(stagingSubDir string, syncPaths, excludePaths [
 	var loose []string
 	kept := targets[:0]
 	for _, t := range targets {
-		if !t.IsDir && !strings.Contains(t.RelPath, "/") {
+		// filepath.Dir, not a "/" check: expandAppdata builds RelPath with
+		// filepath.Join, which uses a backslash on Windows.
+		if !t.IsDir && filepath.Dir(t.RelPath) == "." {
 			loose = append(loose, t.RelPath)
 			continue
 		}
@@ -130,9 +131,9 @@ func warnLooseTopLevelFiles(ctx context.Context, stagingSubDir string, loose []s
 		logger.Warn().
 			Str(log.FieldPath, filepath.Join(stagingSubDir, name)).
 			Str("file", name).
-			Msgf("Skipping loose top-level file %q in the infra directory: it is not deployed. "+
-				"Deployable files belong under appdata/<service>/ (synced to the appdata root) or compose/; "+
-				"move it there, or add it to deploy_sync_exclude to silence this warning", name)
+			Msg("Skipping loose top-level file in the infra directory: it is not deployed. " +
+				"Deployable files belong under appdata/<service>/ (synced to the appdata root) or compose/; " +
+				"move it there, or add it to deploy_sync_exclude to silence this warning")
 	}
 }
 

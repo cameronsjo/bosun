@@ -266,7 +266,7 @@ func TestWarnLooseTopLevelFiles(t *testing.T) {
 		require.Len(t, lines, 2, "one warning per skipped file")
 		for i, name := range []string{"alpha.env", "zeta.conf"} {
 			assert.Contains(t, lines[i], `"level":"warn"`)
-			assert.Contains(t, lines[i], name)
+			assert.Contains(t, lines[i], `"file":"`+name+`"`, "the file field names the skipped file")
 			assert.Contains(t, lines[i], "not deployed")
 			assert.Contains(t, lines[i], "appdata/<service>/")
 			assert.Contains(t, lines[i], "compose/")
