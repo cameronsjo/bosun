@@ -2531,10 +2531,11 @@ func (r *Reconciler) deployLocal(ctx context.Context, prevManaged []string) (*De
 		return nil, fmt.Errorf("validate prior managed transition artifacts: %w", err)
 	}
 
-	targets, err := discoverDeployTargets(stagingSubDir, r.config.DeploySyncPaths.Value, r.config.DeploySyncExclude.Value)
+	targets, loose, err := discoverDeployTargetsReport(stagingSubDir, r.config.DeploySyncPaths.Value, r.config.DeploySyncExclude.Value)
 	if err != nil {
 		return nil, fmt.Errorf("discover deploy targets: %w", err)
 	}
+	warnLooseTopLevelFiles(ctx, stagingSubDir, loose)
 
 	// Invariants run against writtenRel BEFORE PrefixLatest renames the paths.
 	captureSourceType := func(src string) (fs.FileMode, error) {
@@ -2766,10 +2767,11 @@ func (r *Reconciler) deployRemote(ctx context.Context, secrets map[string]any) (
 	stagingSubDir := filepath.Join(r.config.StagingDir, r.config.InfraSubDir)
 	appdata := r.config.RemoteAppdataPath
 
-	targets, err := discoverDeployTargets(stagingSubDir, r.config.DeploySyncPaths.Value, r.config.DeploySyncExclude.Value)
+	targets, loose, err := discoverDeployTargetsReport(stagingSubDir, r.config.DeploySyncPaths.Value, r.config.DeploySyncExclude.Value)
 	if err != nil {
 		return nil, fmt.Errorf("discover deploy targets: %w", err)
 	}
+	warnLooseTopLevelFiles(ctx, stagingSubDir, loose)
 
 	result := &DeployResult{}
 

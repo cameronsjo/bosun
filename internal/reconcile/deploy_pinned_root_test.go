@@ -92,7 +92,11 @@ func TestDeployLocal_SingleFileTargetMakesNoUnpinnedDestinationMutation(t *testi
 	// A source the copy refuses before it touches the destination: a regular
 	// file that cannot be opened. A symlink no longer serves, because the copy
 	// skips a symlinked source as a benign no-op (cameronsjo/bosun#802).
-	source := filepath.Join(stagingRoot, "service.yml")
+	// The file sits under appdata/, not at the staging top level: discovery
+	// skips loose top-level files (CAM-2248), and an appdata/ file reaches the
+	// same single-file branch with the same target path.
+	require.NoError(t, os.MkdirAll(filepath.Join(stagingRoot, "appdata"), 0o755))
+	source := filepath.Join(stagingRoot, "appdata", "service.yml")
 	require.NoError(t, os.WriteFile(source, []byte("services: {}\n"), 0o644))
 	require.NoError(t, os.Chmod(source, 0o000))
 	t.Cleanup(func() { _ = os.Chmod(source, 0o644) })
