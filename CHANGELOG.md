@@ -40,6 +40,14 @@ through an independent trusted channel before installing the entries. ssh-keysca
 does not authenticate a host. Deploys without a Bosun trust file still use strict
 OpenSSH default stores; container-only pins must be persisted.
 
+## [0.50.12](https://github.com/cameronsjo/bosun/compare/v0.50.11...v0.50.12) (2026-12-20)
+
+
+### Bug Fixes
+
+* **reconcile:** classify loose files by directory, not by a slash check ([1a2a5fa](https://github.com/cameronsjo/bosun/commit/1a2a5fa6bda0ca07a7fb95edd6caade5db4f87c7))
+* **reconcile:** skip loose top-level files in deploy discovery ([16d909b](https://github.com/cameronsjo/bosun/commit/16d909b0774b7ea56755fd5888659ff8d736c8f5))
+
 ## [0.50.11](https://github.com/cameronsjo/bosun/compare/v0.50.10...v0.50.11) (2026-12-20)
 
 
