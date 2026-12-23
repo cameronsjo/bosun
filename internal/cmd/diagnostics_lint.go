@@ -210,10 +210,9 @@ func newLintScope(cfg *config.Config, target string, serviceFiles []string) lint
 		names, err := renderedServiceNames(cfg, file)
 		if err != nil {
 			ui.Warning("Cannot render %s, so findings for all services are reported: %v", filepath.Base(file), err)
-			return scope
+			return lintScope{}
 		}
-		scope.serviceNames = append(scope.serviceNames, names[:0]...)
-		scope.serviceNames = append(scope.serviceNames, target)
+		scope.serviceNames = append(scope.serviceNames, names...)
 	}
 	return scope
 }
