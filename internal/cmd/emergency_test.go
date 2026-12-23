@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -531,6 +532,44 @@ func TestExtractTarGzFrom(t *testing.T) {
 		assert.Contains(t, err.Error(), "invalid file path")
 	})
 
+	t.Run("refuses to write through a symlink already in the destination", func(t *testing.T) {
+		if runtime.GOOS == "windows" {
+			t.Skip("requires Windows symlink capability")
+		}
+		outside := t.TempDir()
+		for _, name := range []string{"link/x.txt", "/link/deep/x.txt"} {
+			tarPath := createTarGz(t, map[string]string{name: "payload"})
+			destDir := t.TempDir()
+			require.NoError(t, os.Symlink(outside, filepath.Join(destDir, "link")))
+
+			require.Error(t, extractTestTarGz(t, tarPath, destDir))
+		}
+		entries, err := os.ReadDir(outside)
+		require.NoError(t, err)
+		assert.Empty(t, entries)
+	})
+
+	t.Run("strips the leading slash of an absolute name", func(t *testing.T) {
+		tarPath := createTarGz(t, map[string]string{"/etc/x.txt": "payload"})
+		destDir := t.TempDir()
+
+		require.NoError(t, extractTestTarGz(t, tarPath, destDir))
+
+		content, err := os.ReadFile(filepath.Join(destDir, "etc", "x.txt"))
+		require.NoError(t, err)
+		assert.Equal(t, "payload", string(content))
+	})
+
+	t.Run("rejects a name that is only a separator", func(t *testing.T) {
+		tarPath := createTarGz(t, map[string]string{"//": ""})
+		require.ErrorContains(t, extractTestTarGz(t, tarPath, t.TempDir()), "path traversal")
+	})
+
+	t.Run("fails when the destination is missing", func(t *testing.T) {
+		tarPath := createTarGz(t, map[string]string{"a.txt": "a"})
+		require.ErrorIs(t, extractTestTarGz(t, tarPath, filepath.Join(t.TempDir(), "missing")), os.ErrNotExist)
+	})
+
 	t.Run("rejects a stream that is not gzip", func(t *testing.T) {
 		err := extractTarGzFrom(strings.NewReader("not gzip"), t.TempDir())
 		assert.Error(t, err)
@@ -670,6 +709,51 @@ func TestDoRestore_RestoresListedBackup(t *testing.T) {
 	content, readErr := os.ReadFile(f.restoredFile())
 	require.NoError(t, readErr)
 	assert.Equal(t, "restored", string(content))
+}
+
+// TestDoRestore_RefusesSymlinkedServiceDir covers #669: a directory below
+// appdata swapped for a symlink must not redirect the host-root restore.
+func TestDoRestore_RefusesSymlinkedServiceDir(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("requires Windows symlink capability")
+	}
+	f := newRestoreFixture(t)
+	writeTestTarGz(t, filepath.Join(f.backupDir, "backup-20240101-000000", "configs.tar.gz"), map[string]string{"configs/x.yml": "restored"})
+	require.NoError(t, os.Symlink(f.outside, filepath.Join(f.appdata, "configs")))
+
+	err := doRestore(context.Background(), f.backupDir, "backup-20240101-000000")
+
+	require.ErrorContains(t, err, "failed to deploy restored configs")
+	assert.NoFileExists(t, filepath.Join(f.outside, "x.yml"))
+}
+
+// TestDoRestore_SymlinkedAppdataRoot keeps an operator's symlinked appdata path
+// working: only links below it are untrusted.
+func TestDoRestore_SymlinkedAppdataRoot(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("requires Windows symlink capability")
+	}
+	f := newRestoreFixture(t)
+	writeTestTarGz(t, filepath.Join(f.backupDir, "backup-20240101-000000", "configs.tar.gz"), map[string]string{"configs/x.yml": "restored"})
+	link := filepath.Join(filepath.Dir(f.appdata), "appdata-link")
+	require.NoError(t, os.Symlink(f.appdata, link))
+	t.Setenv("LOCAL_APPDATA", link)
+
+	require.NoError(t, doRestore(context.Background(), f.backupDir, "backup-20240101-000000"))
+
+	content, err := os.ReadFile(f.restoredFile())
+	require.NoError(t, err)
+	assert.Equal(t, "restored", string(content))
+}
+
+func TestDeployRestoredConfigs_UnresolvableTarget(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("requires Windows symlink capability")
+	}
+	loop := filepath.Join(t.TempDir(), "loop")
+	require.NoError(t, os.Symlink(loop, loop))
+
+	require.Error(t, deployRestoredConfigs(context.Background(), t.TempDir(), loop))
 }
 
 // TestDoRestore_LookupUnchanged pins restore's own lookup: tightening the
