@@ -17,7 +17,7 @@
 
 Key tokens (light/dark auto): `--color-bg-primary/-secondary/-tertiary`, `--color-text-primary/-secondary/-muted`, `--color-border/-border-subtle`, `--color-brass/-brass-light/-brass-dark`, `--color-navy`, `--color-ocean`, `--color-healthy/-warning/-danger/-info` (+ `-bg` tints), `--font-display` (Playfair Display — H1s only), `--font-body` (IBM Plex Sans), `--font-mono` (IBM Plex Mono — technical text, uppercase tracked eyebrows). Brass is the one accent; status colors are state, never decoration.
 
-**Where the truth lives.** Read `styles.css` (imports `_ds_bundle.css` — every class and token above is defined there) and each component's `.prompt.md`. Components: `DarkModeToggle`, `ErrorBoundary`, `LoadingSpinner`, `LoadingState`, `OfflineBanner`.
+**Where the truth lives.** Read `styles.css` (imports `_ds_bundle.css` — every class and token above is defined there) and each component's `.prompt.md`. Components: `AuthErrorBanner`, `DarkModeToggle`, `ErrorBoundary`, `ErrorNotice`, `LoadingSpinner`, `LoadingState`, `OfflineBanner`.
 
 **Idiomatic snippet:**
 

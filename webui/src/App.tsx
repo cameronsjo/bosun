@@ -4,6 +4,7 @@ import { api } from './lib/api';
 import { usePolling } from './hooks/usePolling';
 import { useDarkMode } from './hooks/useDarkMode';
 import { ErrorBoundary } from './components/ErrorBoundary';
+import { AuthErrorBanner } from './components/AuthErrorBanner';
 import { DarkModeToggle } from './components/DarkModeToggle';
 import { OfflineBanner } from './components/OfflineBanner';
 import { Dashboard } from './pages/Dashboard';
@@ -17,7 +18,11 @@ function App(): React.ReactElement {
   const [logsContainer, setLogsContainer] = useState<string | undefined>();
   const { isDark, toggleDarkMode } = useDarkMode();
 
+  // The only /api/status poll: pages take the result as props.
   const {
+    data: status,
+    error,
+    isLoading,
     isOffline,
     lastUpdated,
     refetch,
@@ -25,6 +30,14 @@ function App(): React.ReactElement {
     fetcher: api.getStatus,
     interval: 5000,
   });
+
+  const authError = error?.isAuthError ? error : null;
+  let connection = { label: 'Online', indicator: 'status-healthy' };
+  if (authError) {
+    connection = { label: 'Unauthorized', indicator: 'status-danger' };
+  } else if (isOffline) {
+    connection = { label: 'Offline', indicator: 'status-offline' };
+  }
 
   const handleViewLogs = (containerId: string): void => {
     setLogsContainer(containerId);
@@ -44,6 +57,15 @@ function App(): React.ReactElement {
         {/* Offline Banner */}
         {isOffline && (
           <OfflineBanner lastUpdated={lastUpdated} onRetry={refetch} />
+        )}
+
+        {/* Authentication Banner */}
+        {authError && (
+          <AuthErrorBanner
+            status={authError.status}
+            lastUpdated={lastUpdated}
+            onRetry={refetch}
+          />
         )}
 
         {/* Header */}
@@ -121,12 +143,12 @@ function App(): React.ReactElement {
             <div className="flex items-center gap-4">
               {/* Connection status indicator */}
               <div className="flex items-center gap-2">
-                <div className={`status-indicator ${isOffline ? 'status-offline' : 'status-healthy'}`} />
+                <div className={`status-indicator ${connection.indicator}`} />
                 <span
                   className="font-mono text-xs uppercase tracking-wide"
                   style={{ color: 'var(--color-text-muted)' }}
                 >
-                  {isOffline ? 'Offline' : 'Online'}
+                  {connection.label}
                 </span>
               </div>
 
@@ -144,7 +166,12 @@ function App(): React.ReactElement {
         <main className="relative z-10 max-w-7xl mx-auto px-6 py-8">
           <div className="animate-fade-in">
             {currentPage === 'dashboard' && (
-              <Dashboard onNavigate={handleNavigate} />
+              <Dashboard
+                status={status}
+                statusLoading={isLoading}
+                onRefetchStatus={refetch}
+                onNavigate={handleNavigate}
+              />
             )}
             {currentPage === 'containers' && (
               <Containers onViewLogs={handleViewLogs} />

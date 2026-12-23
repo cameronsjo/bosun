@@ -470,7 +470,7 @@ flowchart TD
 |-----------|---------|--------|
 | Git clone | 5 minutes | `GitCloneTimeout` |
 | Git fetch | 2 minutes | `GitFetchTimeout` |
-| Git local ops | 30 seconds | `GitLocalTimeout` |
+| Git local ops, hard reset included | None (go-git's reset takes no context) | — |
 | SSH connect | 5 seconds | `SSHConnectTimeout` |
 | SSH operations | 30 seconds | `SSHTimeout` |
 | File sync | 5 minutes | `FileSyncTimeout` |
@@ -479,6 +479,7 @@ flowchart TD
 | Reconcile cycle hard cap (daemon; compose up included) | 30 minutes (configurable via `BOSUN_RECONCILE_MAX_TIMEOUT`) | `DefaultReconcileMaxTimeout` |
 | Rollback grace: extraction and rollbacks end by the cap's deadline plus this (daemon) | 5 minutes (configurable via `BOSUN_RECONCILE_ROLLBACK_GRACE`) | `DefaultReconcileRollbackGrace` |
 | Backup creation/verification and post-success retention verification/cleanup (separate deadlines) | 5 minutes each (configurable via `BOSUN_BACKUP_TIMEOUT`) | `DefaultBackupTimeout` |
+| Secret decryption (fails the reconcile) | 5 minutes (configurable via `BOSUN_DECRYPT_TIMEOUT`) | `DefaultDecryptTimeout` |
 | Template rendering (fails the reconcile) | 5 minutes (configurable via `BOSUN_RENDER_TIMEOUT`) | `DefaultRenderTimeout` |
 | Post-sync hook pass, delays included (a cut-off pass fails the reconcile) | 5 minutes (configurable via `BOSUN_POST_SYNC_HOOK_TIMEOUT`) | `DefaultPostSyncHookTimeout` |
 | Post-deploy health check | 60 seconds (configurable via `BOSUN_HEALTH_CHECK_TIMEOUT`) | `HealthCheckTimeout` |

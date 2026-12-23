@@ -130,10 +130,10 @@ func runDrift(cmd *cobra.Command, args []string) (err error) {
 		}
 	}
 
-	state := reconcile.LoadState(driftStateFile)
+	state, stateErr := reconcile.LoadStateChecked(driftStateFile)
 
 	if state.LastDeployedCommit == "" {
-		return reportUnavailableDriftState(driftStateFile, resolvedTarget)
+		return reportUnknownDriftState(unavailableDriftDetail(driftStateFile, resolvedTarget, state, stateErr))
 	}
 
 	if driftLive {
@@ -175,12 +175,24 @@ func reportInvalidDriftTarget(target string, cause error) error {
 	return err
 }
 
-func reportUnavailableDriftState(stateFile, target string) error {
-	detail := fmt.Sprintf("no deployment state found at %s; run a reconciliation first", stateFile)
+// unavailableDriftDetail explains why a state file establishes no deployment.
+// state and stateErr come from LoadStateChecked: a damaged or unreadable file is not a
+// first deployment, and must not read like one (#478).
+func unavailableDriftDetail(stateFile, target string, state *reconcile.DeployState, stateErr error) string {
+	where := "at " + stateFile
 	if target != "" {
-		detail = fmt.Sprintf("no deployment state found for target %s at %s; run a reconciliation first", target, stateFile)
+		where = fmt.Sprintf("for target %s at %s", target, stateFile)
 	}
-	return reportUnknownDriftState(detail)
+	switch {
+	case errors.Is(stateErr, reconcile.ErrStateCorrupt):
+		return fmt.Sprintf("deployment state %s is corrupt, so the deployment it recorded is lost; run a reconciliation to rebuild it", where)
+	case stateErr != nil:
+		return fmt.Sprintf("deployment state %s cannot be read (%v); a deployment may be recorded there", where, stateErr)
+	case state.LastAttemptedCommit != "":
+		return fmt.Sprintf("deployment state %s records an attempted deployment but no successful one; check the last reconciliation", where)
+	default:
+		return fmt.Sprintf("no deployment state found %s; run a reconciliation first. If this host has deployed before, the state was lost: check that the state directory is on persistent storage", where)
+	}
 }
 
 func reportUnknownDriftState(detail string) error {
@@ -233,10 +245,10 @@ func runMultiTargetDrift(targets []reconcile.Target) error {
 		ui.Header("Target: %s", t.Name)
 
 		sf := reconcile.TargetStateFile(stateDir, t)
-		state := reconcile.LoadState(sf)
+		state, stateErr := reconcile.LoadStateChecked(sf)
 
 		if state.LastDeployedCommit == "" {
-			ui.Warning("No deployments recorded for target %s", t.Name)
+			ui.Warning("Drift state unavailable: %s", unavailableDriftDetail(sf, t.Name, state, stateErr))
 			unavailable = append(unavailable, t.Name)
 			continue
 		}
@@ -282,7 +294,7 @@ func runMultiTargetDriftJSON(targets []reconcile.Target) error {
 
 	for _, t := range targets {
 		sf := reconcile.TargetStateFile(stateDir, t)
-		state := reconcile.LoadState(sf)
+		state, stateErr := reconcile.LoadStateChecked(sf)
 
 		if driftLive && state.LastDeployedCommit != "" && len(state.DeclaredServices) > 0 {
 			state = live.mustCollect(state, sf, t.ProjectName)
@@ -290,7 +302,7 @@ func runMultiTargetDriftJSON(targets []reconcile.Target) error {
 
 		entry := targetDriftJSON{Target: t.Name}
 		if state.LastDeployedCommit == "" {
-			detail := fmt.Sprintf("no deployment state found for target %s at %s; run a reconciliation first", t.Name, sf)
+			detail := unavailableDriftDetail(sf, t.Name, state, stateErr)
 			entry.driftJSONOutput = driftJSONOutput{Status: "unknown", Items: []reconcile.DriftItem{}, Error: detail}
 			unavailable = append(unavailable, t.Name)
 		} else if driftLive && len(state.DeclaredServices) == 0 {
@@ -383,6 +395,7 @@ func (s *liveDriftSession) collect(state *reconcile.DeployState, stateFile, proj
 		return nil, fmt.Errorf("collect actual state: %w", err)
 	}
 
+	reconcile.MarkBreakerStopped(actual, state.RestartTracking)
 	report := reconcile.CompareDrift(state.DeclaredServices, actual)
 
 	// Apply drift ignore rules from project config.

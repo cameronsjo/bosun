@@ -343,6 +343,9 @@ Displays:
 - Resources (memory, CPU, volumes)
 - Recent activity
 
+Exits non-zero when the deployment targets cannot be resolved or Docker is not
+available.
+
 ### log
 
 Show release history.
@@ -394,14 +397,14 @@ bosun drift --target=nas       # Show drift for a specific target
 | Type | Severity | Description |
 |------|----------|-------------|
 | `missing` | Critical | The service's observed container is not running or restarting (e.g., exited); see Container matching below |
-| `unhealthy` | Critical | Service is running but health check is failing |
+| `unhealthy` | Critical | A replica of the service is running but its health check is failing, or is stuck restarting |
 | `image_mismatch` | Warning | Running image differs from declared image |
 
-**Container matching:** Uses Docker Compose v2 labels (`com.docker.compose.project`, `com.docker.compose.service`) for authoritative matching. Falls back to name-based parsing (`<project>-<service>-<replica>`) for containers without labels. A service with several containers is observed through one: a running or restarting container wins over a stopped one, then the oldest, then the smallest container ID (health never changes the pick). The restart breaker watches every running or restarting container of a service, not only the observed one.
+**Container matching:** Uses Docker Compose v2 labels (`com.docker.compose.project`, `com.docker.compose.service`) for authoritative matching. Falls back to name-based parsing (`<project>-<service>-<replica>`) for containers without labels. A service with several containers is observed through one: a running or restarting container wins over a stopped one, then the oldest, then the smallest container ID (health never changes the pick). The `unhealthy` type checks every replica instead, and names each failing one when the service has several. The restart breaker watches every running or restarting container of a service, not only the observed one.
 
 **Target state resolution:** With one configured named target and no `--target`, drift reads that target's daemon-written state file (for example, `deploy-state-nas.json`). With multiple targets, it reports every target. When targets are configured, an unknown `--target` is an error instead of probing an arbitrary state filename. An explicit `--state-file` always reads exactly that path, but does not make an unknown configured target valid.
 
-If the target is unknown, the requested state is missing, or the state cannot establish a deployment, drift exits nonzero without printing command usage. JSON output keeps `"status": "unknown"` and includes an `"error"` field so automation cannot mistake unknown state for a clean deployment.
+If the target is unknown, the requested state is missing, or the state cannot establish a deployment, drift exits nonzero without printing command usage. JSON output keeps `"status": "unknown"` and includes an `"error"` field so automation cannot mistake unknown state for a clean deployment. The error says whether the state file is missing (a first deployment, or lost state if the host has deployed before), corrupt (the recorded deployment is lost), unreadable, or records an attempt that never succeeded.
 
 ### doctor
 
@@ -422,7 +425,7 @@ Checks:
 - Manifest directory exists
 - SSH deploy key is a regular, non-empty file with owner-only permissions on
   POSIX; Windows reports that ACLs require separate inspection
-- Webhook responding
+- Webhook responding, on the port the daemon would bind (`WEBHOOK_PORT` overrides `PORT`); skipped when `BOSUN_DISABLE_HTTP` is true
 - Restart breaker sampling cadence (`BOSUN_DRIFT_INTERVAL` should not exceed `BOSUN_RESTART_WINDOW`)
 - Traefik configuration (if Traefik service detected):
   - HTTPS redirect configured
@@ -446,7 +449,21 @@ Validates:
 - Service manifests have required fields
 - Stack manifests are valid
 - Dependencies are correct
-- No port conflicts
+- No host-port conflicts, within a stack or across stacks. This is the same check
+  as `bosun ports`; Traefik's `loadbalancer.server.port` label names a container
+  port and is not counted
+
+`target` names one service or stack manifest, with or without `.yml`. Only that
+manifest is validated, and only the dependency, port and cycle findings that
+involve it are reported. A service covers every container its
+manifest renders; if it cannot be rendered, all findings are reported and the run
+does not call it valid. An unknown name is an error.
+
+The dependency, port and cycle checks read the rendered `<stack>.yml.tmpl` files
+in `output/compose/`, so run `bosun provision` first.
+Every file there counts, including one from `bosun provision <service>`. If a
+stack also includes that service, the leftover file claims the same ports and is
+reported as a conflict; delete it.
 
 `--repo-paths` checks that bosun can check out every path tracked in the git
 repository containing `dir` (default: the current directory), and exits non-zero
@@ -568,7 +585,7 @@ A rollback first saves the current output as `pre-rollback-<timestamp>` in the s
 cp -a .bosun/snapshots/pre-rollback-<timestamp>/. output/
 ```
 
-Rollback accepts only a `snapshot-*` name from `--list`; a symlinked snapshot directory is refused.
+Rollback accepts only a `snapshot-*` name from `--list`; a symlinked snapshot directory is refused. The snapshot is read through the directory that was checked, so a symlink swapped in during the rollback cannot bring in files from outside it.
 
 ### overboard
 
@@ -683,6 +700,8 @@ bosun daemon-status --socket /tmp/bosun.sock
 
 `daemon-status` gets last-reconcile and last-error diagnostics from `/status`;
 the bounded `/health` response supplies only the displayed health and readiness.
+If the `/health` request fails, `--json` sets `health` and `ready` to `null` and
+adds a `health_error` field; stdout stays a single JSON document.
 
 ### validate
 

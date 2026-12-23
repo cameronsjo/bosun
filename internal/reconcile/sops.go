@@ -17,7 +17,6 @@ import (
 	sopslib "github.com/getsops/sops/v3"
 	sopsage "github.com/getsops/sops/v3/age"
 	"github.com/getsops/sops/v3/config"
-	"github.com/getsops/sops/v3/decrypt"
 	sopsdotenv "github.com/getsops/sops/v3/stores/dotenv"
 	sopsini "github.com/getsops/sops/v3/stores/ini"
 	"gopkg.in/yaml.v3"
@@ -61,14 +60,14 @@ const (
 
 // SOPSOps provides SOPS decryption operations.
 type SOPSOps struct {
-	decryptFile        func(path, format string) ([]byte, error)
+	decryptFile        func(ctx context.Context, path, format string) ([]byte, error)
 	identityFileReader regularNonEmptyFileReader
 }
 
 // NewSOPSOps creates a new SOPSOps instance.
 func NewSOPSOps() *SOPSOps {
 	return &SOPSOps{
-		decryptFile:        decrypt.File,
+		decryptFile:        decryptSOPSFile,
 		identityFileReader: readRegularNonEmptyFile,
 	}
 }
@@ -312,8 +311,16 @@ func ValidateSOPSFile(path string) error {
 }
 
 func validateSOPSFile(path string, format sopsFileFormat) error {
-	// Check file exists
-	data, err := os.ReadFile(path)
+	// Check file exists. Reading a FIFO or device could block forever, so only
+	// a regular file (or a link to one) is opened.
+	info, err := os.Stat(path)
+	if err == nil && !info.Mode().IsRegular() {
+		return fmt.Errorf("failed to read SOPS file: %s is not a regular file", path)
+	}
+	var data []byte
+	if err == nil {
+		data, err = os.ReadFile(path)
+	}
 	if err != nil {
 		if os.IsNotExist(err) {
 			return fmt.Errorf("SOPS file not found: %s", path)
@@ -487,15 +494,21 @@ func (s *SOPSOps) Decrypt(ctx context.Context, file string) ([]byte, error) {
 		Msg("Decrypting SOPS file")
 
 	// Use go-sops library for in-process decryption
-	// The decrypt.File function reads the age key from SOPS_AGE_KEY or SOPS_AGE_KEY_FILE
+	// decryptSOPSFile reads the age key from SOPS_AGE_KEY or SOPS_AGE_KEY_FILE
 	// or the default location ~/.config/sops/age/keys.txt
 	decryptFile := s.decryptFile
 	if decryptFile == nil {
-		decryptFile = decrypt.File
+		decryptFile = decryptSOPSFile
 	}
-	plaintext, err := decryptFile(file, string(format))
+	plaintext, err := decryptFile(ctx, file, string(format))
 	if err != nil {
 		safeErr := sanitizeDecryptError(err)
+		if ctx.Err() != nil && !errors.Is(safeErr, ErrSOPSIntegrity) {
+			// The failure is the caller's deadline or cancellation, not a key
+			// problem; the sanitized categories would misdirect. A failed
+			// integrity check is still reported as one.
+			return nil, fmt.Errorf("sops decrypt interrupted for %s: %w", file, context.Cause(ctx))
+		}
 		logger.Debug().
 			Err(safeErr).
 			Str(log.FieldPath, file).

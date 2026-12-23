@@ -11,48 +11,55 @@ const LINE_OPTIONS = [100, 500, 1000];
 export function Logs({ initialContainer }: LogsProps): React.ReactElement {
   const [selectedContainer, setSelectedContainer] = useState<string>(initialContainer || '');
   const [lines, setLines] = useState<number>(100);
+  const [refreshCount, setRefreshCount] = useState(0);
   const [logs, setLogs] = useState<LogsResponse | null>(null);
   const [containers, setContainers] = useState<string[]>([]);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const logRef = useRef<HTMLPreElement>(null);
 
-  // Load container list
+  // Load container list once
   useEffect(() => {
+    const controller = new AbortController();
     const loadContainers = async (): Promise<void> => {
       try {
-        const data: ContainersResponse = await api.getContainers();
+        const data: ContainersResponse = await api.getContainers(controller.signal);
+        if (controller.signal.aborted) return;
         const names = data.containers.map((c) => c.name).sort();
         setContainers(names);
-        if (!selectedContainer && names.length > 0) {
-          setSelectedContainer(names[0]);
-        }
+        setSelectedContainer((current) => current || names[0] || '');
       } catch (err) {
+        if (controller.signal.aborted) return;
         console.error('Failed to load containers:', err);
       }
     };
     loadContainers();
-  }, [selectedContainer]);
+    return () => controller.abort();
+  }, []);
 
-  // Load logs when container or lines change
+  // Load logs when the container or line count changes, or on refresh. The
+  // cleanup cancels the previous request so its late response is never shown.
   useEffect(() => {
     if (!selectedContainer) return;
 
+    const controller = new AbortController();
     const loadLogs = async (): Promise<void> => {
       setIsLoading(true);
       setError(null);
       try {
-        const data = await api.getContainerLogs(selectedContainer, lines);
+        const data = await api.getContainerLogs(selectedContainer, lines, controller.signal);
+        if (controller.signal.aborted) return;
         setLogs(data);
       } catch (err) {
+        if (controller.signal.aborted) return;
         setError(err instanceof Error ? err.message : 'Failed to load logs');
-      } finally {
-        setIsLoading(false);
       }
+      setIsLoading(false);
     };
 
     loadLogs();
-  }, [selectedContainer, lines]);
+    return () => controller.abort();
+  }, [selectedContainer, lines, refreshCount]);
 
   // Scroll to bottom when logs change
   useEffect(() => {
@@ -60,20 +67,6 @@ export function Logs({ initialContainer }: LogsProps): React.ReactElement {
       logRef.current.scrollTop = logRef.current.scrollHeight;
     }
   }, [logs]);
-
-  const handleRefresh = async (): Promise<void> => {
-    if (!selectedContainer) return;
-    setIsLoading(true);
-    try {
-      const data = await api.getContainerLogs(selectedContainer, lines);
-      setLogs(data);
-      setError(null);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to refresh logs');
-    } finally {
-      setIsLoading(false);
-    }
-  };
 
   return (
     <div className="space-y-8 h-full flex flex-col">
@@ -145,7 +138,7 @@ export function Logs({ initialContainer }: LogsProps): React.ReactElement {
 
           {/* Refresh Button */}
           <button
-            onClick={handleRefresh}
+            onClick={() => setRefreshCount((n) => n + 1)}
             disabled={isLoading || !selectedContainer}
             className="btn-secondary"
           >
