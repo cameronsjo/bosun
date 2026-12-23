@@ -473,7 +473,9 @@ func copyFileIfChangedDeferredAtRootWithSource(
 				contentsEqual, compareErr = readersEqualContext(ctx, srcFile, dstFile)
 			}
 			_ = srcFile.Close()
-			contentsEqual, compareErr = true, nil // TEMPORARY BREAK, reverted next
+			if ctxErr := ctx.Err(); ctxErr != nil {
+				return false, nil, ctxErr
+			}
 			if skipAfterHashMatch(src, dst, sizeMismatch, contentsEqual, compareErr) {
 				return false, nil, nil
 			}
