@@ -90,7 +90,7 @@ func displayAlertStatus(alertCfg config.AlertConfig) {
 	// Discord
 	if alertCfg.DiscordWebhookURL != "" {
 		ui.Success("Discord: configured")
-		fmt.Printf("  Webhook URL: %s\n", redactCredential(alertCfg.DiscordWebhookURL, 30, 10))
+		fmt.Printf("  Webhook URL: %s\n", alert.RedactURL(alertCfg.DiscordWebhookURL))
 		hasProvider = true
 	} else {
 		ui.Warning("Discord: not configured")
@@ -101,7 +101,7 @@ func displayAlertStatus(alertCfg config.AlertConfig) {
 	// Slack
 	if alertCfg.SlackWebhookURL != "" {
 		ui.Success("Slack: configured")
-		fmt.Printf("  Webhook URL: %s\n", redactCredential(alertCfg.SlackWebhookURL, 30, 10))
+		fmt.Printf("  Webhook URL: %s\n", alert.RedactURL(alertCfg.SlackWebhookURL))
 		hasProvider = true
 	} else {
 		ui.Warning("Slack: not configured")

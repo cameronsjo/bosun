@@ -11,358 +11,87 @@ import (
 	"github.com/cameronsjo/bosun/internal/config"
 )
 
-func TestParsePortString(t *testing.T) {
-	testCases := []struct {
-		name     string
-		input    string
-		expected []int
-	}{
-		{
-			name:     "short syntax",
-			input:    "80",
-			expected: []int{80},
-		},
-		{
-			name:     "standard mapping",
-			input:    "8080:80",
-			expected: []int{8080},
-		},
-		{
-			name:     "with tcp protocol",
-			input:    "8080:80/tcp",
-			expected: []int{8080},
-		},
-		{
-			name:     "with udp protocol",
-			input:    "53:53/udp",
-			expected: []int{53},
-		},
-		{
-			name:     "host-bound",
-			input:    "127.0.0.1:8080:80",
-			expected: []int{8080},
-		},
-		{
-			name:     "port range",
-			input:    "8000-8003:8000-8003",
-			expected: []int{8000, 8001, 8002, 8003},
-		},
-	}
-
-	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
-			result := parsePortString(tc.input)
-			assert.Equal(t, tc.expected, result)
-		})
-	}
-
-	// Test empty/invalid cases separately with assert.Empty
-	t.Run("empty string", func(t *testing.T) {
-		result := parsePortString("")
-		assert.Empty(t, result)
-	})
-
-	t.Run("invalid format", func(t *testing.T) {
-		result := parsePortString("not:a:valid:port:format")
-		assert.Empty(t, result)
-	})
-}
-
-func TestParsePortEntry(t *testing.T) {
-	t.Run("integer port", func(t *testing.T) {
-		result := parsePortEntry(80)
-		assert.Equal(t, []int{80}, result)
-	})
-
-	t.Run("string port mapping", func(t *testing.T) {
-		result := parsePortEntry("8080:80")
-		assert.Equal(t, []int{8080}, result)
-	})
-
-	t.Run("long syntax map with int published", func(t *testing.T) {
-		entry := map[string]any{
-			"published": 8080,
-			"target":    80,
-		}
-		result := parsePortEntry(entry)
-		assert.Equal(t, []int{8080}, result)
-	})
-
-	t.Run("long syntax map with string published", func(t *testing.T) {
-		entry := map[string]any{
-			"published": "9090",
-			"target":    80,
-		}
-		result := parsePortEntry(entry)
-		assert.Equal(t, []int{9090}, result)
-	})
-
-	t.Run("map without published", func(t *testing.T) {
-		entry := map[string]any{
-			"target": 80,
-		}
-		result := parsePortEntry(entry)
-		assert.Empty(t, result)
-	})
-
-	t.Run("nil entry", func(t *testing.T) {
-		result := parsePortEntry(nil)
-		assert.Empty(t, result)
-	})
-}
-
-func TestExtractPorts(t *testing.T) {
-	t.Run("extract standard ports", func(t *testing.T) {
-		tmpDir := t.TempDir()
-		composeFile := filepath.Join(tmpDir, "compose.yml")
-
-		content := `services:
-  web:
-    image: nginx
-    ports:
-      - "8080:80"
-      - "8443:443"
-  api:
-    image: myapi
-    ports:
-      - 3000
-`
-		require.NoError(t, os.WriteFile(composeFile, []byte(content), 0644))
-
-		ports := extractPorts(composeFile)
-
-		assert.Equal(t, "web", ports[8080])
-		assert.Equal(t, "web", ports[8443])
-		assert.Equal(t, "api", ports[3000])
-	})
-
-	t.Run("extract host-bound ports", func(t *testing.T) {
-		tmpDir := t.TempDir()
-		composeFile := filepath.Join(tmpDir, "compose.yml")
-
-		content := `services:
-  web:
-    image: nginx
-    ports:
-      - "127.0.0.1:8080:80"
-`
-		require.NoError(t, os.WriteFile(composeFile, []byte(content), 0644))
-
-		ports := extractPorts(composeFile)
-
-		assert.Equal(t, "web", ports[8080])
-	})
-
-	t.Run("extract traefik labels", func(t *testing.T) {
-		tmpDir := t.TempDir()
-		composeFile := filepath.Join(tmpDir, "compose.yml")
-
-		content := `services:
-  web:
-    image: nginx
-    labels:
-      traefik.http.services.web.loadbalancer.server.port: "8080"
-`
-		require.NoError(t, os.WriteFile(composeFile, []byte(content), 0644))
-
-		ports := extractPorts(composeFile)
-
-		assert.Equal(t, "web (traefik)", ports[8080])
-	})
-
-	t.Run("extract port ranges", func(t *testing.T) {
-		tmpDir := t.TempDir()
-		composeFile := filepath.Join(tmpDir, "compose.yml")
-
-		content := `services:
-  web:
-    image: nginx
-    ports:
-      - "8000-8002:8000-8002"
-`
-		require.NoError(t, os.WriteFile(composeFile, []byte(content), 0644))
-
-		ports := extractPorts(composeFile)
-
-		assert.Equal(t, "web", ports[8000])
-		assert.Equal(t, "web", ports[8001])
-		assert.Equal(t, "web", ports[8002])
-	})
-
-	t.Run("non-existent file", func(t *testing.T) {
-		ports := extractPorts("/non/existent/file.yml")
-		assert.Empty(t, ports)
-	})
-
-	t.Run("invalid yaml", func(t *testing.T) {
-		tmpDir := t.TempDir()
-		composeFile := filepath.Join(tmpDir, "compose.yml")
-
-		content := `not: valid: yaml: content`
-		require.NoError(t, os.WriteFile(composeFile, []byte(content), 0644))
-
-		ports := extractPorts(composeFile)
-		assert.Empty(t, ports)
-	})
-}
-
-func TestExtractPorts_LongSyntax(t *testing.T) {
-	t.Run("extract long syntax ports", func(t *testing.T) {
-		tmpDir := t.TempDir()
-		composeFile := filepath.Join(tmpDir, "compose.yml")
-
-		content := `services:
-  web:
-    image: nginx
-    ports:
-      - published: 8080
-        target: 80
-      - published: "9090"
-        target: 90
-`
-		require.NoError(t, os.WriteFile(composeFile, []byte(content), 0644))
-
-		ports := extractPorts(composeFile)
-
-		assert.Equal(t, "web", ports[8080])
-		assert.Equal(t, "web", ports[9090])
-	})
-}
-
-// TestParsePortString_EdgeCases tests edge cases in port string parsing.
-func TestParsePortString_EdgeCases(t *testing.T) {
-	testCases := []struct {
-		name     string
-		input    string
-		expected []int
-	}{
-		{
-			name:     "ipv6-like (not supported)",
-			input:    "::1:8080:80",
-			expected: []int{},
-		},
-		{
-			name:     "only protocol",
-			input:    "/tcp",
-			expected: []int{},
-		},
-		{
-			name:     "port zero",
-			input:    "0:80",
-			expected: []int{},
-		},
-		{
-			name:     "negative port",
-			input:    "-1:80",
-			expected: []int{},
-		},
-		{
-			name:     "very large port",
-			input:    "99999:80",
-			expected: []int{99999},
-		},
-		{
-			name:     "reverse range (invalid)",
-			input:    "8010-8000:8010-8000",
-			expected: []int{},
-		},
-		{
-			name:     "single port range",
-			input:    "8080-8080:80-80",
-			expected: []int{8080},
-		},
-	}
-
-	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
-			result := parsePortString(tc.input)
-			if len(tc.expected) == 0 {
-				assert.Empty(t, result)
-			} else {
-				assert.Equal(t, tc.expected, result)
-			}
-		})
-	}
-}
-
 func TestCheckPortConflicts(t *testing.T) {
-	t.Run("no compose files returns zero conflicts", func(t *testing.T) {
-		tmpDir := t.TempDir()
-		manifestDir := filepath.Join(tmpDir, "manifest")
-		require.NoError(t, os.MkdirAll(filepath.Join(manifestDir, "output", "compose"), 0755))
+	tests := []struct {
+		name  string
+		files map[string]string
+		want  int
+	}{
+		{name: "no compose files", files: nil, want: 0},
+		{
+			name: "unique ports",
+			files: map[string]string{
+				"stack.yml": "services:\n  web:\n    ports: [\"8080:80\"]\n  api:\n    ports: [\"3000:3000\"]\n",
+			},
+			want: 0,
+		},
+		{
+			name: "conflict across stacks",
+			files: map[string]string{
+				"stack1.yml": "services:\n  web:\n    ports: [\"8080:80\"]\n",
+				"stack2.yml": "services:\n  api:\n    ports: [\"8080:3000\"]\n",
+			},
+			want: 1,
+		},
+		{
+			name: "conflict inside one file",
+			files: map[string]string{
+				"stack.yml": "services:\n  web:\n    ports: [\"8080:80\"]\n  api:\n    ports: [\"8080:3000\"]\n",
+			},
+			want: 1,
+		},
+		{
+			name: "conflict in provision output",
+			files: map[string]string{
+				"stack.yml.tmpl": "services:\n  web:\n    ports: [\"8080:80\"]\n  api:\n    ports: [\"8080:3000\"]\n",
+			},
+			want: 1,
+		},
+		{
+			name: "stale .yml beside the current .yml.tmpl is ignored",
+			files: map[string]string{
+				"media.yml":      "services:\n  web:\n    ports: [\"8080:80\"]\n",
+				"media.yml.tmpl": "services:\n  web:\n    ports: [\"8081:80\"]\n",
+				"other.yml.tmpl": "services:\n  api:\n    ports: [\"8080:80\"]\n",
+			},
+			want: 0,
+		},
+		{
+			name: "range, host-bound and long syntax",
+			files: map[string]string{
+				"stack.yml": "services:\n  a:\n    ports: [\"8000-8002:8000-8002\"]\n  b:\n    ports: [\"127.0.0.1:8001:80\"]\n  c:\n    ports:\n      - {published: \"8002\", target: 80}\n",
+			},
+			want: 2,
+		},
+		{
+			name: "traefik container ports are not host ports",
+			files: map[string]string{
+				"stack1.yml": "services:\n  web:\n    labels:\n      traefik.http.services.web.loadbalancer.server.port: \"80\"\n",
+				"stack2.yml": "services:\n  api:\n    labels:\n      traefik.http.services.api.loadbalancer.server.port: \"80\"\n",
+			},
+			want: 0,
+		},
+		{
+			name: "list-form labels do not hide a conflict",
+			files: map[string]string{
+				"stack1.yml": "services:\n  web:\n    labels: [\"traefik.enable=true\"]\n    ports: [\"8080:80\"]\n",
+				"stack2.yml": "services:\n  api:\n    ports: [\"8080:3000\"]\n",
+			},
+			want: 1,
+		},
+	}
 
-		cfg := &config.Config{
-			Root:        tmpDir,
-			ManifestDir: manifestDir,
-		}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, tt.want, checkPortConflicts(newTestComposeDir(t, tt.files), lintScope{}))
+		})
+	}
 
-		conflicts := checkPortConflicts(cfg)
-		assert.Equal(t, 0, conflicts)
-	})
+	t.Run("unreadable output directory is an error", func(t *testing.T) {
+		root := t.TempDir()
+		require.NoError(t, os.MkdirAll(filepath.Join(root, "output"), 0o755))
+		require.NoError(t, os.WriteFile(filepath.Join(root, "output", "compose"), nil, 0o644))
 
-	t.Run("no conflicts with unique ports", func(t *testing.T) {
-		tmpDir := t.TempDir()
-		manifestDir := filepath.Join(tmpDir, "manifest")
-		composeDir := filepath.Join(manifestDir, "output", "compose")
-		require.NoError(t, os.MkdirAll(composeDir, 0755))
-
-		content := `services:
-  web:
-    image: nginx
-    ports:
-      - "8080:80"
-  api:
-    image: myapi
-    ports:
-      - "3000:3000"
-`
-		require.NoError(t, os.WriteFile(filepath.Join(composeDir, "stack.yml"), []byte(content), 0644))
-
-		cfg := &config.Config{
-			Root:        tmpDir,
-			ManifestDir: manifestDir,
-		}
-
-		conflicts := checkPortConflicts(cfg)
-		assert.Equal(t, 0, conflicts)
-	})
-
-	t.Run("detects conflicts across stacks", func(t *testing.T) {
-		tmpDir := t.TempDir()
-		manifestDir := filepath.Join(tmpDir, "manifest")
-		composeDir := filepath.Join(manifestDir, "output", "compose")
-		require.NoError(t, os.MkdirAll(composeDir, 0755))
-
-		// Two stacks using the same port.
-		stack1 := `services:
-  web:
-    image: nginx
-    ports:
-      - "8080:80"
-`
-		stack2 := `services:
-  api:
-    image: myapi
-    ports:
-      - "8080:3000"
-`
-		require.NoError(t, os.WriteFile(filepath.Join(composeDir, "stack1.yml"), []byte(stack1), 0644))
-		require.NoError(t, os.WriteFile(filepath.Join(composeDir, "stack2.yml"), []byte(stack2), 0644))
-
-		cfg := &config.Config{
-			Root:        tmpDir,
-			ManifestDir: manifestDir,
-		}
-
-		conflicts := checkPortConflicts(cfg)
-		assert.Greater(t, conflicts, 0, "should detect port conflict on 8080")
-	})
-}
-
-func TestCheckPortConflictsFromStacks(t *testing.T) {
-	t.Run("returns zero (no rendered files needed)", func(t *testing.T) {
-		portMap := make(map[int]string)
-		result := checkPortConflictsFromStacks(nil, portMap)
-		assert.Equal(t, 0, result)
+		assert.Equal(t, 1, checkPortConflicts(&config.Config{Root: root, ManifestDir: root}, lintScope{}))
 	})
 }

@@ -122,6 +122,7 @@ func CopyFileFromRoot(ctx context.Context, root *os.Root, srcName, dst string) e
 	if root == nil {
 		return fmt.Errorf("copy source %s from nil root", srcName)
 	}
+	lstat, open := rootSource(root, srcName)
 	return copyFileIntoDestinationWithSource(
 		ctx,
 		srcName,
@@ -130,19 +131,8 @@ func CopyFileFromRoot(ctx context.Context, root *os.Root, srcName, dst string) e
 		(*os.File).Chmod,
 		adaptPathSync(syncDestinationDir),
 		io.Copy,
-		func() (fs.FileInfo, error) { return root.Lstat(srcName) },
-		func(_ string, _ bool) (*os.File, fs.FileInfo, error) {
-			file, err := OpenRootRegular(root, srcName, false)
-			if err != nil {
-				return nil, nil, err
-			}
-			info, err := file.Stat()
-			if err != nil {
-				_ = file.Close()
-				return nil, nil, err
-			}
-			return file, info, nil
-		},
+		lstat,
+		open,
 	)
 }
 
@@ -831,44 +821,19 @@ func copyFileIfChangedDeferredWithOps(
 			Str("dst", dst).
 			Msg("Content hash matched, verifying file content before skip")
 
-		// Confidence check: compare file sizes to catch FUSE stale-read scenarios.
-		// If the kernel-level file sizes differ, the hashes cannot truly match —
-		// the FUSE cache served stale content during hash comparison.
-		if sizesDiffer(src, dst) {
-			logger.Warn().
-				Str("src", src).
-				Str("dst", dst).
-				Msg("FUSE staleness detected: content hash matched but file sizes differ, forcing write")
-		} else {
-			// Stream a raw-byte comparison to catch hash computation bugs or
-			// FUSE cache inconsistencies without allocating both whole files.
-			contentsEqual, compareErr := filesEqual(ctx, src, dst)
+		// The byte comparison streams both files, and is skipped once the sizes
+		// already prove the hash match stale.
+		sizeMismatch := sizesDiffer(src, dst)
+		var contentsEqual bool
+		var compareErr error
+		if !sizeMismatch {
+			contentsEqual, compareErr = filesEqual(ctx, src, dst)
 			if ctxErr := ctx.Err(); ctxErr != nil {
 				return false, nil, ctxErr
 			}
-			if compareErr != nil {
-				// Read-back failed — log a warning and proceed with copy to be safe.
-				// Silently skipping on I/O error could mask disk failures.
-				logger.Warn().
-					Err(compareErr).
-					Str("src", src).
-					Str("dst", dst).
-					Msg("Read-back verification failed, proceeding with copy as precaution")
-				// fall through to copy
-			} else if !contentsEqual {
-				logger.Warn().
-					Str("src", src).
-					Str("dst", dst).
-					Msg("FUSE staleness detected: content hash matched but byte comparison differs, forcing write")
-				// fall through to copy
-			} else {
-				logger.Debug().
-					Str("src", src).
-					Str("dst", dst).
-					Str("reason", "hash_match").
-					Msg("skipped")
-				return false, nil, nil
-			}
+		}
+		if skipAfterHashMatch(src, dst, sizeMismatch, contentsEqual, compareErr) {
+			return false, nil, nil
 		}
 	}
 
@@ -909,6 +874,48 @@ func copyFileIfChangedDeferredWithOps(
 			Msg("wrote")
 		return nil
 	}, nil
+}
+
+// decideSkip reports whether a copy whose source and destination hashes match
+// may be skipped. A FUSE cache can serve stale content to the hash read, so the
+// match is trusted only when the sizes agree and a byte comparison finds the
+// contents equal. When the copy must run anyway, reason is the warning to log.
+//
+// A failed comparison forces the copy: skipping could mask a disk failure, and
+// the copy re-reads the source and is verified after the write.
+func decideSkip(sizeMismatch, bytesEqual bool, compareErr error) (skip bool, reason string) {
+	switch {
+	case sizeMismatch:
+		return false, "FUSE staleness detected: content hash matched but file sizes differ, forcing write"
+	case compareErr != nil:
+		return false, "Read-back verification failed, proceeding with copy as precaution"
+	case !bytesEqual:
+		return false, "FUSE staleness detected: content hash matched but byte comparison differs, forcing write"
+	default:
+		return true, ""
+	}
+}
+
+// skipAfterHashMatch applies decideSkip and logs the outcome. The path-resolved
+// and pinned copies share it so their skip rules cannot drift apart; each
+// gathers the evidence through its own handles.
+func skipAfterHashMatch(src, dst string, sizeMismatch, bytesEqual bool, compareErr error) bool {
+	logger := log.Component(log.ComponentReconcile)
+	skip, reason := decideSkip(sizeMismatch, bytesEqual, compareErr)
+	if !skip {
+		logger.Warn().
+			Err(compareErr).
+			Str("src", src).
+			Str("dst", dst).
+			Msg(reason)
+		return false
+	}
+	logger.Debug().
+		Str("src", src).
+		Str("dst", dst).
+		Str("reason", "hash_match").
+		Msg("skipped")
+	return true
 }
 
 // sizesDiffer returns true if the two files have different sizes.
@@ -1271,6 +1278,9 @@ func mkdirIfMissingWithOps(
 // Other non-regular source entries return ErrUnsupportedFileType.
 // Cancellation stops the walk before its next destination mutation; completed
 // atomic renames are still synchronized before returning.
+//
+// Both trees are resolved by path. Use CopyDirUnderRoot for a destination a
+// container can modify, and CopyDirBetweenRoots when the source can change too.
 func CopyDir(ctx context.Context, src, dst string) error {
 	return copyDirWithOps(ctx, src, dst, copyFileWithoutDirSyncContext, syncDestinationDir)
 }
@@ -1278,6 +1288,16 @@ func CopyDir(ctx context.Context, src, dst string) error {
 func copyDirWithOps(
 	ctx context.Context,
 	src, dst string,
+	copyFile func(context.Context, string, string) error,
+	syncParent func(string) error,
+) error {
+	return copyDirWithMkdir(ctx, src, dst, os.MkdirAll, copyFile, syncParent)
+}
+
+func copyDirWithMkdir(
+	ctx context.Context,
+	src, dst string,
+	mkdirAll func(string, fs.FileMode) error,
 	copyFile func(context.Context, string, string) error,
 	syncParent func(string) error,
 ) error {
@@ -1309,7 +1329,7 @@ func copyDirWithOps(
 		dstPath := filepath.Join(dst, relPath)
 
 		if d.IsDir() {
-			return os.MkdirAll(dstPath, 0755)
+			return mkdirAll(dstPath, 0755)
 		}
 
 		if err := copyFile(ctx, path, dstPath); err != nil {

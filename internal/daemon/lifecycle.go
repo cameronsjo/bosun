@@ -317,6 +317,10 @@ func (d *Daemon) Run(ctx context.Context) (err error) {
 	go func() {
 		defer d.wg.Done()
 		defer sentrypkg.Recover()
+		// Before anything deploys: a successful first reconcile writes new state,
+		// and the first drift tick would then find nothing wrong.
+		d.diagnoseStartupDriftBaselines(ctx)
+
 		logger.Info().Dur("delay", d.config.InitialDelay).Msg("Waiting before initial reconciliation")
 
 		// Use a select to allow cancellation during delay

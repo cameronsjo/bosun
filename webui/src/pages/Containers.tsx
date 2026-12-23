@@ -2,6 +2,7 @@ import { useState } from 'react';
 import type { Container, ContainersResponse } from '../lib/api';
 import { api } from '../lib/api';
 import { usePolling } from '../hooks/usePolling';
+import { ErrorNotice } from '../components/ErrorNotice';
 import { LoadingState } from '../components/LoadingSpinner';
 
 interface ContainersProps {
@@ -131,7 +132,9 @@ export function Containers({ onViewLogs }: ContainersProps): React.ReactElement 
 
   const {
     data: containersData,
+    error,
     isLoading,
+    lastUpdated,
     refetch,
   } = usePolling<ContainersResponse>({
     fetcher: api.getContainers,
@@ -171,7 +174,7 @@ export function Containers({ onViewLogs }: ContainersProps): React.ReactElement 
             className="mt-1 font-mono text-sm"
             style={{ color: 'var(--color-text-muted)' }}
           >
-            {containers.length} vessels in the fleet
+            {containersData ? `${containers.length} vessels in the fleet` : 'Fleet unknown'}
           </p>
         </div>
 
@@ -180,7 +183,7 @@ export function Containers({ onViewLogs }: ContainersProps): React.ReactElement 
           <div className="flex items-center gap-2 px-3 py-1.5 rounded" style={{ background: 'var(--color-healthy-bg)' }}>
             <div className="status-indicator status-healthy" style={{ width: '8px', height: '8px' }} />
             <span className="font-mono text-sm" style={{ color: 'var(--color-healthy)' }}>
-              {containersData?.summary.running ?? 0} running
+              {containersData?.summary.running ?? '—'} running
             </span>
           </div>
           {(containersData?.summary.unhealthy ?? 0) > 0 && (
@@ -193,6 +196,10 @@ export function Containers({ onViewLogs }: ContainersProps): React.ReactElement 
           )}
         </div>
       </div>
+
+      {error && (
+        <ErrorNotice error={error} title="Fleet unavailable" lastUpdated={lastUpdated} />
+      )}
 
       {/* Table */}
       <div className="maritime-card-accent overflow-hidden">
@@ -221,7 +228,7 @@ export function Containers({ onViewLogs }: ContainersProps): React.ReactElement 
           </table>
         </div>
 
-        {containers.length === 0 && (
+        {containersData && containers.length === 0 && (
           <div className="px-6 py-12 text-center">
             <div
               className="text-4xl mb-3"

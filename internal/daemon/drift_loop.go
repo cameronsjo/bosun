@@ -206,7 +206,11 @@ func (d *Daemon) runDriftCheckForTarget(ctx context.Context, target reconcile.Ta
 
 	// Load the state file once per tick: the drift comparison and the
 	// load-mutate-save below share this snapshot (#793).
-	state := reconcile.LoadState(stateFile)
+	state, missing := d.loadDriftBaseline(checkCtx, client, target.Name, targetCfg)
+	if missing != nil {
+		d.recordTargetRuntime(target.Name, missing.driftStatus, missing.message, time.Time{})
+		return
+	}
 	previouslyDrifted := len(state.DriftItems) > 0
 
 	checkCtx, finishSpan := sentrypkg.StartSpan(checkCtx, "drift.periodic_check", "Periodic drift check")
@@ -455,6 +459,7 @@ func (d *Daemon) runDriftCheckForTarget(ctx context.Context, target reconcile.Ta
 	// after that write succeeds, so a daemon restart cannot forget a consumed
 	// attempt or repeat an exhaustion alert.
 	previousSelfHeal := cloneDriftSelfHealTracking(state.DriftSelfHeal)
+	reconcile.HoldTrippedReplicas(report, actual, state.RestartTracking)
 	selfHeal := planSelfHeal(state, report, dcfg, false, time.Now())
 	var selfHealReservation *reconcileGoroutineReservation
 	if selfHeal.trigger {

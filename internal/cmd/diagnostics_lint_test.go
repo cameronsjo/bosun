@@ -115,33 +115,6 @@ func TestValidateStackFile(t *testing.T) {
 	})
 }
 
-func TestExtractSection(t *testing.T) {
-	t.Run("extract service section", func(t *testing.T) {
-		content := `services:
-    web:
-      image: nginx
-      ports:
-        - "80:80"
-    api:
-      image: myapi
-`
-		section := extractSection(content, "web")
-		assert.Contains(t, section, "web:")
-		assert.Contains(t, section, "image: nginx")
-		assert.Contains(t, section, "ports:")
-		assert.NotContains(t, section, "api:")
-	})
-
-	t.Run("non-existent section", func(t *testing.T) {
-		content := `services:
-    web:
-      image: nginx
-`
-		section := extractSection(content, "nonexistent")
-		assert.Empty(t, section)
-	})
-}
-
 func TestCheckDependencies(t *testing.T) {
 	t.Run("no compose files returns zero warnings", func(t *testing.T) {
 		tmpDir := t.TempDir()
@@ -153,7 +126,7 @@ func TestCheckDependencies(t *testing.T) {
 			ManifestDir: manifestDir,
 		}
 
-		warnings := checkDependencies(cfg)
+		warnings := checkDependencies(cfg, lintScope{})
 		assert.Equal(t, 0, warnings)
 	})
 
@@ -179,7 +152,7 @@ func TestCheckDependencies(t *testing.T) {
 			ManifestDir: manifestDir,
 		}
 
-		warnings := checkDependencies(cfg)
+		warnings := checkDependencies(cfg, lintScope{})
 		assert.Greater(t, warnings, 0, "should warn about missing depends_on")
 	})
 
@@ -204,7 +177,7 @@ func TestCheckDependencies(t *testing.T) {
 			ManifestDir: manifestDir,
 		}
 
-		warnings := checkDependencies(cfg)
+		warnings := checkDependencies(cfg, lintScope{})
 		assert.Equal(t, 0, warnings)
 	})
 
@@ -228,81 +201,9 @@ func TestCheckDependencies(t *testing.T) {
 			ManifestDir: manifestDir,
 		}
 
-		warnings := checkDependencies(cfg)
+		warnings := checkDependencies(cfg, lintScope{})
 		assert.Greater(t, warnings, 0, "should warn about missing proxynet")
 	})
-}
-
-// TestExtractSection_EdgeCases tests edge cases in section extraction.
-func TestExtractSection_EdgeCases(t *testing.T) {
-	testCases := []struct {
-		name          string
-		content       string
-		serviceName   string
-		expectContain []string
-		expectEmpty   bool
-	}{
-		{
-			name: "first service",
-			content: `services:
-    web:
-      image: nginx
-    api:
-      image: myapi
-`,
-			serviceName:   "web",
-			expectContain: []string{"web:", "image: nginx"},
-		},
-		{
-			name: "last service",
-			content: `services:
-    web:
-      image: nginx
-    api:
-      image: myapi
-`,
-			serviceName:   "api",
-			expectContain: []string{"api:", "image: myapi"},
-		},
-		{
-			name: "service with complex config",
-			content: `services:
-    web:
-      image: nginx
-      ports:
-        - "80:80"
-        - "443:443"
-      environment:
-        - FOO=bar
-      labels:
-        traefik.enable: "true"
-    api:
-      image: myapi
-`,
-			serviceName:   "web",
-			expectContain: []string{"web:", "ports:", "environment:", "labels:"},
-		},
-		{
-			name:        "empty content",
-			content:     "",
-			serviceName: "web",
-			expectEmpty: true,
-		},
-	}
-
-	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
-			section := extractSection(tc.content, tc.serviceName)
-
-			if tc.expectEmpty {
-				assert.Empty(t, section)
-			} else {
-				for _, expected := range tc.expectContain {
-					assert.Contains(t, section, expected)
-				}
-			}
-		})
-	}
 }
 
 // TestValidateServiceFile_EdgeCases tests edge cases in service file validation.
@@ -379,6 +280,164 @@ func TestValidateStackFile_EdgeCases(t *testing.T) {
 		result := validateStackFile("/non/existent/file.yml")
 		assert.False(t, result)
 	})
+}
+
+// TestCheckDependencies_ParsesYAML covers rendered files the old line-based
+// scan misread: two-space indentation, list-form labels, a service name with an
+// underscore, and top-level keys after the last service.
+func TestCheckDependencies_ParsesYAML(t *testing.T) {
+	tests := []struct {
+		name    string
+		content string
+		want    int
+	}{
+		{
+			name:    "two-space indentation, missing depends_on",
+			content: "services:\n  app:\n    image: app\n  app-db:\n    image: postgres\n",
+			want:    1,
+		},
+		{
+			name:    "top-level networks do not put the last service on proxynet",
+			content: "services:\n    web:\n        labels:\n            traefik.enable: \"true\"\nnetworks:\n    proxynet:\n        external: true\n",
+			want:    1,
+		},
+		{
+			name:    "list-form labels, off proxynet",
+			content: "services:\n    my_web:\n        labels:\n            - traefik.enable=true\n        networks:\n            - internal\n",
+			want:    1,
+		},
+		{
+			name:    "list-form labels and networks, on proxynet",
+			content: "services:\n    web:\n        labels:\n            - traefik.enable=true\n        networks:\n            - proxynet\n",
+			want:    0,
+		},
+		{
+			name:    "map-form networks, on proxynet",
+			content: "services:\n    web:\n        labels:\n            traefik.enable: \"true\"\n        networks:\n            proxynet: {}\n",
+			want:    0,
+		},
+		{
+			name:    "database without a parent service",
+			content: "services:\n    app-db:\n        image: postgres\n",
+			want:    0,
+		},
+		{
+			name:    "unparseable file is skipped",
+			content: "services: [unclosed\n",
+			want:    0,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg := newTestComposeDir(t, map[string]string{"stack.yml.tmpl": tt.content})
+			assert.Equal(t, tt.want, checkDependencies(cfg, lintScope{}))
+		})
+	}
+}
+
+// TestRunLint_Target pins that [target] narrows the run to one manifest and the
+// findings that involve it, instead of being ignored.
+func TestRunLint_Target(t *testing.T) {
+	oldRepoPaths := lintRepoPaths
+	lintRepoPaths = false
+	t.Cleanup(func() { lintRepoPaths = oldRepoPaths })
+
+	root := t.TempDir()
+	write := func(path, content string) {
+		t.Helper()
+		full := filepath.Join(root, "manifest", path)
+		require.NoError(t, os.MkdirAll(filepath.Dir(full), 0o755))
+		require.NoError(t, os.WriteFile(full, []byte(content), 0o644))
+	}
+	require.NoError(t, os.WriteFile(filepath.Join(root, "bosun.yaml"), nil, 0o644))
+	write("provisions/webapp.yml", "compose:\n  services:\n    ${name}: {image: app}\n")
+	write("services/good.yml", "name: good\nprovisions: [webapp]\n")
+	write("services/broken.yml", "name: broken\n")
+	write("services/worker.yml", "name: worker\nprovisions: [webapp]\n")
+	write("services/renamed.yml", "name: api\nprovisions: [webapp]\n")
+	write("services/app.yml", "name: app\nprovisions: [webapp]\ncompose:\n  services:\n    app-db: {image: postgres}\n")
+	write("services/suite.yml", "name: suite\ntype: raw\nprovisions: [webapp]\ncompose:\n  pg: {image: postgres}\n  redis: {image: redis}\n")
+	write("services/ap.yml", "name: ap\nprovisions: [webapp]\n")
+	write("services/unrenderable.yml", "name: unrenderable\nprovisions: [missing]\n")
+	write("stacks/media.yml", "include: [good.yml]\n")
+	write("stacks/other.yml", "include: [good.yml]\n")
+	write("stacks/quiet.yml", "include: [good.yml]\n")
+	write("output/compose/media.yml.tmpl", "services:\n    good:\n        ports: [\"8080:80\"]\n")
+	write("output/compose/other.yml.tmpl", "services:\n    api:\n        ports: [\"8080:80\"]\n        depends_on: [worker]\n    worker:\n        depends_on: [api]\n")
+	write("output/compose/apps.yml.tmpl", "services:\n    app: {depends_on: [app-db]}\n    app-db:\n        ports: [\"5432:5432\"]\n    pg:\n        ports: [\"5432:5432\"]\n")
+	t.Chdir(root)
+
+	tests := []struct {
+		name    string
+		args    []string
+		wantErr string // empty means success
+	}{
+		{name: "no target reports everything", wantErr: "4 lint error(s)"},
+		{name: "valid stack without findings", args: []string{"quiet"}},
+		{name: "extension is accepted", args: []string{"quiet.yml"}},
+		{name: "stack in a port conflict", args: []string{"media"}, wantErr: "1 lint error(s)"},
+		{name: "stack with a conflict and a cycle", args: []string{"other"}, wantErr: "2 lint error(s)"},
+		{name: "service in a port conflict", args: []string{"good"}, wantErr: "1 lint error(s)"},
+		{name: "service in a cycle", args: []string{"worker"}, wantErr: "1 lint error(s)"},
+		{name: "service rendered under another name", args: []string{"renamed"}, wantErr: "2 lint error(s)"},
+		{name: "companion container in a port conflict", args: []string{"app"}, wantErr: "1 lint error(s)"},
+		{name: "raw manifest with its own container names", args: []string{"suite"}, wantErr: "1 lint error(s)"},
+		{name: "service without findings", args: []string{"ap"}},
+		{name: "unrenderable service reports everything", args: []string{"unrenderable"}, wantErr: "3 lint error(s)"},
+		{name: "invalid service", args: []string{"broken"}, wantErr: "1 lint error(s)"},
+		{name: "unknown name", args: []string{"typo"}, wantErr: `no service or stack manifest named "typo"`},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := runLint(lintCmd, tt.args)
+			if tt.wantErr == "" {
+				assert.NoError(t, err)
+				return
+			}
+			assert.ErrorContains(t, err, tt.wantErr)
+		})
+	}
+}
+
+// TestRunLint_TargetVerdict pins the closing line of a run without errors: a
+// service that cannot be rendered must not be called valid.
+func TestRunLint_TargetVerdict(t *testing.T) {
+	oldRepoPaths := lintRepoPaths
+	lintRepoPaths = false
+	t.Cleanup(func() { lintRepoPaths = oldRepoPaths })
+
+	root := t.TempDir()
+	for path, content := range map[string]string{
+		"bosun.yaml":                      "",
+		"manifest/provisions/webapp.yml":  "compose:\n  services:\n    ${name}: {image: app}\n",
+		"manifest/services/good.yml":      "name: good\nprovisions: [webapp]\n",
+		"manifest/services/no-render.yml": "name: no-render\nprovisions: [missing]\n",
+	} {
+		full := filepath.Join(root, path)
+		require.NoError(t, os.MkdirAll(filepath.Dir(full), 0o755))
+		require.NoError(t, os.WriteFile(full, []byte(content), 0o644))
+	}
+	t.Chdir(root)
+
+	tests := []struct {
+		target  string
+		want    string
+		notWant string
+	}{
+		{target: "good", want: "good is valid!", notWant: "could not be rendered"},
+		{target: "no-render", want: "no-render could not be rendered", notWant: "is valid!"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.target, func(t *testing.T) {
+			output := captureColoredStdout(t, func() {
+				assert.NoError(t, runLint(lintCmd, []string{tt.target}))
+			})
+			assert.Contains(t, output, tt.want)
+			assert.NotContains(t, output, tt.notWant)
+		})
+	}
 }
 
 func TestRunLint_RepoPaths(t *testing.T) {

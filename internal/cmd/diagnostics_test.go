@@ -1,14 +1,20 @@
 package cmd
 
 import (
+	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
 
+	"github.com/moby/moby/api/types/container"
+	"github.com/moby/moby/client"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/cameronsjo/bosun/internal/config"
+	"github.com/cameronsjo/bosun/internal/docker"
+	"github.com/cameronsjo/bosun/internal/docker/dockertest"
 )
 
 func TestStatusCmd_Help(t *testing.T) {
@@ -164,6 +170,113 @@ func TestShowProvisionTimestamps(t *testing.T) {
 	t.Run("handles non-existent directory", func(t *testing.T) {
 		showProvisionTimestamps("/nonexistent/dir", "/tmp")
 	})
+}
+
+// vanishedEntry is a directory entry whose file was removed after listing.
+type vanishedEntry struct{ os.DirEntry }
+
+func (vanishedEntry) Info() (os.FileInfo, error) { return nil, os.ErrNotExist }
+
+func TestPrintProvisionTimestamp_VanishedFile(t *testing.T) {
+	output := captureStdout(t, func() {
+		assert.False(t, printProvisionTimestamp("/m", "/m/output/gone.yml", vanishedEntry{}))
+	})
+	assert.Empty(t, output)
+}
+
+// TestPrintYachtStatus_SingleListing pins that the dashboard reads one full
+// container listing and never looks a container up again by name. A second
+// lookup used to panic when the container was gone by then.
+func TestPrintYachtStatus_SingleListing(t *testing.T) {
+	mock := dockertest.NewMockDockerAPI()
+	fullListings := 0
+	mock.ContainerListFunc = func(_ context.Context, options client.ContainerListOptions) (client.ContainerListResult, error) {
+		if len(options.Filters) > 0 {
+			return client.ContainerListResult{}, errors.New("container is gone")
+		}
+		if !options.All {
+			// GetAllContainerStats lists the running containers itself.
+			return client.ContainerListResult{}, nil
+		}
+		fullListings++
+		return client.ContainerListResult{Items: []container.Summary{
+			{ID: "1", Names: []string{"/traefik"}, State: "running", Status: "Up 2 hours (healthy)"},
+			{ID: "2", Names: []string{"/authelia"}, State: "running", Status: "Up 2 hours (unhealthy)"},
+			{ID: "3", Names: []string{"/web"}, State: "running", Status: "Up 1 hour"},
+			{ID: "4", Names: []string{"/broken"}, State: "running", Status: "Up 1 hour (unhealthy)"},
+			{ID: "5", Names: []string{"/idle"}, State: "paused", Status: "Up 1 hour (Paused)"},
+			{ID: "6", Names: []string{"/bosun"}, State: "running", Status: "Up 3 hours"},
+			{ID: "7", Names: []string{"/old"}, State: "exited", Status: "Exited (0) 2 days ago"},
+		}}, nil
+	}
+
+	output := captureColoredStdout(t, func() {
+		err := printYachtStatus(context.Background(), docker.NewClientWithAPI(mock), []string{"traefik", "authelia", "gatus"})
+		assert.NoError(t, err)
+	})
+
+	assert.Equal(t, 1, fullListings)
+	assert.Equal(t, 2, mock.ContainerListCalls, "one dashboard listing plus the one inside the stats call")
+	for _, want := range []string{
+		"5 running / 7 total", "Health: 2 unhealthy", "broken: Up 1 hour (unhealthy)",
+		"* traefik\n", "* authelia (unhealthy)", "o gatus (not running)",
+		"* web (Up 1 hour)", "* broken (unhealthy)", "* idle (Up 1 hour (Paused))",
+	} {
+		assert.Contains(t, output, want)
+	}
+	assert.NotContains(t, output, "* old")
+	assert.NotContains(t, output, "* bosun")
+	assert.NotContains(t, output, "  old: ", "recent activity stops at its display limit")
+}
+
+func TestPrintYachtStatus_ListFailure(t *testing.T) {
+	mock := dockertest.NewMockDockerAPI()
+	mock.ContainerListFunc = func(context.Context, client.ContainerListOptions) (client.ContainerListResult, error) {
+		return client.ContainerListResult{}, errors.New("daemon went away")
+	}
+	err := printYachtStatus(context.Background(), docker.NewClientWithAPI(mock), nil)
+	assert.ErrorContains(t, err, "daemon went away")
+}
+
+// TestStatusAndLog_FatalErrorsExitNonzero runs both commands through cobra:
+// a returned error is what makes the process exit 1.
+func TestStatusAndLog_FatalErrorsExitNonzero(t *testing.T) {
+	tests := []struct {
+		command string
+		want    string
+	}{
+		{"status", "docker not available"},
+		{"log", "load config"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.command, func(t *testing.T) {
+			dir := t.TempDir()
+			t.Chdir(dir)
+			t.Setenv("BOSUN_TARGETS", "")
+			t.Setenv("BOSUN_STATE_DIR", dir)
+			t.Setenv("DOCKER_HOST", "unix://"+filepath.Join(dir, "absent.sock"))
+
+			var cobraOut string
+			var err error
+			printed := captureAllOutput(t, func() {
+				cobraOut, err = executeCmd(t, tt.command, "--help=false")
+			})
+
+			require.Error(t, err)
+			assertErrorPrintedOnce(t, printed, cobraOut, tt.want)
+			assert.NotContains(t, cobraOut, "Usage:")
+		})
+	}
+}
+
+// TestRunLog_Success covers the normal path, which must still return nil.
+func TestRunLog_Success(t *testing.T) {
+	root := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(root, "bosun.yaml"), nil, 0o644))
+	t.Chdir(root)
+
+	output := captureColoredStdout(t, func() { assert.NoError(t, runLog(nil, nil)) })
+	assert.Contains(t, output, "--- Deploy Tags ---")
 }
 
 // TestFormatBytes_AdditionalCases tests additional edge cases for formatBytes.

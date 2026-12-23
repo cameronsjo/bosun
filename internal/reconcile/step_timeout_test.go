@@ -186,15 +186,19 @@ func TestStepInterrupted(t *testing.T) {
 
 func TestStepTimeoutDefaults(t *testing.T) {
 	r := NewReconciler(&Config{})
+	assert.Equal(t, DefaultDecryptTimeout, r.decryptTimeout())
 	assert.Equal(t, DefaultRenderTimeout, r.renderTimeout())
 	assert.Equal(t, DefaultPostSyncHookTimeout, r.postSyncHookTimeout())
 
+	r.config.DecryptTimeout = 3 * time.Second
 	r.config.RenderTimeout = time.Second
 	r.config.PostSyncHookTimeout = 2 * time.Second
+	assert.Equal(t, 3*time.Second, r.decryptTimeout())
 	assert.Equal(t, time.Second, r.renderTimeout())
 	assert.Equal(t, 2*time.Second, r.postSyncHookTimeout())
 
 	cfg := DefaultConfig()
+	assert.Equal(t, DefaultDecryptTimeout, cfg.DecryptTimeout)
 	assert.Equal(t, DefaultRenderTimeout, cfg.RenderTimeout)
 	assert.Equal(t, DefaultPostSyncHookTimeout, cfg.PostSyncHookTimeout)
 }

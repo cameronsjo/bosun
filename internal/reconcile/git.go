@@ -84,7 +84,6 @@ func init() {
 const (
 	GitCloneTimeout      = 5 * time.Minute
 	GitFetchTimeout      = 2 * time.Minute
-	GitLocalTimeout      = 30 * time.Second
 	SSHAgentProbeTimeout = 5 * time.Second
 	DefaultGitFetchDepth = 1
 
@@ -634,7 +633,7 @@ func (g *GitOps) Clone(ctx context.Context, depth int) error {
 
 // Pull fetches and resets to the remote branch.
 // Returns (changed, beforeCommit, afterCommit, error).
-// Uses GitFetchTimeout for network operations.
+// The fetch uses FetchTimeout; the local hard reset has no timeout.
 func (g *GitOps) Pull(ctx context.Context) (bool, string, string, error) {
 	start := time.Now()
 	logger := log.ComponentCtx(ctx, log.ComponentGit)
@@ -730,17 +729,11 @@ func (g *GitOps) Pull(ctx context.Context) (bool, string, string, error) {
 		return false, "", "", fmt.Errorf("failed to get remote reference: %w", err)
 	}
 
-	// Reset to remote branch (hard reset)
-	resetCtx, resetCancel := context.WithTimeout(ctx, GitLocalTimeout)
-	defer resetCancel()
-
-	// Check context before reset (go-git Reset doesn't take context)
-	select {
-	case <-resetCtx.Done():
-		return false, "", "", fmt.Errorf("context cancelled before reset")
-	default:
-	}
-
+	// Hard reset to the remote branch. This is unbounded: go-git's Reset takes
+	// no context, so once it starts neither a timeout nor cancellation stops it.
+	// Waiting on it from a goroutine would only abandon a writer that keeps
+	// changing the worktree. A context that is already done stops the pull at
+	// RemoteBranchExists above, before the worktree is touched.
 	err = worktree.Reset(&git.ResetOptions{
 		Commit: remoteRef.Hash(),
 		Mode:   git.HardReset,

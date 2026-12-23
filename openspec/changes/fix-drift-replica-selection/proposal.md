@@ -76,9 +76,9 @@ each time the observed container ID changes (`evaluateRestartBreaker`,
 ## Not changed
 
 - An unhealthy or restarting replica that is not the selected one is not
-  reported by drift or the health poll. Reporting every replica needs a
-  per-replica drift item (cameronsjo/bosun#853); the breaker no longer depends
-  on it.
+  reported by the health poll. This change did not report it in drift either;
+  `report-unhealthy-sibling-replicas` adds that (cameronsjo/bosun#853). The
+  breaker does not depend on it.
 - `docker compose run` one-off containers (`com.docker.compose.oneoff`) are
   still matched to their service. Excluding them is a separate change with its
   own `matchContainer` tests.
