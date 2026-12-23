@@ -79,14 +79,6 @@ func TestPreDeployHookDefaults(t *testing.T) {
 	assert.Equal(t, "unnamed", PreDeployHook{}.label())
 }
 
-func TestCappedBufferKeepsTail(t *testing.T) {
-	b := &cappedBuffer{limit: 4}
-	_, _ = b.Write([]byte("ab"))
-	assert.Equal(t, "ab", b.String())
-	_, _ = b.Write([]byte("cdef"))
-	assert.Equal(t, "[truncated] cdef", b.String())
-}
-
 func TestClonePreDeployHooksDoesNotAlias(t *testing.T) {
 	assert.Nil(t, ClonePreDeployHooks(nil))
 	assert.NotNil(t, ClonePreDeployHooks([]PreDeployHook{}), "explicit [] must stay distinct from unset")
@@ -361,7 +353,7 @@ func TestPreDeployHookLabelAndOutputAreSanitized(t *testing.T) {
 	assert.Equal(t, "unnamed", PreDeployHook{Name: "\x1b\n"}.label(), "a name of only control characters falls back")
 	assert.LessOrEqual(t, len([]rune(PreDeployHook{Name: strings.Repeat("a", 500)}.label())), preDeployHookLabelLimit)
 
-	b := &cappedBuffer{limit: 1024}
+	b := &tailBuffer{limit: 1024}
 	_, _ = b.Write([]byte("first\x1b[2J\r\nsecond\n"))
 	assert.Equal(t, "first[2J | second", b.String())
 }

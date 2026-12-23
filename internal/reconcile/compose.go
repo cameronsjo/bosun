@@ -74,8 +74,8 @@ func (d *DeployOps) ComposeUpMultiple(ctx context.Context, composeFiles []string
 	args := d.composeUpArgs(composeFiles)
 
 	cmd := dockerComposeCommandContext(ctx, args...)
-	var stderr bytes.Buffer
-	cmd.Stderr = &stderr
+	stderr := &headBuffer{}
+	cmd.Stderr = stderr
 
 	if err := cmd.Run(); err != nil {
 		if ctxErr := ctx.Err(); ctxErr != nil {
@@ -317,8 +317,8 @@ func (d *DeployOps) composeUpIsolated(ctx context.Context, composeFiles []string
 				rollbackCtx, cancel := cleanupContext()
 				rollbackArgs := d.buildUpArgs([]string{backupFile}, false)
 				rollbackCmd := dockerComposeCommandContext(rollbackCtx, rollbackArgs...)
-				var rollbackStderr bytes.Buffer
-				rollbackCmd.Stderr = &rollbackStderr
+				rollbackStderr := &headBuffer{}
+				rollbackCmd.Stderr = rollbackStderr
 
 				if rollbackErr := rollbackCmd.Run(); rollbackErr != nil {
 					logger.Error().
@@ -375,8 +375,8 @@ func (d *DeployOps) composeUpIsolated(ctx context.Context, composeFiles []string
 		orphanCtx, orphanCancel := context.WithTimeout(ctx, d.composeUpTimeout())
 		defer orphanCancel()
 		orphanCmd := dockerComposeCommandContext(orphanCtx, orphanArgs...)
-		var orphanStderr bytes.Buffer
-		orphanCmd.Stderr = &orphanStderr
+		orphanStderr := &headBuffer{}
+		orphanCmd.Stderr = orphanStderr
 
 		if orphanErr := orphanCmd.Run(); orphanErr != nil {
 			logger.Warn().
@@ -418,9 +418,10 @@ func (d *DeployOps) VerifyContainerHealth(ctx context.Context, composeFile strin
 	args := d.composeArgs(composeFile)
 	args = append(args, "ps", "--all", "--format", "json")
 	cmd := dockerComposeCommandContext(ctx, args...)
-	var stdout, stderr bytes.Buffer
+	var stdout bytes.Buffer
+	stderr := &headBuffer{}
 	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
+	cmd.Stderr = stderr
 
 	if err := cmd.Run(); err != nil {
 		return fmt.Errorf("failed to check container status: %w: %s", err, stderr.String())
@@ -476,8 +477,8 @@ func (d *DeployOps) ComposeUpRemote(ctx context.Context, host, composeDir string
 
 	err := retryWithBackoff(ctx, DefaultMaxRetries, func() error {
 		cmd := sshExecCommand(ctx, host, sshCmd)
-		var stderr bytes.Buffer
-		cmd.Stderr = &stderr
+		stderr := &headBuffer{}
+		cmd.Stderr = stderr
 
 		if err := cmd.Run(); err != nil {
 			return &sshCommandError{
@@ -543,9 +544,10 @@ func (d *DeployOps) classifyComposeFailureRemote(ctx context.Context, host, comp
 	}
 
 	cmd := sshExecCommand(ctx, host, sshCmd)
-	var stdout, stderr bytes.Buffer
+	var stdout bytes.Buffer
+	stderr := &headBuffer{}
 	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
+	cmd.Stderr = stderr
 
 	if err := cmd.Run(); err != nil {
 		return nil, fmt.Errorf("remote docker compose ps failed: %w: %s", err, stderr.String())
@@ -579,9 +581,10 @@ func (d *DeployOps) classifyComposeFailure(ctx context.Context, composeFiles []s
 	args = append(args, "ps", "--all", "--format", "json")
 
 	cmd := dockerComposeCommandContext(ctx, args...)
-	var stdout, stderr bytes.Buffer
+	var stdout bytes.Buffer
+	stderr := &headBuffer{}
 	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
+	cmd.Stderr = stderr
 
 	if err := cmd.Run(); err != nil {
 		return nil, fmt.Errorf("docker compose ps failed: %w: %s", err, stderr.String())
@@ -626,8 +629,8 @@ func (d *DeployOps) SignalContainer(ctx context.Context, containerName, signal s
 		Msg("Sending signal to container")
 
 	cmd := exec.CommandContext(ctx, "docker", "kill", "--signal="+signal, containerName)
-	var stderr bytes.Buffer
-	cmd.Stderr = &stderr
+	stderr := &headBuffer{}
+	cmd.Stderr = stderr
 
 	if err := cmd.Run(); err != nil {
 		return fmt.Errorf("docker kill signal failed: %w: %s", err, stderr.String())
@@ -666,8 +669,8 @@ func (d *DeployOps) SignalContainerRemote(ctx context.Context, host, containerNa
 
 	return retryWithBackoff(ctx, DefaultMaxRetries, func() error {
 		cmd := sshExecCommand(ctx, host, sshCmd)
-		var stderr bytes.Buffer
-		cmd.Stderr = &stderr
+		stderr := &headBuffer{}
+		cmd.Stderr = stderr
 
 		if err := cmd.Run(); err != nil {
 			return fmt.Errorf("remote docker kill signal failed: %w: %s", err, stderr.String())
