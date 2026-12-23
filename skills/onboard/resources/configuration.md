@@ -534,7 +534,8 @@ post_sync_hooks:
 - After a successful local deploy, content-hash results are authoritative even when both path lists are empty; standard-copy results use non-empty created/written or deleted paths directly and fall back to git diff only when both lists are empty. The fallback uses the last successfully deployed commit and normalizes repo-relative paths into the same staging-relative namespace. Remote deploys fire all hooks regardless of either path list
 - Each changed deploy path is matched against hook glob patterns
 - Each container is restarted at most once per deploy, even if multiple patterns match
-- Hooks only run when dry run is disabled and a previous commit exists (skipped on first deploy)
+- Hooks never run on a dry run or a clean first deploy
+- With content-hash sync (the default), a deploy that fails before its hooks finish keeps the changed paths as `owed_hook_paths` in deploy state, a failed first deploy included. The next hook pass evaluates them with its own changes, even when the retry finds the files unchanged. See [gitops.md](gitops.md)
 - Invalid `exec` hooks fail configuration validation before any target deploys; this applies to root and per-target hooks from `bosun.yaml`, `BOSUN_POST_SYNC_HOOKS`, and `BOSUN_TARGETS`. A newly pulled invalid hook also aborts the current reconciliation instead of falling back to stale hook configuration.
 
 ### Environment Variable Override
