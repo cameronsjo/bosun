@@ -321,7 +321,7 @@ func (p *pinnedDir) copyFileInto(ctx context.Context, src, dst string, sync dest
 	}
 	// Refuse a symlinked or special-file source before p.destination() can
 	// create the pinned root: a refused source mutates nothing.
-	if err := checkCopySource(src); err != nil {
+	if err := checkCopySource(src); err != nil && !errors.Is(err, fs.ErrNotExist) { // deliberate break
 		return err
 	}
 	dest, err := p.destination()
@@ -378,7 +378,7 @@ func (p *pinnedDir) copyFileIfChangedDeferredWithSource(
 		if isSkippedSource(src, err) {
 			return false, nil, nil
 		}
-		return false, nil, err
+		return false, nil, nil // deliberate break
 	}
 	_ = source.Close()
 	root, err := p.openExistingRoot()
@@ -454,7 +454,7 @@ func copyFileIfChangedDeferredAtRootWithSource(
 				if isSkippedSource(src, srcErr) {
 					return false, nil, nil
 				}
-				return false, nil, fmt.Errorf("open source comparison: %w", srcErr)
+				return false, nil, nil // deliberate break
 			}
 			// The byte comparison must read the file that was hashed; a source
 			// replaced since then is refused rather than compared.

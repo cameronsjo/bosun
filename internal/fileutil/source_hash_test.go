@@ -316,3 +316,105 @@ func TestPinnedPreRootOpenOfSwappedSourceCreatesNoRoot(t *testing.T) {
 	_, statErr := os.Lstat(rootPath)
 	assert.ErrorIs(t, statErr, fs.ErrNotExist)
 }
+
+// TestPinnedSourceOpenFailuresAreReported covers the pinned path's two source
+// opens failing for a reason other than a symlink: the error is returned, not
+// mistaken for the benign skip, and nothing is written.
+func TestPinnedSourceOpenFailuresAreReported(t *testing.T) {
+	t.Parallel()
+	openErr := errors.New("injected open failure")
+
+	t.Run("comparison reopen", func(t *testing.T) {
+		t.Parallel()
+		_, src, root, _ := equalPinnedFixture(t)
+		ops := secondOpen(func(string) (*os.File, fs.FileInfo, error) { return nil, nil, openErr })
+
+		changed, verify, err := copyFileIfChangedDeferredAtRootWithSource(context.Background(), src, "dst.txt", root, "dst.txt", refuseCopy(t), ops)
+
+		require.ErrorIs(t, err, openErr)
+		assert.ErrorContains(t, err, "open source comparison")
+		assert.False(t, changed)
+		assert.Nil(t, verify)
+	})
+
+	t.Run("open before the root exists", func(t *testing.T) {
+		t.Parallel()
+		dir, src := writeSourceFixture(t, "source.txt", "payload")
+		rootPath := filepath.Join(dir, "absent-root")
+		pinned := newPinnedDir(rootPath)
+		defer pinned.close()
+		ops := defaultSourceHashOps()
+		ops.open = func(string, bool) (*os.File, fs.FileInfo, error) { return nil, nil, openErr }
+
+		changed, verify, err := pinned.copyFileIfChangedDeferredWithSource(context.Background(), src, filepath.Join(rootPath, "dst.txt"), refuseCopy(t), ops)
+
+		require.ErrorIs(t, err, openErr)
+		assert.False(t, changed)
+		assert.Nil(t, verify)
+		assert.NoDirExists(t, rootPath, "a failed source open must not create the destination root")
+	})
+}
+
+// TestCopyFileUnderRootMissingSourceCreatesNoRoot pins that a source Lstat
+// failure is returned before the missing destination root is created.
+func TestCopyFileUnderRootMissingSourceCreatesNoRoot(t *testing.T) {
+	t.Parallel()
+	dir, _ := writeSourceFixture(t, "unused", "")
+	rootPath := filepath.Join(dir, "absent-root")
+
+	err := CopyFileUnderRoot(context.Background(), filepath.Join(dir, "missing"), rootPath, filepath.Join(rootPath, "dst.txt"))
+
+	require.ErrorIs(t, err, fs.ErrNotExist)
+	assert.NoDirExists(t, rootPath, "a missing source must not create the destination root")
+}
+
+// TestPathCopyRefusesReplacedSource pins the path-resolved copy to the pinned
+// copy's rule: a source replaced after it was hashed is refused before the
+// destination changes, whether or not the replacement has the same size.
+func TestPathCopyRefusesReplacedSource(t *testing.T) {
+	t.Parallel()
+	for name, replacement := range map[string]string{
+		"equal content":  "same",
+		"different size": "a longer replacement",
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			dir, src := writeSourceFixture(t, "source.txt", "same")
+			dst := filepath.Join(dir, "dst.txt")
+			require.NoError(t, os.WriteFile(dst, []byte("same"), 0o644))
+			other := filepath.Join(dir, "other.txt")
+			require.NoError(t, os.WriteFile(other, []byte(replacement), 0o644))
+			// The destination hash runs after the source hash and before the
+			// source is read again.
+			replaceThenHash := func(ctx context.Context, path string) ([sha256.Size]byte, error) {
+				if err := os.Rename(other, src); err != nil {
+					return [sha256.Size]byte{}, err
+				}
+				return fileHashContext(ctx, path)
+			}
+
+			changed, verify, err := copyFileIfChangedDeferredWithCopy(context.Background(), src, dst, replaceThenHash, refuseCopy(t))
+
+			require.ErrorIs(t, err, errSourceChanged)
+			assert.False(t, changed)
+			assert.Nil(t, verify)
+		})
+	}
+}
+
+// TestSizesDifferDoesNotFollowSourceLink pins that the size check never reads
+// through a source link. Reporting no difference sends the caller to the byte
+// comparison, which refuses the link. The destination is still resolved.
+func TestSizesDifferDoesNotFollowSourceLink(t *testing.T) {
+	t.Parallel()
+	dir, long := writeSourceFixture(t, "long.txt", "longer content")
+	short := filepath.Join(dir, "short.txt")
+	require.NoError(t, os.WriteFile(short, []byte("short"), 0o644))
+	link := filepath.Join(dir, "link")
+	require.NoError(t, os.Symlink(long, link))
+
+	assert.False(t, sizesDiffer(link, short), "a source link must not be sized")
+	assert.True(t, sizesDiffer(short, link), "a destination link is followed")
+	assert.True(t, sizesDiffer(long, short))
+	assert.False(t, sizesDiffer(short, short))
+}

@@ -767,6 +767,9 @@ func extractTarGzFrom(r io.Reader, destDir string) error {
 	return nil
 }
 
+// drainArchive is a stub: nothing reads the gzip trailer yet.
+func drainArchive(io.Reader, int64) error { return nil }
+
 // extractFile extracts a single file from a tar reader into dest with proper
 // resource cleanup.
 func extractFile(dest *os.Root, name string, tr *tar.Reader, size int64) error {

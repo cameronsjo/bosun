@@ -33,6 +33,8 @@ var ErrUnsupportedFileType = errors.New("unsupported file type")
 // change tracking while still surfacing the error.
 var ErrPostWriteVerification = errors.New("post-write verification failed")
 
+var errSourceChanged = errors.New("source changed while comparing")
+
 // warnSymlinkSkipped emits a structured warning when a symlink is encountered
 // during a file copy operation and will be skipped.
 func warnSymlinkSkipped(path string) {
