@@ -118,6 +118,16 @@ alerts:
 Each gate defaults on its own: `on_failure` and `on_recovery` to true, `on_success` to false.
 Setting one never changes another, and an explicit `false` is honored.
 
+The gates can also be set from the environment, which wins over `bosun.yaml` at startup and on every config reload:
+
+| Variable | Overrides | Default |
+|----------|-----------|---------|
+| `BOSUN_ALERT_ON_SUCCESS` | `on_success` | `false` |
+| `BOSUN_ALERT_ON_FAILURE` | `on_failure` | `true` |
+| `BOSUN_ALERT_ON_RECOVERY` | `on_recovery` | `true` |
+
+Accepted values are `true`/`false`, `1`/`0`, `yes`/`no` and `on`/`off`, in any case. An empty variable counts as unset. Any other value stops the daemon, `bosun reconcile` and `bosun validate` with an error naming the variable, so a typo never applies a default. `bosun alert status` logs a warning for it and shows the value the gate would otherwise have.
+
 ### Interrupted reconciliations
 
 Bosun distinguishes daemon shutdown from a commit-caused failure only when the
@@ -158,7 +168,7 @@ ordinary counted failures.
 
 ## Which Source Wins
 
-Every alert setting resolves the same way, in the daemon, in `bosun reconcile`, and in `bosun alert status` and `bosun alert test`. The order below applies to each setting that has both names; the webhook URL, method and headers have only a `BOSUN_` name and are described after the list:
+Every alert setting resolves the same way, in the daemon, in `bosun reconcile`, and in `bosun alert status` and `bosun alert test`. The order below applies to each setting that has both names; the alert gates and the webhook URL, method and headers have only a `BOSUN_` name; the gates are described under [Alert Settings](#alert-settings) and the webhook settings after the list:
 
 1. the `BOSUN_` environment variable (for example `BOSUN_SENDGRID_API_KEY`)
 2. the legacy unprefixed variable (`SENDGRID_API_KEY`)

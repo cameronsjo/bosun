@@ -305,7 +305,7 @@ alerts:
   on_success: false  # Send alerts on successful deploys and recoveries (opt-in)
 ```
 
-Both flags are re-read from `bosun.yaml` after each git pull, so changes take effect on the next reconciliation without restarting the daemon. Other reload-eligible fields include hooks, settle delay, deploy paths, and remove_orphans.
+Both flags are re-read from `bosun.yaml` after each git pull, so changes take effect on the next reconciliation without restarting the daemon. A gate set with `BOSUN_ALERT_ON_SUCCESS`, `BOSUN_ALERT_ON_FAILURE` or `BOSUN_ALERT_ON_RECOVERY` keeps the environment's value instead. Other reload-eligible fields include hooks, settle delay, deploy paths, and remove_orphans.
 
 ### Orphan Container Cleanup
 

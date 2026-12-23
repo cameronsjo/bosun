@@ -457,6 +457,9 @@ do not gain legacy aliases.
 | `BOSUN_WEBHOOK_URL` | config | Generic alert webhook URL (overrides `webhook_url`). When set, the URL and `BOSUN_WEBHOOK_HEADERS` replace both `webhook_url` and `webhook_headers` from the config file |
 | `BOSUN_WEBHOOK_HEADERS` | config | JSON object of headers for the alert webhook, e.g. `{"Authorization":"Bearer ..."}`. Used only together with `BOSUN_WEBHOOK_URL`; ignored, with a warning that names the variable and not its value, when the URL comes from the config file. Malformed JSON is ignored with a warning |
 | `BOSUN_WEBHOOK_METHOD` | config | HTTP method for the alert webhook (overrides `webhook_method`) |
+| `BOSUN_ALERT_ON_SUCCESS` | daemon, reconcile, config | Alert on successful deploys (default: `false`; overrides `alerts.on_success`, also across a config reload). Accepts `true`/`false`, `1`/`0`, `yes`/`no`, `on`/`off`; any other value fails daemon startup, `bosun reconcile` and `bosun validate` |
+| `BOSUN_ALERT_ON_FAILURE` | daemon, reconcile, config | Alert on failed deploys (default: `true`; overrides `alerts.on_failure`). Same values and refusal as `BOSUN_ALERT_ON_SUCCESS`; each gate resolves on its own |
+| `BOSUN_ALERT_ON_RECOVERY` | daemon, reconcile, config | Retract a failure alert once a run recovers (default: `true`; overrides `alerts.on_recovery`). Same values and refusal as `BOSUN_ALERT_ON_SUCCESS` |
 | `BOSUN_SSH_KEY` | reconcile | Explicit SSH key fallback for git operations; an agent wins only when it returns a signer, and a recognized SSH repository with no usable agent/key fails before network access |
 | `BOSUN_SSH_KNOWN_HOSTS` | reconcile | Known hosts file path |
 | `BOSUN_SSH_INSECURE_HOST_KEY` | reconcile | Skip host key verification (`true`/`false`) |
