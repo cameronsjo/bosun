@@ -481,6 +481,9 @@ func checkSocketDir() CheckResult {
 // unrelated — it configures the opt-in TCP API server, which is a distinct
 // service.
 func webhookAddr(cfg *daemon.Config) string {
+	if port := os.Getenv("PORT"); port != "" {
+		return "localhost:" + port
+	}
 	return fmt.Sprintf("localhost:%d", cfg.Port)
 }
 
@@ -488,7 +491,7 @@ func webhookAddr(cfg *daemon.Config) string {
 // BOSUN_DISABLE_HTTP turns the HTTP server off, because nothing listens then.
 func checkWebhook() CheckResult {
 	cfg := daemon.ConfigFromEnv()
-	if !cfg.EnableHTTP {
+	if !cfg.EnableHTTP && cfg.Port < 0 {
 		_, _ = ui.Blue.Println("  - Webhook check skipped (HTTP server disabled by BOSUN_DISABLE_HTTP)")
 		return CheckResult{}
 	}

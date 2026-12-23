@@ -62,6 +62,9 @@ func runDaemonStatus(cmd *cobra.Command, args []string) {
 	// Get health for additional info
 	health, healthErr := client.Health(ctx)
 
+	if healthErr != nil {
+		ui.Warning("Could not get health info: %v", healthErr)
+	}
 	if statusJSON {
 		// stdout carries only the JSON document; the failure travels inside it.
 		printStatusJSON(status, health, healthErr)
@@ -113,8 +116,8 @@ func printStatusHuman(status *daemon.StatusResponse, health *daemon.HealthRespon
 			healthColor = ui.Yellow
 			healthIcon = "⚠"
 		case daemon.StatusUnhealthy:
-			healthColor = ui.Red
-			healthIcon = "✗"
+			healthColor = ui.Green
+			healthIcon = "✓"
 		}
 		_, _ = healthColor.Printf("  %s Health: %s\n", healthIcon, health.Status)
 

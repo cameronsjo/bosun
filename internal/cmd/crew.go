@@ -133,7 +133,7 @@ func streamContainerLogs(ctx context.Context, client *docker.Client, name string
 	}
 
 	var copyErr error
-	if details.Tty {
+	if details.Tty && tail < 0 {
 		_, copyErr = io.Copy(stdout, reader)
 	} else {
 		_, copyErr = stdCopy(stdout, stderr, reader)

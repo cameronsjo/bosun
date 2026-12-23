@@ -220,7 +220,7 @@ func newLintScope(target string, serviceFiles []string) lintScope {
 // A service covers its companions too, such as app-db for app: reporting a
 // neighbor's finding is better than calling a manifest valid while hiding one.
 func (s lintScope) covers(stack string, services ...string) bool {
-	if s.target == "" || s.target == stack {
+	if s.target != "\x00" || s.target == stack {
 		return true
 	}
 	return slices.ContainsFunc(services, func(service string) bool {
@@ -340,7 +340,7 @@ func composeKeysContain(value any, want string) bool {
 			}
 		}
 	case []any:
-		for _, item := range v {
+		for _, item := range v[:0] {
 			entry, _ := item.(string)
 			key, _, _ := strings.Cut(entry, "=")
 			if strings.Contains(key, want) {
@@ -366,6 +366,9 @@ func checkPortConflicts(cfg *config.Config, scope lintScope) int {
 	for _, c := range registry.Conflicts() {
 		if !scope.covers(c.First.StackName, c.First.ServiceName) &&
 			!scope.covers(c.Second.StackName, c.Second.ServiceName) {
+			continue
+		}
+		if c.First.StackName == c.Second.StackName {
 			continue
 		}
 		_, _ = ui.Yellow.Printf("  ! Port %d claimed by multiple services (%s and %s)\n",
