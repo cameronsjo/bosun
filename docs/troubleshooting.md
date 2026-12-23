@@ -202,6 +202,10 @@ the transport applies it to the dial context and then hands the raw connection
 to `ssh.NewClientConn`, which honors no deadline. Tracked in
 [#655](https://github.com/cameronsjo/bosun/issues/655).
 
+The local hard reset after a fetch, and the checkout at the end of a clone, are
+also unbounded: go-git's reset takes no context, so nothing can stop either one
+once it starts.
+
 **Identifying it.** A bounded timeout logs at error level with the measured
 elapsed time next to the bound that expired:
 

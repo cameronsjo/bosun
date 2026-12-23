@@ -470,7 +470,7 @@ flowchart TD
 |-----------|---------|--------|
 | Git clone | 5 minutes | `GitCloneTimeout` |
 | Git fetch | 2 minutes | `GitFetchTimeout` |
-| Git local ops | 30 seconds | `GitLocalTimeout` |
+| Git local ops, hard reset included | None (go-git's reset takes no context) | — |
 | SSH connect | 5 seconds | `SSHConnectTimeout` |
 | SSH operations | 30 seconds | `SSHTimeout` |
 | File sync | 5 minutes | `FileSyncTimeout` |
