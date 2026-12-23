@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"sort"
@@ -35,6 +36,13 @@ const (
 // ErrInvalidName reports a snapshot or backup name that is not a single,
 // prefixed path element.
 var ErrInvalidName = errors.New("invalid name")
+
+var (
+	// errSymlinkedDir reports a directory entry that is a symlink.
+	errSymlinkedDir = errors.New("is a symlink")
+	// errNotDirectory reports an entry that is not a directory.
+	errNotDirectory = errors.New("is not a directory")
+)
 
 // restorableSuffixes are the output file suffixes GetRestoredFiles reports.
 // Compose output is written as <stack>.yml.tmpl, so filepath.Ext alone misses it.
@@ -71,12 +79,13 @@ type SnapshotInfo struct {
 
 type restoreOps struct {
 	stat         func(string) (os.FileInfo, error)
-	lstat        func(string) (os.FileInfo, error)
-	dirSize      func(string) (int64, error)
+	openSnapshot func(snapDir, name string) (*os.Root, error)
+	dirSize      func(*os.Root) (int64, error)
 	diskSpace    func(string, int64) error
 	hasContent   func(string) (bool, error)
 	mkdirAll     func(string, os.FileMode) error
-	copyDir      func(context.Context, string, string) error
+	copyOutput   func(outDir, dst string) error
+	copySnapshot func(snapshot *os.Root, dst string) error
 	removeAll    func(string) error
 	rename       func(string, string) error
 	now          func() time.Time
@@ -101,12 +110,13 @@ func (errs cleanupErrors) Unwrap() []error {
 func defaultRestoreOps() restoreOps {
 	return restoreOps{
 		stat:         os.Stat,
-		lstat:        os.Lstat,
-		dirSize:      getDirSize,
+		openSnapshot: openDirNoFollow,
+		dirSize:      getRootSize,
 		diskSpace:    checkDiskSpace,
 		hasContent:   dirHasContentForRestore,
 		mkdirAll:     os.MkdirAll,
-		copyDir:      fileutil.CopyDir,
+		copyOutput:   copyOutput,
+		copySnapshot: copyIntoDir,
 		removeAll:    os.RemoveAll,
 		rename:       os.Rename,
 		now:          time.Now,
@@ -171,7 +181,7 @@ func Create(manifestDir string) (string, error) {
 	}
 
 	// Copy output directory contents to snapshot
-	if err := fileutil.CopyDir(context.Background(), outDir, snapshotPath); err != nil {
+	if err := copyOutput(outDir, snapshotPath); err != nil {
 		// Clean up partial snapshot on error
 		if cleanupErr := os.RemoveAll(snapshotPath); cleanupErr != nil {
 			return "", fmt.Errorf("copy output to snapshot: %w (cleanup also failed: %v)", err, cleanupErr)
@@ -274,7 +284,6 @@ func restoreWithOps(manifestDir, snapshotName string, ops restoreOps) error {
 		return fmt.Errorf("restore snapshot: %w", err)
 	}
 	snapDir := snapshotsDir(manifestDir)
-	snapshotPath := filepath.Join(snapDir, snapshotName)
 	outDir := outputDir(manifestDir)
 
 	logger.Info().
@@ -283,25 +292,23 @@ func restoreWithOps(manifestDir, snapshotName string, ops restoreOps) error {
 		Str(log.FieldPath, manifestDir).
 		Msg("Restoring snapshot")
 
-	// Verify snapshot exists. Lstat, not Stat: a symlinked snapshot would
-	// otherwise be followed, and CopyDir skips a symlinked root, so the
-	// restore would replace output with an empty directory.
-	snapshotInfo, err := ops.lstat(snapshotPath)
-	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return fmt.Errorf("snapshot not found: %s", snapshotName)
-		}
+	// Verify the snapshot exists and pin it. A symlinked snapshot is refused, and
+	// everything below reads through the pinned handle: walking the snapshot by
+	// path again would let anyone who can write the snapshots directory swap a
+	// component for a symlink after this check (#830).
+	snapshotRoot, err := ops.openSnapshot(snapDir, snapshotName)
+	switch {
+	case errors.Is(err, os.ErrNotExist):
+		return fmt.Errorf("snapshot not found: %s", snapshotName)
+	case errors.Is(err, errSymlinkedDir), errors.Is(err, errNotDirectory):
+		return fmt.Errorf("snapshot %w: %s", err, snapshotName)
+	case err != nil:
 		return fmt.Errorf("inspect snapshot: %w", err)
 	}
-	if snapshotInfo.Mode()&os.ModeSymlink != 0 {
-		return fmt.Errorf("snapshot is a symlink: %s", snapshotName)
-	}
-	if !snapshotInfo.IsDir() {
-		return fmt.Errorf("snapshot is not a directory: %s", snapshotName)
-	}
+	defer func() { _ = snapshotRoot.Close() }()
 
 	// Check disk space for atomic restore (need space for temp copy)
-	snapshotSize, err := ops.dirSize(snapshotPath)
+	snapshotSize, err := ops.dirSize(snapshotRoot)
 	if err != nil {
 		return fmt.Errorf("calculate snapshot size: %w", err)
 	}
@@ -322,7 +329,7 @@ func restoreWithOps(manifestDir, snapshotName string, ops restoreOps) error {
 			return fmt.Errorf("create backup directory: %w", err)
 		}
 
-		if err := ops.copyDir(context.Background(), outDir, backupPath); err != nil {
+		if err := ops.copyOutput(outDir, backupPath); err != nil {
 			_ = ops.removeAll(backupPath)
 			return fmt.Errorf("create pre-rollback backup: %w", err)
 		}
@@ -339,10 +346,12 @@ func restoreWithOps(manifestDir, snapshotName string, ops restoreOps) error {
 		return fmt.Errorf("create temp restore directory: %w", err)
 	}
 
-	if err := ops.copyDir(context.Background(), snapshotPath, tempDir); err != nil {
+	if err := ops.copySnapshot(snapshotRoot, tempDir); err != nil {
 		_ = ops.removeAll(tempDir)
 		return fmt.Errorf("copy snapshot to temp: %w", err)
 	}
+	// Release the handle before pruning, which may remove this snapshot.
+	_ = snapshotRoot.Close()
 
 	// Step 2: Check if output directory exists (even if empty)
 	_, statErr := ops.stat(outDir)
@@ -396,6 +405,68 @@ func restoreWithOps(manifestDir, snapshotName string, ops restoreOps) error {
 		Msg("Snapshot restored successfully")
 
 	return nil
+}
+
+// openDirNoFollow opens the directory name inside parent, refusing a symlink and
+// an entry replaced between the check and the open. name is one path element.
+// parent is resolved by path, so it must be a directory only the operator can
+// replace.
+func openDirNoFollow(parent, name string) (*os.Root, error) {
+	parentRoot, err := os.OpenRoot(parent)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = parentRoot.Close() }()
+
+	info, err := parentRoot.Lstat(name)
+	if err != nil {
+		return nil, err
+	}
+	if info.Mode()&os.ModeSymlink != 0 {
+		return nil, errSymlinkedDir
+	}
+	if !info.IsDir() {
+		return nil, errNotDirectory
+	}
+	dir, err := parentRoot.OpenRoot(name)
+	if err != nil {
+		return nil, err
+	}
+	opened, err := dir.Stat(".")
+	if err == nil && !os.SameFile(info, opened) {
+		err = fmt.Errorf("directory %s changed while opening it", name)
+	}
+	if err != nil {
+		_ = dir.Close()
+		return nil, err
+	}
+	return dir, nil
+}
+
+// copyIntoDir copies the pinned src tree into the existing directory dst, which
+// is pinned too: a copy into the snapshots directory must not be redirected.
+func copyIntoDir(src *os.Root, dst string) error {
+	dstRoot, err := openDirNoFollow(filepath.Dir(dst), filepath.Base(dst))
+	if err != nil {
+		return fmt.Errorf("open copy destination %s: %w", dst, err)
+	}
+	defer func() { _ = dstRoot.Close() }()
+	return fileutil.CopyDirBetweenRoots(context.Background(), src, dstRoot)
+}
+
+// copyOutput copies the output directory into the existing directory dst. A
+// symlinked output directory is skipped with a warning, not followed.
+func copyOutput(outDir, dst string) error {
+	outRoot, err := openDirNoFollow(filepath.Dir(outDir), filepath.Base(outDir))
+	if errors.Is(err, errSymlinkedDir) {
+		log.Warn().Str(log.FieldPath, outDir).Msg("Output directory is a symlink, its contents are not copied")
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("open output directory: %w", err)
+	}
+	defer func() { _ = outRoot.Close() }()
+	return copyIntoDir(outRoot, dst)
 }
 
 // Cleanup removes snapshots and pre-rollback copies beyond the retention
@@ -532,20 +603,35 @@ func countFiles(dir string) int {
 // getDirSize calculates the total size of a directory tree.
 func getDirSize(dir string) (int64, error) {
 	var size int64
-	err := filepath.WalkDir(dir, func(path string, d os.DirEntry, err error) error {
+	err := filepath.WalkDir(dir, addFileSizes(&size))
+	return size, err
+}
+
+// getRootSize is getDirSize for a pinned directory. It fails on a directory name
+// that is not valid UTF-8, as CopyDirBetweenRoots does. Bosun names everything in
+// output/ from YAML, which is UTF-8, so only a foreign directory can hit this.
+func getRootSize(root *os.Root) (int64, error) {
+	var size int64
+	err := fs.WalkDir(fileutil.PinnedRootFS(root), ".", addFileSizes(&size))
+	return size, err
+}
+
+// addFileSizes returns a walk function that adds each non-directory's size to total.
+func addFileSizes(total *int64) fs.WalkDirFunc {
+	return func(_ string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
-		if !d.IsDir() {
-			info, err := d.Info()
-			if err != nil {
-				return err
-			}
-			size += info.Size()
+		if d.IsDir() {
+			return nil
 		}
+		info, err := d.Info()
+		if err != nil {
+			return err
+		}
+		*total += info.Size()
 		return nil
-	})
-	return size, err
+	}
 }
 
 // removeWithRetry attempts to remove a directory with retries for transient failures.

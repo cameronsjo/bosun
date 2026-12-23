@@ -58,8 +58,7 @@ type destination interface {
 type destinationSync func(dest destination, dir string) error
 
 // pathDestination resolves every name as an ordinary filesystem path. This is
-// the historic behaviour of CopyFile, CopyDir and their rollback, snapshot and
-// emergency callers.
+// the historic behaviour of CopyFile and CopyDir.
 type pathDestination struct{}
 
 func (pathDestination) mkdirAll(name string, mode fs.FileMode) error { return os.MkdirAll(name, mode) }

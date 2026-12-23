@@ -186,6 +186,17 @@ leave its root. Rollback archives are extracted beneath a fresh pinned
 temporary root and reject realized escapes through chained symlinks or
 hardlinks.
 
+Restores use the same boundary. A health-gate rollback and `bosun restore`
+write live files, and a rollback deletes them, through a handle pinned to the
+appdata root. A directory below it that is a symlink leaving the root, or any
+absolute symlink, is refused instead of followed. A rollback reports the refused
+files and continues with the rest; `bosun restore` stops at the first one, so
+files before it are already restored. A relative symlink that stays inside
+appdata is still followed, as for deploys. The appdata root itself may be a
+symlink for these two operations. `bosun mayday --rollback` reads the snapshot
+through the directory handle it checked, so a symlink swapped into
+`.bosun/snapshots/` during a rollback cannot pull outside files into the output.
+
 Before upgrading, use physical template source and include directory paths;
 arbitrary symlinked roots and ancestors are refused, apart from validated system
 aliases. Replace symlinked `.tmpl` files with regular template files. Directory
