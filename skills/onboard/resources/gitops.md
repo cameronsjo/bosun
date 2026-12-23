@@ -695,7 +695,7 @@ Drift is the difference between what you declared (in your deploy state) and wha
 1. The daemon periodically checks running containers against the declared deploy state
 2. It uses Docker Compose v2 labels (`com.docker.compose.project`, `com.docker.compose.service`) for authoritative matching
 3. Falls back to name-based parsing (`<project>-<service>-<replica>`) for containers without labels
-4. Observes one container per service: a running or restarting container wins over a stopped one, then the oldest, then the smallest container ID. Health never changes the pick, so a stopped leftover beside a running replica is not reported as `missing`. The restart breaker is separate: it watches every running or restarting container of a service, each with its own baseline, and a container it stopped stays tripped while a sibling runs
+4. Observes one container per service: a running or restarting container wins over a stopped one, then the oldest, then the smallest container ID. Health never changes the pick, so a stopped leftover beside a running replica is not reported as `missing`. The `unhealthy` type is the exception: it checks every replica (not `docker compose run` one-offs, nor another project's containers with the same service name) and reports one item per service that names each failing container, including one the restart breaker stopped. The restart breaker is separate: it watches every running or restarting container of a service, each with its own baseline, and a container it stopped stays tripped while a sibling runs
 5. Results are cached in the deploy state file
 
 A periodic drift check skips while a reconciliation runs or a reconcile trigger is waiting. A trigger that arrives during a drift check waits for that check to finish, then starts. Status endpoints are never blocked by a running drift check.
@@ -707,7 +707,7 @@ Under dry run (`bosun daemon -n`, `DRY_RUN=true`) the drift check observes only:
 | Type | Severity | Meaning |
 |------|----------|---------|
 | `missing` | Critical | Declared service is not running (or has exited) |
-| `unhealthy` | Critical | Service is running but health check is failing |
+| `unhealthy` | Critical | A replica of the service is running but its health check is failing, or is stuck restarting |
 | `image_mismatch` | Warning | Running image differs from declared image |
 
 ### Drift Alert Debounce
@@ -732,6 +732,7 @@ When drift is detected, bosun normally only sends alerts. With self-healing enab
 - **`BOSUN_DRIFT_SELF_HEAL_COOLDOWN`** or **`drift_self_heal_cooldown`** in `bosun.yaml`: Minimum interval between self-heal reconciliations. Default `15m`.
 - **`BOSUN_DRIFT_SELF_HEAL_MAX_ATTEMPTS`**: Positive maximum attempts for one stable set of drifted `service:type` items. Default `3`.
 - Self-heal skips when a reconciliation is already in progress (prevents infinite loops).
+- A service with several containers whose failing replicas were all tripped by the restart breaker is still reported and alerted, but does not trigger self-heal while another replica is still running: a redeploy would start them again, and the breaker does not stop a container it has already tripped. With no replica running the service is `missing`, which does trigger self-heal.
 - Self-heal fires asynchronously so it does not block the drift check loop.
 - Attempts and cooldown state persist in the deploy state file, so restarting the daemon does not restore a consumed budget.
 - A changed drift signature starts a fresh attempt budget but still honors the last global cooldown. Cleared drift re-arms a later recurrence only after drift checks stay clean for one hour (a clean check starts the interval, a clean check at least an hour later completes it, any drift in between restarts it); one briefly clean check, such as a crash-looping container caught running, keeps the consumed attempts and exhaustion.

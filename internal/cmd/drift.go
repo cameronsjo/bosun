@@ -383,6 +383,7 @@ func (s *liveDriftSession) collect(state *reconcile.DeployState, stateFile, proj
 		return nil, fmt.Errorf("collect actual state: %w", err)
 	}
 
+	reconcile.MarkBreakerStopped(actual, state.RestartTracking)
 	report := reconcile.CompareDrift(state.DeclaredServices, actual)
 
 	// Apply drift ignore rules from project config.
