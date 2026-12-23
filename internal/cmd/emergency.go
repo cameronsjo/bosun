@@ -57,6 +57,7 @@ var (
 	maydayList     bool
 	maydayRollback string
 	restoreList    bool
+	restoreTarget  string
 
 	// errorRegex matches common error indicators in logs
 	errorLogRegex = regexp.MustCompile(`(?i)(error|fatal|panic|exception)`)
@@ -822,11 +823,18 @@ func runComposeUp(ctx context.Context, composeFile string) error {
 	return cmd.Run()
 }
 
+// registerRestoreFlags defines the restore flags on cmd. Tests build an
+// isolated command with it, because other tests reset the global flags.
+func registerRestoreFlags(cmd *cobra.Command) {
+	cmd.Flags().BoolVarP(&restoreList, "list", "l", false, "List available backups")
+	cmd.Flags().StringVarP(&restoreTarget, "target", "t", "", "Use the backups of a single named target (from bosun.yaml targets: section)")
+}
+
 func init() {
 	maydayCmd.Flags().BoolVarP(&maydayList, "list", "l", false, "List available snapshots")
 	maydayCmd.Flags().StringVarP(&maydayRollback, "rollback", "r", "", "Rollback to a snapshot (use 'interactive' for menu)")
 
-	restoreCmd.Flags().BoolVarP(&restoreList, "list", "l", false, "List available backups")
+	registerRestoreFlags(restoreCmd)
 
 	rootCmd.AddCommand(maydayCmd)
 	rootCmd.AddCommand(overboardCmd)
