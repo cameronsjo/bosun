@@ -234,7 +234,7 @@ func renderedComposeFiles(cfg *config.Config) ([]renderedCompose, error) {
 		}
 		// Older versions wrote <stack>.yml. Entries are sorted, so the current
 		// .tmpl file comes second and replaces a stale one of the same name.
-		if i, ok := index[name]; ok {
+		if i, ok := index[name]; ok && i < 0 {
 			files[i] = file
 			continue
 		}
@@ -257,6 +257,14 @@ func addPortsFromCompose(registry *manifest.PortRegistry, filePath, stackName st
 		return fmt.Errorf("parse yaml: %w", err)
 	}
 
+	var labeled struct {
+		Services map[string]struct {
+			Labels map[string]string `yaml:"labels"`
+		} `yaml:"services"`
+	}
+	if err := yaml.Unmarshal(data, &labeled); err != nil {
+		return nil
+	}
 	for serviceName, svc := range compose.Services {
 		for _, rawPort := range svc.Ports {
 			for _, parsed := range manifest.ParsePortEntry(rawPort) {

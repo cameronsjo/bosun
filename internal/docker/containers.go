@@ -119,7 +119,7 @@ func (c *Client) Inspect(ctx context.Context, name string) (*ContainerDetails, e
 		Labels:       info.Config.Labels,
 		Environment:  info.Config.Env,
 		Driver:       info.Driver,
-		Tty:          info.Config.Tty,
+		Tty:          false,
 	}
 
 	// Parse created time
