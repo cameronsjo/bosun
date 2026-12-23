@@ -41,3 +41,23 @@ Drift SHALL report a service as `unhealthy` when it is not `missing` and a repli
 
 - **WHEN** a declared service has a healthy running replica and an exited one the restart breaker did not trip
 - **THEN** the drift report has no item for the service
+
+### Requirement: Self-Heal Leaves Tripped Replicas Alone
+
+Drift self-heal SHALL ignore the `unhealthy` item of a service with several containers when the restart breaker has tripped every failing replica of it. The item SHALL still be reported and alerted, and SHALL still end a clean interval. Other drift items SHALL still trigger self-heal.
+
+#### Scenario: Breaker-stopped sibling does not trigger self-heal
+
+- **WHEN** drift self-heal is enabled and the only drift is a replica the restart breaker stopped beside a healthy one
+- **THEN** no reconciliation is triggered and no attempt is consumed
+- **AND** the drift alert for the service is still sent
+
+#### Scenario: Replica tripped during the same check
+
+- **WHEN** the restart breaker trips and stops a crash-looping sibling during a drift check
+- **THEN** that check does not trigger self-heal for it
+
+#### Scenario: Other drift still self-heals
+
+- **WHEN** one service has a breaker-stopped replica and another declared service is missing
+- **THEN** self-heal is triggered for the missing service

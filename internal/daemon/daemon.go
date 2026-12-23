@@ -1910,6 +1910,7 @@ func (d *Daemon) runDriftCheckForTarget(ctx context.Context, target reconcile.Ta
 	// after that write succeeds, so a daemon restart cannot forget a consumed
 	// attempt or repeat an exhaustion alert.
 	previousSelfHeal := cloneDriftSelfHealTracking(state.DriftSelfHeal)
+	reconcile.HoldTrippedReplicas(report, actual, state.RestartTracking)
 	selfHeal := planSelfHeal(state, report, dcfg, false, time.Now())
 	var selfHealReservation *reconcileGoroutineReservation
 	if selfHeal.trigger {

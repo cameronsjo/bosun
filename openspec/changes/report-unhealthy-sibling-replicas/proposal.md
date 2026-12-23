@@ -18,6 +18,11 @@ reports nothing and the service looks healthy (cameronsjo/bosun#853).
 - A replica the restart breaker stopped keeps its service `unhealthy`. Otherwise
   the drift alert for a crash-looping sibling would be followed by a false
   "drift resolved" as soon as the breaker stopped it.
+- New requirement Self-Heal Leaves Tripped Replicas Alone. A redeploy would
+  start a breaker-stopped sibling again, and the breaker does not stop a
+  container it already tripped, so self-heal ignores such an item. It does not
+  stop a redeploy triggered by anything else from starting the replica, as
+  before.
 - A replica is a container of the same Compose project and service as the
   selected one that is not a `docker compose run` one-off. Without these two
   limits, a one-off that never passes the healthcheck, or an unrelated project
@@ -41,15 +46,17 @@ reports nothing and the service looks healthy (cameronsjo/bosun#853).
 
 ## Impact
 
-- Affected specs: reconcile (new requirement Drift Replica Health)
+- Affected specs: reconcile (new requirements Drift Replica Health and
+  Self-Heal Leaves Tripped Replicas Alone)
 - Affected code: `internal/reconcile/drift.go` (`ServiceContainer`,
   `CollectActualState`, `MarkBreakerStopped`, `CompareDrift`,
   `EnrichUnhealthyItems`) and the callers of `CompareDrift` in
-  `internal/reconcile/reconcile.go` and `internal/cmd/drift.go`
+  `internal/reconcile/reconcile.go` and `internal/cmd/drift.go`;
+  `internal/daemon/self_heal.go` and `internal/daemon/daemon.go`
 - All consumers of drift items (`bosun drift`, the daemon's alerts, self-heal,
   metrics, status API and web UI) read the same `service`/`type`/`actual`
-  fields and need no change. With `BOSUN_DRIFT_SELF_HEAL=true`, a failing
-  sibling now consumes self-heal attempts like any unhealthy service, within
-  the existing attempt bound.
+  fields. With `BOSUN_DRIFT_SELF_HEAL=true`, a failing sibling now consumes
+  self-heal attempts like any unhealthy service, within the existing attempt
+  bound, unless the breaker tripped it.
 - Affected docs: `docs/gitops.md`, `docs/commands.md`,
   `skills/onboard/resources/gitops.md`, `skills/onboard/resources/commands.md`

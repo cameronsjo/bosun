@@ -64,7 +64,16 @@ func planSelfHeal(
 		return decision
 	}
 
-	signature := reconcile.DriftSignature(report.Items)
+	// A replica the restart breaker tripped is drift, but redeploying would
+	// start it again with nothing left to stop it.
+	items := report.SelfHealItems()
+	decision.itemCount = len(items)
+	if len(items) == 0 {
+		decision.reason = "held_by_restart_breaker"
+		return decision
+	}
+
+	signature := reconcile.DriftSignature(items)
 	decision.signatureID = boundedSignatureID(signature)
 
 	if busy {

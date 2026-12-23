@@ -76,6 +76,21 @@ type DriftReport struct {
 	Items           []DriftItem
 	UnfilteredItems []DriftItem // All detected items before ignore rules are applied.
 	IgnoredCount    int         // Number of items filtered out by ignore rules
+	// heldServices names the services whose unhealthy item HoldTrippedReplicas
+	// excluded from self-heal.
+	heldServices map[string]bool
+}
+
+// SelfHealItems returns the reportable items a redeploy may fix: Items without
+// the ones HoldTrippedReplicas excluded.
+func (r *DriftReport) SelfHealItems() []DriftItem {
+	items := make([]DriftItem, 0, len(r.Items))
+	for _, item := range r.Items {
+		if item.Type != DriftUnhealthy || !r.heldServices[item.Service] {
+			items = append(items, item)
+		}
+	}
+	return items
 }
 
 // HasDrift returns true if any reportable drift remains after ignore rules.
@@ -505,15 +520,44 @@ func MarkBreakerStopped(actual []ActualService, tracking map[string]RestartTrack
 	for i := range actual {
 		for j := range actual[i].Containers {
 			c := &actual[i].Containers[j]
-			if c.ID == "" || isLiveState(c.State) {
+			if isLiveState(c.State) {
 				continue
 			}
-			for _, key := range trackedKeysFor(tracking, actual[i].Name) {
-				if entry := tracking[key]; entry.Tripped && entry.ContainerID == c.ID {
-					c.BreakerStopped = true
-				}
-			}
+			c.BreakerStopped = containerTripped(tracking, actual[i].Name, c.ID)
 		}
+	}
+}
+
+// containerTripped reports whether the restart breaker has tripped this exact
+// container of the service. An unknown ID never matches.
+func containerTripped(tracking map[string]RestartTrackingEntry, service, id string) bool {
+	if id == "" {
+		return false
+	}
+	for _, key := range trackedKeysFor(tracking, service) {
+		if entry := tracking[key]; entry.Tripped && entry.ContainerID == id {
+			return true
+		}
+	}
+	return false
+}
+
+// HoldTrippedReplicas excludes from self-heal every service with several
+// containers whose failing replicas are all tripped by the restart breaker. A
+// redeploy would start them again, and the breaker does not stop a container it
+// has already tripped, so they would crash-loop unprotected. The items are still
+// reported and alerted. Call it after the breaker has run, so a replica tripped
+// during this check is held too.
+func HoldTrippedReplicas(report *DriftReport, actual []ActualService, tracking map[string]RestartTrackingEntry) {
+	report.heldServices = make(map[string]bool)
+	for i := range actual {
+		failing, several := failingReplicas(&actual[i])
+		if !several || len(failing) == 0 {
+			continue
+		}
+		report.heldServices[actual[i].Name] = !slices.ContainsFunc(failing, func(c ServiceContainer) bool {
+			return !containerTripped(tracking, actual[i].Name, c.ID)
+		})
 	}
 }
 
