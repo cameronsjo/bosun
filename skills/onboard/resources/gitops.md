@@ -732,7 +732,7 @@ When drift is detected, bosun normally only sends alerts. With self-healing enab
 - **`BOSUN_DRIFT_SELF_HEAL_COOLDOWN`** or **`drift_self_heal_cooldown`** in `bosun.yaml`: Minimum interval between self-heal reconciliations. Default `15m`.
 - **`BOSUN_DRIFT_SELF_HEAL_MAX_ATTEMPTS`**: Positive maximum attempts for one stable set of drifted `service:type` items. Default `3`.
 - Self-heal skips when a reconciliation is already in progress (prevents infinite loops).
-- A service with several containers whose failing replicas were all tripped by the restart breaker is still reported and alerted, but does not trigger self-heal: a redeploy would start them again, and the breaker does not stop a container it has already tripped.
+- A service with several containers whose failing replicas were all tripped by the restart breaker is still reported and alerted, but does not trigger self-heal while another replica is still running: a redeploy would start them again, and the breaker does not stop a container it has already tripped. With no replica running the service is `missing`, which does trigger self-heal.
 - Self-heal fires asynchronously so it does not block the drift check loop.
 - Attempts and cooldown state persist in the deploy state file, so restarting the daemon does not restore a consumed budget.
 - A changed drift signature starts a fresh attempt budget but still honors the last global cooldown. Cleared drift re-arms a later recurrence only after drift checks stay clean for one hour (a clean check starts the interval, a clean check at least an hour later completes it, any drift in between restarts it); one briefly clean check, such as a crash-looping container caught running, keeps the consumed attempts and exhaustion.
