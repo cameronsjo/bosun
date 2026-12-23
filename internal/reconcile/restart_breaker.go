@@ -104,7 +104,6 @@ func evaluateRestartBreaker(
 					Tripped:              true,
 					TrippedAt:            prev.TrippedAt,
 					StabilityPending:     true,
-					RecoveredSinceAlert:  prev.RecoveredSinceAlert,
 				}
 			}
 			continue
@@ -684,8 +683,8 @@ func RunRestartBreaker(
 	}
 
 	// A tripped container that no longer exists, and that no new container with
-	// its Compose number took over, has nothing left to recover: clear its entry
-	// without a resolved alert, so the next deploy starts from a fresh baseline.
+	// its Compose number took over, has nothing left to recover: clear its entry,
+	// so the next deploy starts from a fresh baseline. Clearing is not a recovery.
 	// An unknown container list (a hand-built ActualService) never counts as gone.
 	listed := containerIDsByService(actual)
 	present := make(map[string]bool, len(actual))
@@ -716,6 +715,7 @@ func RunRestartBreaker(
 			Str("service", service).
 			Str("container_id", prev.ContainerID).
 			Str("tracking_key", key).
+			Bool("recovered_since_alert", prev.RecoveredSinceAlert).
 			Msg("Restart breaker: tripped container no longer exists and no container replaced it; clearing its entry without a resolved alert")
 	}
 
@@ -786,9 +786,6 @@ func RunRestartBreaker(
 
 	// A service that trips again starts a new alert cycle: a recovery before this
 	// trip alert no longer counts.
-	for _, service := range result.Tripped {
-		setRecoveredSinceAlert(result.Updated, service, false)
-	}
 
 	// The last tripped entry of a service went away without recovering. Report
 	// the service resolved only when a container recovered since its trip alert;

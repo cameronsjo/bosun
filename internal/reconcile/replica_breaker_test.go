@@ -2,6 +2,8 @@ package reconcile
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 	"testing"
@@ -120,6 +122,30 @@ func (h *breakerHarness) cycle() (*RestartBreakerResult, []ActualService) {
 	require.NoError(h.t, err)
 	h.state.RestartTracking = result.Updated
 	return result, actual
+}
+
+// recoverOneOfTwoTripped starts from two tripped replicas and runs the check in
+// which replica 1 recovers while replica 2 keeps looping (count 12). It returns
+// the tracking key of replica 2, which now remembers the recovery.
+func (h *breakerHarness) recoverOneOfTwoTripped() string {
+	h.t.Helper()
+	replica2 := "web#" + h.shortID("test-web-2")
+	h.items = []container.Summary{
+		h.replica("test-web-1", "running", 1000),
+		h.replica("test-web-2", "running", 2000),
+	}
+	h.state.RestartTracking = map[string]RestartTrackingEntry{
+		"web":    h.tripped("test-web-1", 9, true),
+		replica2: h.tripped("test-web-2", 9, false),
+	}
+	h.counts["test-web-1"] = 9
+	h.counts["test-web-2"] = 12
+
+	result, _ := h.cycle()
+	require.Empty(h.t, result.Resolved)
+	require.False(h.t, result.Updated["web"].Tripped)
+	require.True(h.t, result.Updated[replica2].RecoveredSinceAlert)
+	return replica2
 }
 
 // TestRunRestartBreaker_AlternatingReplicaStillTrips: the older replica of a
@@ -329,6 +355,107 @@ func TestRunRestartBreaker_RecoverThenClearReportsResolvedOnce(t *testing.T) {
 
 	third, _ := h.cycle()
 	assert.Empty(t, third.Resolved, "the resolved alert is sent once")
+}
+
+// TestRunRestartBreaker_RecoveryRememberedWhileReplicaKeepsLooping: as
+// RecoverThenClear, with a check between the recovery and the clear in which
+// the tripped replica is running and still looping. That check rewrites the
+// tripped entry, and the rewrite must carry the remembered recovery (#873).
+func TestRunRestartBreaker_RecoveryRememberedWhileReplicaKeepsLooping(t *testing.T) {
+	h := newBreakerHarness(t)
+	replica2 := h.recoverOneOfTwoTripped()
+
+	h.counts["test-web-2"] = 15 // still looping
+	looping, _ := h.cycle()
+	assert.Empty(t, looping.Resolved, "replica 2 is still tripped")
+	require.True(t, looping.Updated[replica2].Tripped)
+	assert.True(t, looping.Updated[replica2].RecoveredSinceAlert, "the remembered recovery survives a looping check")
+
+	h.items = []container.Summary{h.replica("test-web-1", "running", 1000)} // replica 2 is removed
+	cleared, _ := h.cycle()
+	assert.Equal(t, []string{"web"}, cleared.Resolved)
+
+	after, _ := h.cycle()
+	assert.Empty(t, after.Resolved, "the resolved alert is sent once")
+}
+
+// TestRunRestartBreaker_RecoveryRememberedAcrossDaemonRestart: the remembered
+// recovery goes through the state file between the recovery and the clear, as
+// when the daemon restarts there (#873). The JSON key is pinned too: renaming
+// it would drop the flag from state files already on disk.
+func TestRunRestartBreaker_RecoveryRememberedAcrossDaemonRestart(t *testing.T) {
+	h := newBreakerHarness(t)
+	replica2 := h.recoverOneOfTwoTripped()
+
+	stateFile := filepath.Join(t.TempDir(), "state.json")
+	require.NoError(t, SaveState(stateFile, h.state))
+	raw, err := os.ReadFile(stateFile)
+	require.NoError(t, err)
+	assert.Contains(t, string(raw), `"recovered_since_alert": true`)
+	h.state, err = LoadStateChecked(stateFile)
+	require.NoError(t, err)
+	assert.True(t, h.state.RestartTracking[replica2].RecoveredSinceAlert)
+
+	h.items = []container.Summary{h.replica("test-web-1", "running", 1000)} // replica 2 is removed
+	cleared, _ := h.cycle()
+	assert.Equal(t, []string{"web"}, cleared.Resolved)
+}
+
+// TestRunRestartBreaker_ClearLogDoesNotDenyResolvedAlert: the check that clears
+// the last tripped entry after a recovery reports the service resolved, so its
+// log must not say that no resolved alert is sent (#873).
+func TestRunRestartBreaker_ClearLogDoesNotDenyResolvedAlert(t *testing.T) {
+	h := newBreakerHarness(t)
+	h.recoverOneOfTwoTripped()
+
+	h.items = []container.Summary{h.replica("test-web-1", "running", 1000)} // replica 2 is removed
+	var cleared *RestartBreakerResult
+	logs := captureSOPSDebugLogs(t, func() { cleared, _ = h.cycle() })
+
+	require.Equal(t, []string{"web"}, cleared.Resolved)
+	assert.Contains(t, logs, "clearing its entry")
+	assert.Contains(t, logs, "reporting the service resolved")
+	assert.NotContains(t, logs, "without a resolved alert")
+}
+
+// TestRunRestartBreaker_RecoveryInSameTickAsNewTripDoesNotCount: replica 1
+// recovers in the check that trips replica 2. The trip alert sent for that
+// check starts a new alert cycle, so the recovery does not count toward it,
+// just as a recovery in an earlier check does not. Removing replica 2 then
+// reports nothing (#873).
+func TestRunRestartBreaker_RecoveryInSameTickAsNewTripDoesNotCount(t *testing.T) {
+	h := newBreakerHarness(t)
+	h.items = []container.Summary{
+		h.replica("test-web-1", "running", 1000),
+		h.replica("test-web-2", "restarting", 2000),
+	}
+	replica2 := "web#" + h.shortID("test-web-2")
+	now := time.Now()
+	h.state.RestartTracking = map[string]RestartTrackingEntry{
+		"web": h.tripped("test-web-1", 9, true),
+		replica2: {
+			RestartCount:         2,
+			CheckedAt:            now.Add(-3 * time.Minute),
+			BaselineRestartCount: 2,
+			BaselineAt:           now.Add(-8 * time.Minute),
+			ContainerID:          h.shortID("test-web-2"),
+			ContainerNumber:      "2",
+		},
+	}
+	h.counts["test-web-1"] = 9 // unchanged: stable, recovers
+	h.counts["test-web-2"] = 8 // six restarts on the baseline: trips
+
+	first, _ := h.cycle()
+	assert.Equal(t, []string{"web"}, first.Tripped)
+	assert.Empty(t, first.Resolved)
+	assert.False(t, first.Updated["web"].Tripped, "replica 1 recovered")
+	require.True(t, first.Updated[replica2].Tripped)
+	assert.False(t, first.Updated[replica2].RecoveredSinceAlert, "the new trip discards the recovery")
+
+	h.items = []container.Summary{h.replica("test-web-1", "running", 1000)} // replica 2 is removed
+	second, _ := h.cycle()
+	assert.Empty(t, second.Resolved, "no container recovered since the new trip alert")
+	assert.False(t, serviceTripped(second.Updated, "web"))
 }
 
 // TestRunRestartBreaker_ClearWithoutRecoveryReportsNothing: both replicas are

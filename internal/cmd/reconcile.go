@@ -412,7 +412,6 @@ func validateDriftIgnoreForCLI(cfg *reconcile.Config) error {
 func reconcilerOptionsForCLI() []reconcile.ReconcilerOption {
 	opts := []reconcile.ReconcilerOption{}
 	if reconcileNoAlerts {
-		ui.Info("Alerts disabled (--no-alerts)")
 		return opts
 	}
 	if alerter := createAlertManager(); alerter != nil {

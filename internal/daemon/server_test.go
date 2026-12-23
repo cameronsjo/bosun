@@ -80,9 +80,9 @@ func waitForServerTasks(t *testing.T, s *Server, timeout time.Duration) {
 // HTTP is disabled so New() skips creating its own http.Server;
 // we test handler methods directly via httptest.
 //
-// A t.Cleanup is registered that waits for background goroutines
-// spawned by webhook handlers (via Server.wg) so that the temp dir
-// is not removed while reconciliation is still in-flight.
+// A t.Cleanup is registered that cancels the daemon lifecycle and then waits
+// for background goroutines spawned by webhook handlers (via Server.wg), so
+// that the temp dir is not removed while reconciliation is still in-flight.
 func newTestDaemon(t *testing.T) (*Daemon, *Server) {
 	t.Helper()
 	tmpDir := t.TempDir()
@@ -107,10 +107,50 @@ func newTestDaemon(t *testing.T) (*Daemon, *Server) {
 
 	s := NewServer(d)
 
-	// Wait for background goroutines to finish before temp dir cleanup.
-	t.Cleanup(func() { waitForServerTasks(t, s, time.Second) })
+	// Wait for background goroutines to finish before temp dir cleanup. An
+	// accepted webhook starts a real reconcile, which can still be in a network
+	// git clone when the test body returns, so cancel it first: this cleanup
+	// runs before the one newDaemonForTest registered (#844).
+	t.Cleanup(func() {
+		waitForServerTasks(t, s, time.Second)
+	})
 
 	return d, s
+}
+
+// TestNewTestDaemonCleanupCancelsInFlightReconcile pins #844: a reconcile that
+// is still running when a handler test returns, such as a slow git clone, is
+// cancelled by the cleanup instead of failing the test after a fixed wait. The
+// stub returns only on cancellation, so without the cancel the subtest fails.
+func TestNewTestDaemonCleanupCancelsInFlightReconcile(t *testing.T) {
+	finished := make(chan error, 1)
+
+	t.Run("reconcile outlives the test body", func(t *testing.T) {
+		d, s := newUnauthenticatedTestDaemon(t)
+		started := make(chan struct{})
+		d.triggerReconcileFn = func(ctx context.Context, _ string, _ bool) error {
+			close(started)
+			<-ctx.Done()
+			finished <- ctx.Err()
+			return ctx.Err()
+		}
+
+		w := httptest.NewRecorder()
+		s.handleManualTrigger(w, httptest.NewRequest(http.MethodPost, "/webhook/manual", nil))
+		require.Equal(t, http.StatusAccepted, w.Code)
+		select {
+		case <-started:
+		case <-time.After(5 * time.Second):
+			t.Fatal("reconcile did not start")
+		}
+	})
+
+	select {
+	case err := <-finished:
+		assert.ErrorIs(t, err, context.Canceled)
+	default:
+		t.Fatal("the cleanup returned while the reconcile was still running")
+	}
 }
 
 // newUnauthenticatedTestDaemon returns a daemon with the #345 fail-closed
