@@ -2061,7 +2061,7 @@ func (r *Reconciler) decryptSecrets(ctx context.Context) (map[string]any, error)
 	secrets, err := awaitDecrypt(decryptCtx, decryptAbandonGrace, func(ctx context.Context) (map[string]any, error) {
 		for _, path := range files {
 			if _, err := os.Stat(path); err != nil {
-				return nil, fmt.Errorf("secrets file not found: %s", path)
+				return nil, fmt.Errorf("secrets file not found: %s: %w", path, err)
 			}
 		}
 		return sops.DecryptFiles(ctx, files)
