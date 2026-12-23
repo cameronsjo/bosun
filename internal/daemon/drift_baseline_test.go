@@ -289,3 +289,66 @@ func TestRun_StartupReportsProbablyLostState(t *testing.T) {
 		t.Fatal("Run() did not return after context cancellation")
 	}
 }
+
+// TestDiagnoseStartupDriftBaselines_Skips pins when the startup diagnosis says
+// nothing. The last row is the control: the same fixture, unmodified, reports.
+func TestDiagnoseStartupDriftBaselines_Skips(t *testing.T) {
+	tests := []struct {
+		name        string
+		targets     []reconcile.Target
+		setup       func(d *Daemon)
+		wantEntries int
+	}{
+		{
+			name:  "drift checks disabled",
+			setup: func(d *Daemon) { d.config.DriftInterval = 0 },
+		},
+		{
+			name:  "state file disabled",
+			setup: func(d *Daemon) { d.config.ReconcileConfig.StateFile = "" },
+		},
+		{
+			name:    "remote target",
+			targets: []reconcile.Target{{Name: "nas", TargetHost: "root@nas", ProjectName: "nas-stack"}},
+		},
+		{
+			name:  "targets do not resolve",
+			setup: func(d *Daemon) { d.targetResolveErr = errors.New("invalid targets") },
+		},
+		{
+			name: "Docker unavailable",
+			setup: func(d *Daemon) {
+				d.dockerClientOverride = nil
+				d.dockerOnce.Do(func() { d.dockerErr = errors.New("no Docker socket") })
+			},
+		},
+		{
+			name:        "local target without an appdata path reports a first deployment",
+			wantEntries: 1,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			targets := tt.targets
+			if targets == nil {
+				targets = []reconcile.Target{{Name: "pi", ProjectName: "pi-stack"}}
+			}
+			d, _ := targetStatusTestDaemon(t, targets)
+			d.config.DriftInterval = time.Hour
+			mock := dockertest.NewMockDockerAPI()
+			d.dockerClientOverride = docker.NewClientWithAPI(mock)
+			if tt.setup != nil {
+				tt.setup(d)
+			}
+			logs := captureDaemonLogs(t)
+
+			d.diagnoseStartupDriftBaselines(context.Background())
+
+			assert.Len(t, daemonLogEntries(t, logs), tt.wantEntries)
+			assert.Zero(t, mock.ContainerListCalls, "none of these cases has containers to look for")
+			_, recorded := d.targetRuntimeStatus(targets[0].Name)
+			assert.False(t, recorded, "startup only logs; the target status waits for a drift tick")
+		})
+	}
+}
