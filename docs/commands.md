@@ -455,11 +455,15 @@ Validates:
 
 `target` names one service or stack manifest, with or without `.yml`. Only that
 manifest is validated, and only the dependency, port and cycle findings that
-involve it are reported. A service also covers its companions, such as `app-db`
-for `app`. An unknown name is an error.
+involve it are reported. A service covers every container its
+manifest renders; if it cannot be rendered, all findings are reported. An unknown
+name is an error.
 
 The dependency, port and cycle checks read the rendered `<stack>.yml.tmpl` files
 in `output/compose/`, so run `bosun provision` first.
+Every file there counts, including one from `bosun provision <service>`. If a
+stack also includes that service, the leftover file claims the same ports and is
+reported as a conflict; delete it.
 
 `--repo-paths` checks that bosun can check out every path tracked in the git
 repository containing `dir` (default: the current directory), and exits non-zero

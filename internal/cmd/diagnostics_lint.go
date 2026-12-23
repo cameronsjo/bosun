@@ -40,8 +40,8 @@ var lintCmd = &cobra.Command{
 
 [target] names one service or stack manifest, such as media for
 stacks/media.yml. Only that manifest is validated, and only the dependency and
-port findings that involve it are reported. A service also covers its companions,
-such as app-db for app. An unknown name is an error.
+port findings that involve it are reported. A service covers every
+container its manifest renders. An unknown name is an error.
 
 With --repo-paths, check instead that bosun can check out every path tracked in
 a git repository. [target] is then a directory in that repository (default: the
@@ -82,7 +82,7 @@ func runLint(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("no service or stack manifest named %q in %s", target, cfg.ManifestDir)
 	}
 
-	scope := newLintScope(target, serviceFiles)
+	scope := newLintScope(cfg, target, serviceFiles)
 
 	errors := 0
 
@@ -192,41 +192,52 @@ func lintManifestFiles(dir, target string) []string {
 // everything.
 type lintScope struct {
 	target string
-	// serviceNames are the names the target's service manifests render under.
+	// serviceNames are the compose services the target's manifest renders.
 	serviceNames []string
 }
 
-// newLintScope builds the scope for target. A service manifest renders under
-// its name field, which can differ from its file name.
-func newLintScope(target string, serviceFiles []string) lintScope {
+// newLintScope builds the scope for target. A service manifest is rendered to
+// learn its compose service names, because sidecars, compose overrides and raw
+// manifests can add names unrelated to the manifest's own. If it cannot be
+// rendered the scope covers everything: an extra finding is better than calling
+// a manifest valid while hiding one.
+func newLintScope(cfg *config.Config, target string, serviceFiles []string) lintScope {
 	scope := lintScope{target: target}
-	if target == "" {
-		return scope
-	}
 	for _, file := range serviceFiles {
-		scope.serviceNames = append(scope.serviceNames, target)
-		var doc struct {
-			Name string `yaml:"name"`
+		if target == "" {
+			break
 		}
-		content, err := os.ReadFile(file)
-		if err == nil && yaml.Unmarshal(content, &doc) == nil && doc.Name != "" {
-			scope.serviceNames = append(scope.serviceNames, doc.Name)
+		names, err := renderedServiceNames(cfg, file)
+		if err != nil {
+			ui.Warning("Cannot render %s, so findings for all services are reported: %v", filepath.Base(file), err)
+			return lintScope{}
 		}
+		scope.serviceNames = append(scope.serviceNames, names...)
 	}
 	return scope
 }
 
+// renderedServiceNames returns the compose services a service manifest renders.
+func renderedServiceNames(cfg *config.Config, file string) ([]string, error) {
+	service, err := manifest.LoadServiceManifest(file)
+	if err != nil {
+		return nil, fmt.Errorf("load service: %w", err)
+	}
+	output, err := manifest.RenderService(service, cfg.ProvisionsDir())
+	if err != nil {
+		return nil, fmt.Errorf("render service: %w", err)
+	}
+	services, _ := output.Target(manifest.TargetCompose)["services"].(map[string]any)
+	return slices.Collect(maps.Keys(services)), nil
+}
+
 // covers reports whether a finding in stack that involves services is in scope.
-// A service covers its companions too, such as app-db for app: reporting a
-// neighbor's finding is better than calling a manifest valid while hiding one.
 func (s lintScope) covers(stack string, services ...string) bool {
 	if s.target == "" || s.target == stack {
 		return true
 	}
 	return slices.ContainsFunc(services, func(service string) bool {
-		return slices.ContainsFunc(s.serviceNames, func(name string) bool {
-			return service == name || strings.HasPrefix(service, name+"-")
-		})
+		return slices.Contains(s.serviceNames, service)
 	})
 }
 

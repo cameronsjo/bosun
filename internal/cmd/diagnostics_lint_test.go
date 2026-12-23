@@ -351,12 +351,15 @@ func TestRunLint_Target(t *testing.T) {
 		require.NoError(t, os.WriteFile(full, []byte(content), 0o644))
 	}
 	require.NoError(t, os.WriteFile(filepath.Join(root, "bosun.yaml"), nil, 0o644))
-	write("provisions/webapp.yml", "compose: {}\n")
+	write("provisions/webapp.yml", "compose:\n  services:\n    ${name}: {image: app}\n")
 	write("services/good.yml", "name: good\nprovisions: [webapp]\n")
 	write("services/broken.yml", "name: broken\n")
 	write("services/worker.yml", "name: worker\nprovisions: [webapp]\n")
 	write("services/renamed.yml", "name: api\nprovisions: [webapp]\n")
-	write("services/app.yml", "name: app\nprovisions: [webapp]\n")
+	write("services/app.yml", "name: app\nprovisions: [webapp]\ncompose:\n  services:\n    app-db: {image: postgres}\n")
+	write("services/suite.yml", "name: suite\ntype: raw\nprovisions: [webapp]\ncompose:\n  pg: {image: postgres}\n  redis: {image: redis}\n")
+	write("services/ap.yml", "name: ap\nprovisions: [webapp]\n")
+	write("services/unrenderable.yml", "name: unrenderable\nprovisions: [missing]\n")
 	write("stacks/media.yml", "include: [good.yml]\n")
 	write("stacks/other.yml", "include: [good.yml]\n")
 	write("stacks/quiet.yml", "include: [good.yml]\n")
@@ -379,6 +382,9 @@ func TestRunLint_Target(t *testing.T) {
 		{name: "service in a cycle", args: []string{"worker"}, wantErr: "1 lint error(s)"},
 		{name: "service rendered under another name", args: []string{"renamed"}, wantErr: "2 lint error(s)"},
 		{name: "companion container in a port conflict", args: []string{"app"}, wantErr: "1 lint error(s)"},
+		{name: "raw manifest with its own container names", args: []string{"suite"}, wantErr: "1 lint error(s)"},
+		{name: "service without findings", args: []string{"ap"}},
+		{name: "unrenderable service reports everything", args: []string{"unrenderable"}, wantErr: "3 lint error(s)"},
 		{name: "invalid service", args: []string{"broken"}, wantErr: "1 lint error(s)"},
 		{name: "unknown name", args: []string{"typo"}, wantErr: `no service or stack manifest named "typo"`},
 	}

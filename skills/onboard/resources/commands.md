@@ -194,6 +194,8 @@ bosun lint --repo-paths [dir]  # Check every git-tracked path can be checked out
 - Dependencies are correct
 - No port conflicts
 
+The dependency, port and cycle checks read every rendered file in `output/compose/`. A leftover file from `bosun provision <service>` conflicts with a stack that includes the same service; delete it.
+
 `--repo-paths` replaces those checks and needs no bosun project: it fails when the repository tracks a path go-git refuses, such as `aux.mjs` or `lpt1/` (Windows device names, refused on every platform). Run it in the deployment repository's CI, because one such path fails every sync until it is renamed.
 
 ### `bosun render [file.tmpl...]`
