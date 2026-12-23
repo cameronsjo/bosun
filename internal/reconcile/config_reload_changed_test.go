@@ -69,6 +69,21 @@ func TestReloadProjectConfig_IdenticalReloadReportsNoChange(t *testing.T) {
 	assert.False(t, reloadChanged(t, configMatching(rc), rc))
 }
 
+// A lone default target's project_name overrides the root-level one. Applying
+// both in turn would end on the right name but report a change on every run.
+func TestReloadProjectConfig_OverriddenRootProjectNameReportsNoChange(t *testing.T) {
+	rc := changedFixture()
+	rootName := "root-project"
+	rc.ProjectName = &rootName
+	rc.Targets = []Target{{Name: DefaultTargetName, ProjectName: "target-project"}}
+	cfg := configMatching(rc)
+	cfg.TargetName = DefaultTargetName
+	cfg.ProjectName = "target-project"
+
+	assert.False(t, reloadChanged(t, cfg, rc))
+	assert.Equal(t, "target-project", cfg.ProjectName)
+}
+
 // Negative control for the test above: the same fixture, with one field really
 // changed in the repo, must report a change, so "false" cannot be the answer to
 // every input.
