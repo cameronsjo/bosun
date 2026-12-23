@@ -29,6 +29,8 @@ func TestLoadReloadedConfig_ProjectName(t *testing.T) {
 		{"empty name does not leak the directory name", "project_name: \"\"\n", ""},
 		{"name with shell metacharacters is dropped", "project_name: \"bad name; rm -rf /\"\n", ""},
 		{"name that looks like an option is dropped", "project_name: \"-H\"\n", ""},
+		{"uppercase name Compose refuses is dropped", "project_name: MyHomelab\n", ""},
+		{"dotted name Compose refuses is dropped", "project_name: my.homelab\n", ""},
 	}
 
 	for _, tc := range tests {
