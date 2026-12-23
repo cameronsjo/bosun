@@ -1038,6 +1038,10 @@ whole-decompressed-stream bound includes tar headers, padding, skipped entry
 bodies, and trailing data; extraction drains to true gzip EOF so trailer
 checksum failures are rejected.
 
+The health-gate rollback then writes and deletes live files through a handle
+pinned to the appdata root. A service directory swapped for a symlink that
+leaves appdata is refused, and the other files are still restored.
+
 Local rollback extraction retains reconcile logging metadata but runs under a
 background-derived independent compose timeout. Cancellation of the failed
 deployment's outer context does not suppress the recovery attempt; cancellation

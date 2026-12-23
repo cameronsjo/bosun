@@ -122,6 +122,7 @@ func CopyFileFromRoot(ctx context.Context, root *os.Root, srcName, dst string) e
 	if root == nil {
 		return fmt.Errorf("copy source %s from nil root", srcName)
 	}
+	lstat, open := rootSource(root, srcName)
 	return copyFileIntoDestinationWithSource(
 		ctx,
 		srcName,
@@ -130,19 +131,8 @@ func CopyFileFromRoot(ctx context.Context, root *os.Root, srcName, dst string) e
 		(*os.File).Chmod,
 		adaptPathSync(syncDestinationDir),
 		io.Copy,
-		func() (fs.FileInfo, error) { return root.Lstat(srcName) },
-		func(_ string, _ bool) (*os.File, fs.FileInfo, error) {
-			file, err := OpenRootRegular(root, srcName, false)
-			if err != nil {
-				return nil, nil, err
-			}
-			info, err := file.Stat()
-			if err != nil {
-				_ = file.Close()
-				return nil, nil, err
-			}
-			return file, info, nil
-		},
+		lstat,
+		open,
 	)
 }
 
@@ -1271,6 +1261,9 @@ func mkdirIfMissingWithOps(
 // Other non-regular source entries return ErrUnsupportedFileType.
 // Cancellation stops the walk before its next destination mutation; completed
 // atomic renames are still synchronized before returning.
+//
+// Both trees are resolved by path. Use CopyDirUnderRoot for a destination a
+// container can modify, and CopyDirBetweenRoots when the source can change too.
 func CopyDir(ctx context.Context, src, dst string) error {
 	return copyDirWithOps(ctx, src, dst, copyFileWithoutDirSyncContext, syncDestinationDir)
 }
@@ -1278,6 +1271,16 @@ func CopyDir(ctx context.Context, src, dst string) error {
 func copyDirWithOps(
 	ctx context.Context,
 	src, dst string,
+	copyFile func(context.Context, string, string) error,
+	syncParent func(string) error,
+) error {
+	return copyDirWithMkdir(ctx, src, dst, os.MkdirAll, copyFile, syncParent)
+}
+
+func copyDirWithMkdir(
+	ctx context.Context,
+	src, dst string,
+	mkdirAll func(string, fs.FileMode) error,
 	copyFile func(context.Context, string, string) error,
 	syncParent func(string) error,
 ) error {
@@ -1309,7 +1312,7 @@ func copyDirWithOps(
 		dstPath := filepath.Join(dst, relPath)
 
 		if d.IsDir() {
-			return os.MkdirAll(dstPath, 0755)
+			return mkdirAll(dstPath, 0755)
 		}
 
 		if err := copyFile(ctx, path, dstPath); err != nil {

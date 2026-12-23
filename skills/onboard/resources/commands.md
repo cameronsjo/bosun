@@ -544,7 +544,7 @@ A rollback first saves the current output as `pre-rollback-<timestamp>` in the s
 cp -a .bosun/snapshots/pre-rollback-<timestamp>/. output/
 ```
 
-Rollback accepts only a `snapshot-*` name from `--list`; a symlinked snapshot directory is refused.
+Rollback accepts only a `snapshot-*` name from `--list`; a symlinked snapshot directory is refused. The snapshot is read through the directory that was checked, so a symlink swapped in during the rollback cannot bring in files from outside it.
 
 ### `bosun overboard <name>`
 
@@ -656,6 +656,8 @@ BACKUP_DIR=/app/backups/unraid bosun restore -l   # A named target's backups
 | `-l`, `--list` | List available backups |
 
 A backup name is required; there is no "restore latest" default. The name must be a `backup-*` directory in the backup directory, and its `configs.tar.gz` must be a regular file inside the backup directory. Symlinked backup directories and archives are refused. `--list` and shell completion show only `backup-YYYYMMDD-HHMMSS` directories, the same names retention keeps, so a named target's directory under a shared backup root (for example `backup-pi`) is not listed as a backup. In a multi-target deployment each named target backs up under `<BACKUP_DIR>/<target>`, so set `BACKUP_DIR` to that directory to list or restore its backups; `restore` has no `--target` flag.
+
+A restore stops with an error if a directory below appdata is a symlink that leaves appdata, or any absolute symlink; the appdata directory itself may be a symlink.
 
 After restoring, automatically runs `docker compose up -d` if a compose file is present.
 

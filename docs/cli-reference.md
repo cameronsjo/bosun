@@ -1254,7 +1254,7 @@ A rollback first saves the current output as `pre-rollback-<timestamp>` in the s
 cp -a .bosun/snapshots/pre-rollback-<timestamp>/. output/
 ```
 
-Rollback accepts only a `snapshot-*` name from `--list`; a symlinked snapshot directory is refused.
+Rollback accepts only a `snapshot-*` name from `--list`; a symlinked snapshot directory is refused. The snapshot is read through the directory that was checked, so a symlink swapped in during the rollback cannot bring in files from outside it.
 
 **Exit Codes:**
 
@@ -1345,6 +1345,8 @@ bosun restore [backup-name]
 Restores infrastructure configs from a previous backup created by the reconcile command. Backups contain tarball archives of configuration files.
 
 The backup name must be a `backup-*` directory in the backup directory, and its `configs.tar.gz` must be a regular file inside the backup directory. Path separators, `..`, unprefixed names, and symlinked backup directories or archives are refused. `--list` and shell completion show only `backup-YYYYMMDD-HHMMSS` directories, the same names retention keeps, so a named target's directory under a shared backup root (for example `backup-pi`) is not listed as a backup.
+
+A restore stops with an error if a directory below appdata is a symlink that leaves appdata, or any absolute symlink; the appdata directory itself may be a symlink.
 
 **Arguments:**
 

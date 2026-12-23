@@ -5,7 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
+	"io/fs"
 	"path/filepath"
 	"strings"
 
@@ -94,19 +94,30 @@ func (d *DeployOps) RollbackFromBackupSet(ctx context.Context, set RollbackSet, 
 
 	// Steps 1 + 2: restore each managed file from its backed-up copy, or (opt-in)
 	// delete a file the failed deploy added that the backup does not contain.
-	for _, live := range set.Files {
+	//
+	// Both branches resolve the live path from a handle pinned to the appdata
+	// root. The restore runs as host root into directories a container can write,
+	// so resolving by path would let a service directory swapped for a symlink
+	// redirect the write or the delete out of appdata (#669).
+	files := set.Files
+	liveRoot, rootErr := fileutil.ResolveConfiguredRoot(set.Root)
+	if rootErr != nil {
+		errs = append(errs, fmt.Errorf("restore managed files: %w", rootErr))
+		files = nil
+	}
+	for _, live := range files {
 		// Defense-in-depth on the DELETE and restore paths: refuse any target
-		// that escapes the appdata root before we os.Remove or CopyFile it. One
-		// guard at the loop head gates both branches — every Remove and every
-		// CopyFile below is preceded by it.
+		// that lexically escapes the appdata root before either branch touches
+		// it. The pinned root below is what stops an escape through a symlink.
 		if !withinAppdata(set.Root, live) {
 			errs = append(errs, fmt.Errorf("refuse to touch %q: outside appdata root %q", live, set.Root))
 			continue
 		}
+		rel, _ := filepath.Rel(set.Root, live) // cannot fail once withinAppdata accepted it
 		backupFile, ok := resolveBackupFile(root, live)
 		if !ok {
 			if set.DeleteMissing {
-				if err := os.Remove(live); err != nil && !os.IsNotExist(err) {
+				if err := removeUnderRoot(liveRoot, rel); err != nil && !errors.Is(err, fs.ErrNotExist) {
 					errs = append(errs, fmt.Errorf("delete added file %q: %w", live, err))
 				} else if err == nil {
 					deleted++
@@ -114,11 +125,7 @@ func (d *DeployOps) RollbackFromBackupSet(ctx context.Context, set RollbackSet, 
 			}
 			continue
 		}
-		if err := os.MkdirAll(filepath.Dir(live), 0o755); err != nil {
-			errs = append(errs, fmt.Errorf("create parent for %q: %w", live, err))
-			continue
-		}
-		if err := fileutil.CopyFile(rollbackCtx, backupFile, live); err != nil {
+		if err := fileutil.CopyFileUnderRoot(rollbackCtx, backupFile, liveRoot, filepath.Join(liveRoot, rel)); err != nil {
 			errs = append(errs, fmt.Errorf("restore %q: %w", live, err))
 			continue
 		}
@@ -155,6 +162,18 @@ func (d *DeployOps) RollbackFromBackupSet(ctx context.Context, set RollbackSet, 
 		Str(log.FieldPath, backupPath).
 		Msg("Rollback restored managed tree from backup")
 	return nil
+}
+
+// removeUnderRoot removes rel through a handle pinned to root, so a swapped
+// ancestor directory cannot redirect the removal outside it. A final-component
+// symlink is removed, not followed.
+func removeUnderRoot(root, rel string) error {
+	pinned, err := fileutil.OpenPinnedRoot(root, false)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = pinned.Close() }()
+	return pinned.Remove(rel)
 }
 
 // withinAppdata reports whether target resolves inside root — the containment

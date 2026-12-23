@@ -568,7 +568,7 @@ A rollback first saves the current output as `pre-rollback-<timestamp>` in the s
 cp -a .bosun/snapshots/pre-rollback-<timestamp>/. output/
 ```
 
-Rollback accepts only a `snapshot-*` name from `--list`; a symlinked snapshot directory is refused.
+Rollback accepts only a `snapshot-*` name from `--list`; a symlinked snapshot directory is refused. The snapshot is read through the directory that was checked, so a symlink swapped in during the rollback cannot bring in files from outside it.
 
 ### overboard
 
