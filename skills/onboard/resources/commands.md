@@ -365,7 +365,7 @@ By default reads from the daemon's cached drift state. With one configured named
 
 **Multi-target behavior:** When no `--target` is specified and the config has multiple targets, drift automatically shows status for all targets. With `--json`, this produces a `{"targets": [...]}` array instead of a single object.
 
-An unknown target and missing or otherwise unknown deployment state exit nonzero without command usage. JSON output reports `"status": "unknown"` with an `"error"` field so scripts cannot interpret unknown state as clean.
+An unknown target and missing or otherwise unknown deployment state exit nonzero without command usage. JSON output reports `"status": "unknown"` with an `"error"` field so scripts cannot interpret unknown state as clean. The error says whether the state file is missing (a first deployment, or lost state if the host has deployed before), corrupt (the recorded deployment is lost), unreadable, or records an attempt that never succeeded.
 
 ---
 

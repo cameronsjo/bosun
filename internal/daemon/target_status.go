@@ -23,6 +23,10 @@ type targetRuntimeStatus struct {
 	// dry run never saves state, so the persisted drift fields stay frozen at the
 	// last real run; status views serve this report instead (#792).
 	observed *observedDrift
+	// deployedCommit is the last deployed commit a drift check of this process
+	// read from the target's state file. It outlives the file, so state that
+	// disappears while the daemon runs is known to be lost (#478).
+	deployedCommit string
 }
 
 // observedDrift is a dry-run daemon's last drift observation for one target,
@@ -46,6 +50,19 @@ func (d *Daemon) recordObservedDrift(name string, report *reconcile.DriftReport)
 	status.observed = observed
 	d.targetRuntime[name] = status
 	d.targetRuntimeMu.Unlock()
+}
+
+// recordDeployedCommitSeen remembers that the target's state file recorded a
+// deployment.
+func (d *Daemon) recordDeployedCommitSeen(name, commit string) {
+	d.targetRuntimeMu.Lock()
+	defer d.targetRuntimeMu.Unlock()
+	if d.targetRuntime == nil {
+		d.targetRuntime = make(map[string]targetRuntimeStatus)
+	}
+	status := d.targetRuntime[name]
+	status.deployedCommit = commit
+	d.targetRuntime[name] = status
 }
 
 // observedDriftFor returns the dry-run observation for the target, if any.

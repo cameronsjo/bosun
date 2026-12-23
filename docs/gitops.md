@@ -361,6 +361,17 @@ A reconcile trigger that arrives while a drift check runs waits for that check t
 
 Set `BOSUN_DRIFT_INTERVAL=0` to disable periodic drift checks.
 
+**When no deployment is recorded**, a drift check has nothing to compare. The daemon says which case it is, once at startup before the first reconcile can rewrite the state file, and again at each drift check:
+
+| Log level | Meaning |
+|-----------|---------|
+| info: `No deployment recorded yet` | First deployment. Drift checks start after a deployment succeeds |
+| warn: `Deploy state lost` | The state file is corrupt (`reason=state_file_corrupt`), or this daemon process read a recorded deployment earlier and it is gone (`reason=recorded_deployment_gone`) |
+| warn: `Deploy state probably lost` | `reason=prior_containers_exist`: containers of the target's Compose project (any project, while its name is not known yet), started from `<local_appdata_path>/compose`, are older than the daemon process. Check that the state directory is on persistent storage. A first deployment that failed before a daemon restart looks the same |
+| warn: `The deploy state file cannot be read` | Its content is unknown. Check ownership and permissions |
+
+In detailed status, the per-target `drift` record is `unknown` for a first deployment and `unavailable` for lost or unreadable state. `GET /api/drift`, and a lone default target, which has no per-target record, do not separate them: read the log. A dry-run daemon never records a deployment, so it ignores existing containers. The startup diagnosis is skipped when `BOSUN_DRIFT_INTERVAL=0`.
+
 **Under dry run (`bosun daemon -n`, `DRY_RUN=true`) the drift check observes only.** It still detects drift, logs it, and updates metrics, and it keeps the last result in memory: `GET /api/drift` (default target) and the per-target `drift` record in detailed status serve that observation (status, items, `checked_at`), not the state file, whose drift fields stay frozen at the last real run. Before the first dry-run tick they report `unknown` with no items. `bosun drift` reads the state file and therefore shows the frozen record. The tick does not save the state file, run the restart circuit breaker (so no container is stopped), consume a self-heal attempt or trigger a reconcile, or send a drift, resolution, or breaker alert. Dedup and cooldown state could not persist across ticks, so alerts would repeat every interval.
 
 #### Restart Circuit Breaker
