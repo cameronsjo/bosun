@@ -1122,7 +1122,7 @@ func (r *Reconciler) Run(ctx context.Context) (runErr error) {
 	// Nothing is owed when no hook is configured, or after a clean first deploy,
 	// whose containers started with the new files. Otherwise only a finished hook
 	// pass clears the list (settleOwedHookPaths).
-	if len(r.config.PostSyncHooks.Value) == 0 || r.isCleanFirstDeploy(state.LastDeployedCommit) {
+	if settleOwedPaths && (len(r.config.PostSyncHooks.Value) == 0 || r.isCleanFirstDeploy(state.LastDeployedCommit)) {
 		state.OwedHookPaths = nil
 	}
 
@@ -2632,7 +2632,7 @@ func (r *Reconciler) deployLocal(ctx context.Context, prevManaged []string) (*De
 			result.PrefixLatest(snapshot, t.RelPath)
 			result.PrefixLatestDeleted(deletedSnapshot, t.RelPath)
 			if verifyErr != nil {
-				return nil, verifyErr
+				return result, verifyErr
 			}
 			if err := recordManaged(result, src, t.TargetPath); err != nil {
 				return result, err
@@ -2658,7 +2658,7 @@ func (r *Reconciler) deployLocal(ctx context.Context, prevManaged []string) (*De
 			result.PrefixLatest(snapshot, filepath.Dir(t.RelPath))
 			result.PrefixLatestDeleted(deletedSnapshot, t.RelPath)
 			if verifyErr != nil {
-				return nil, verifyErr
+				return result, verifyErr
 			}
 			// Single-file targets are not walked by removeStaleFiles, but record
 			// them in the manifest so the set reflects everything bosun deployed.
@@ -2687,14 +2687,14 @@ func (r *Reconciler) deployLocal(ctx context.Context, prevManaged []string) (*De
 		result.PrefixLatest(snapshot, "compose")
 		result.PrefixLatestDeleted(deletedSnapshot, "compose")
 		if verifyErr != nil {
-			return nil, verifyErr
+			return result, verifyErr
 		}
 		if err := recordManaged(result, composeStaging, "compose"); err != nil {
 			return result, err
 		}
 	}
 
-	if r.onFilesSynced != nil {
+	if settleOwedPaths && r.onFilesSynced != nil {
 		r.onFilesSynced(result)
 	}
 
