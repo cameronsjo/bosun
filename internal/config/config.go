@@ -520,7 +520,10 @@ func LoadReloadedConfig(dir string) (*reconcile.ReloadedConfig, error) {
 	}
 	alertCfg := cfg.GetAlertConfig()
 	removeOrphans := cfg.RemoveOrphans()
-	projectName := cfg.ProjectName()
+	// Only a validated name from the file may rename the running project.
+	// ProjectName() falls back to the directory name, which on this path is the
+	// clone directory, and would overwrite the real name on every cycle.
+	projectName := cfg.ProjectNameFromFile()
 	// A found file owns compose_ignore: an absent key clears the list.
 	composeIgnore := cloneSlice(cfg.ComposeIgnore())
 	if composeIgnore == nil {
@@ -811,9 +814,10 @@ func (c *Config) ProjectName() string {
 
 // ProjectNameFromFile returns the root-level project_name supplied by the
 // configuration file, or an empty string when the effective project name was
-// derived from the project directory. This is for startup and doctor posture
-// reporting only; deployment and per-target restart-breaker scope continue to
-// use their existing target-scoped configuration.
+// derived from the project directory. LoadReloadedConfig passes it to the
+// default target's deployment, where it reaches shell commands, so it must stay
+// validated (resolveProjectName). At startup it is only used for restart-breaker
+// posture reporting.
 func (c *Config) ProjectNameFromFile() string {
 	if c == nil {
 		return ""
