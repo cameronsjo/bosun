@@ -82,6 +82,9 @@ func TestReconcileNoAlertsIsAnnounced(t *testing.T) {
 
 			// The run fails (on the lock or the unreachable repository) after
 			// printing the alert line, and ends in ui.Fatal.
+			// runReconcile has no seam for the lock path, so unlike
+			// runFailingReconcile this uses the host's default lock,
+			// reconcile.DefaultLockFile, where that path is writable.
 			old := ui.SetExitFn(func(int) {})
 			t.Cleanup(func() { ui.SetExitFn(old) })
 			output := captureAllOutput(t, func() { runReconcile(nil, nil) })
