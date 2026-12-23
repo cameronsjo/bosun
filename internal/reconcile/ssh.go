@@ -1,7 +1,6 @@
 package reconcile
 
 import (
-	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -344,7 +343,7 @@ func buildRemoteVerifyScript(stagedDir string, manifest []transferEntry) string 
 func (d *DeployOps) verifyRemoteTransfer(ctx context.Context, host, stagedDir string, manifest []transferEntry) error {
 	cmd := sshExecCommand(ctx, host, shellquote.Join("sh", "-s"))
 	cmd.Stdin = strings.NewReader(buildRemoteVerifyScript(stagedDir, manifest))
-	var stdout, stderr boundedCommandBuffer
+	var stdout, stderr headBuffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {
@@ -390,7 +389,7 @@ func createVerifiedTransferArchive(ctx context.Context, sourceDir string) (archi
 		return "", "", nil, func() {}, fmt.Errorf("close transfer archive: %w", err)
 	}
 	cmd := newLocalArchiveCommand(ctx, sourceDir, archivePath)
-	var stderr boundedCommandBuffer
+	var stderr headBuffer
 	cmd.Stderr = &stderr
 	if err = cmd.Run(); err != nil {
 		cleanup()
@@ -407,7 +406,7 @@ func createVerifiedTransferArchive(ctx context.Context, sourceDir string) (archi
 		_ = os.RemoveAll(scratch)
 	}()
 	extract := exec.CommandContext(ctx, "tar", "-C", scratch, "-xf", archivePath)
-	var extractStderr boundedCommandBuffer
+	var extractStderr headBuffer
 	extract.Stderr = &extractStderr
 	if err = extract.Run(); err != nil {
 		cleanup()
@@ -449,36 +448,6 @@ func joinNonEmpty(parts ...string) string {
 		return string(joined)
 	}
 	return string(joined[:commandDiagnosticMax-1]) + "…"
-}
-
-// boundedCommandBuffer keeps a remote or local tool from making Bosun retain
-// unbounded attacker-controlled diagnostics. Write reports the full input as
-// consumed so os/exec does not interpret truncation as a command I/O failure.
-type boundedCommandBuffer struct {
-	data      []byte
-	truncated bool
-}
-
-func (b *boundedCommandBuffer) Write(p []byte) (int, error) {
-	n := len(p)
-	remaining := commandOutputByteMax - len(b.data)
-	if remaining > 0 {
-		if remaining > len(p) {
-			remaining = len(p)
-		}
-		b.data = append(b.data, p[:remaining]...)
-	}
-	if remaining < len(p) {
-		b.truncated = true
-	}
-	return n, nil
-}
-
-func (b *boundedCommandBuffer) String() string {
-	if b.truncated {
-		return string(b.data) + "…"
-	}
-	return string(b.data)
 }
 
 // newRemoteStageID makes each remote staging namespace unpredictable. It is a
@@ -872,11 +841,11 @@ func (d *DeployOps) CheckSSHConnectivity(ctx context.Context, host string) error
 		"-o", "ConnectTimeout=5",
 		host, "exit", "0",
 	)
-	var stderr bytes.Buffer
-	cmd.Stderr = &stderr
+	stderr := newStderrTail()
+	cmd.Stderr = stderr
 
 	if err := cmd.Run(); err != nil {
-		stderrStr := stderr.String()
+		stderrStr := stderr.raw()
 		return parseSSHError(err, stderrStr, host)
 	}
 	return nil
@@ -1114,7 +1083,7 @@ func (d *DeployOps) DeployRemote(ctx context.Context, sourceDir, targetHost, tar
 			Str(log.FieldPath, targetDir).
 			Msg("Preparing to recover any interrupted swap from prior deploy")
 		recoverCmd := sshExecCommand(ctx, targetHost, buildRemoteRecoverCommand(targetDir))
-		var recoverStderr boundedCommandBuffer
+		var recoverStderr headBuffer
 		recoverCmd.Stderr = &recoverStderr
 		if err := recoverCmd.Run(); err != nil {
 			return fmt.Errorf("recover interrupted swap, expected target %s present or a promotable retained copy: %w: %s", targetDir, err, joinNonEmpty(recoverStderr.String()))
@@ -1127,7 +1096,7 @@ func (d *DeployOps) DeployRemote(ctx context.Context, sourceDir, targetHost, tar
 			Str(log.FieldPath, tmpDir).
 			Msg("Preparing to create staging directory on remote")
 		mkdirCmd := sshExecCommand(ctx, targetHost, buildRemoteStageCommand(tmpRoot, tmpDir))
-		var mkdirStderr boundedCommandBuffer
+		var mkdirStderr headBuffer
 		mkdirCmd.Stderr = &mkdirStderr
 		if err := mkdirCmd.Run(); err != nil {
 			return fmt.Errorf("create remote temp dir: %w: %s", err, joinNonEmpty(mkdirStderr.String()))
@@ -1152,7 +1121,7 @@ func (d *DeployOps) DeployRemote(ctx context.Context, sourceDir, targetHost, tar
 		}
 		sshCmd.Stdin = archive
 
-		var sshStderr boundedCommandBuffer
+		var sshStderr headBuffer
 		sshCmd.Stderr = &sshStderr
 
 		if err := sshCmd.Start(); err != nil {
@@ -1215,7 +1184,7 @@ func (d *DeployOps) DeployRemote(ctx context.Context, sourceDir, targetHost, tar
 			Bool("under_fuse", underFUSE).
 			Msg("Preparing to swap staged directory into live target (retain-old-until-new pattern)")
 		swapCmd := sshExecCommand(ctx, targetHost, buildRemoteSwapCommand(targetDir, tmpDir, oldDir, underFUSE))
-		var swapStderr boundedCommandBuffer
+		var swapStderr headBuffer
 		swapCmd.Stderr = &swapStderr
 
 		if err := swapCmd.Run(); err != nil {
@@ -1400,7 +1369,7 @@ func (d *DeployOps) DeployRemoteFile(ctx context.Context, sourceFile, targetHost
 			Str(log.FieldPath, stageDir).
 			Msg("Preparing to create private staging directory on remote")
 		mkdirCmd := sshExecCommand(ctx, targetHost, buildRemoteFileStageCommand(stageDir))
-		var mkdirStderr boundedCommandBuffer
+		var mkdirStderr headBuffer
 		mkdirCmd.Stderr = &mkdirStderr
 		if err := mkdirCmd.Run(); err != nil {
 			// Nothing to clean up: this attempt did not create the entry, and
@@ -1421,7 +1390,7 @@ func (d *DeployOps) DeployRemoteFile(ctx context.Context, sourceFile, targetHost
 		}
 		streamCmd := newSSHTransferCommand(ctx, targetHost, buildRemoteFileStreamCommand(stageDir, stagedFile, targetFile, wantSHA, info.Mode(), tolerateModeFailure))
 		streamCmd.Stdin = source
-		var streamStderr boundedCommandBuffer
+		var streamStderr headBuffer
 		streamCmd.Stderr = &streamStderr
 
 		if err := streamCmd.Start(); err != nil {
@@ -1486,14 +1455,14 @@ func (d *DeployOps) EnsureRemoteDir(ctx context.Context, host, dir string) error
 
 	return retryWithBackoff(ctx, DefaultMaxRetries, func() error {
 		cmd := sshExecCommand(ctx, host, shellquote.Join("mkdir", "-p", dir))
-		var stderr bytes.Buffer
-		cmd.Stderr = &stderr
+		stderr := newStderrTail()
+		cmd.Stderr = stderr
 
 		if err := cmd.Run(); err != nil {
 			if ctx.Err() == context.DeadlineExceeded {
 				return fmt.Errorf("ssh timed out after %v", SSHTimeout)
 			}
-			return fmt.Errorf("ssh mkdir failed: %w: %s", err, stderr.String())
+			return fmt.Errorf("ssh mkdir failed: %w: %s", err, stderr.raw())
 		}
 		return nil
 	})
