@@ -157,7 +157,7 @@ type DeployResult struct {
 	WrittenFiles []string
 
 	// DeletedFiles contains relative paths of files removed from disk by
-	// removeStaleFiles's --delete-style pruning. Tracked separately from
+	// removeStaleFilesUnderRoot's --delete-style pruning. Tracked separately from
 	// WrittenFiles because a deletion is not a write; callers that need every
 	// changed deploy path (e.g. post-sync hook matching) combine both
 	// lists explicitly.
@@ -492,11 +492,16 @@ func (d *DeployOps) deployLocalManaged(ctx context.Context, sourceDir, targetDir
 	return nil
 }
 
-// removeStaleFiles prunes files under targetDir that bosun deployed on a prior
-// reconcile (present in prevManaged) but are now absent from sourceDir —
+// removeStaleFilesUnderRoot prunes files under targetDir that bosun deployed on
+// a prior reconcile (present in prevManaged) but are now absent from sourceDir —
 // implementing --delete semantics scoped to bosun's own files. Files NOT in
 // prevManaged are never touched: bosun did not write them, so they are not ours
 // to delete (e.g. container runtime data like *.sqlite3 colocated with config).
+//
+// The walk and every removal use root, which is opened above targetDir at
+// deployRoot, so a swapped target ancestor cannot redirect a privileged delete
+// outside deployRoot. This is the only stale-file pruner; do not add an
+// unpinned variant.
 //
 // Two safety gates:
 //   - Empty manifest (prevManaged) — a fresh state file or first deploy after
@@ -505,18 +510,11 @@ func (d *DeployOps) deployLocalManaged(ctx context.Context, sourceDir, targetDir
 //     which signals a render failure rather than a legitimate full deletion.
 //     Prune nothing and warn, so a bad render cannot wipe a populated target.
 //
-// prevManaged keys are targetDir-relative paths. Logs a warning for each file
-// that cannot be removed and returns a summary error if any removals failed.
-// Removed paths are recorded on result (targetDir-relative, "/"-separated) so
+// prevManaged keys are targetDir-relative, "/"-separated paths. Logs a warning
+// for each file that cannot be removed and returns a summary error if any
+// removals failed. Removed paths are recorded on result (same key format) so
 // post-sync hooks can match against deletions, not just writes; result may be
 // nil when the caller doesn't need that tracking (e.g. direct unit tests).
-func removeStaleFiles(ctx context.Context, sourceDir, targetDir string, result *DeployResult, prevManaged map[string]bool) error {
-	return removeStaleFilesWithOps(ctx, sourceDir, targetDir, result, prevManaged, os.Lstat, os.Remove)
-}
-
-// removeStaleFilesUnderRoot is the production path for local deploy pruning.
-// The walk and every removal use a root opened above targetDir, so a swapped
-// target ancestor cannot redirect a privileged delete outside deployRoot.
 func removeStaleFilesUnderRoot(
 	ctx context.Context,
 	sourceDir, targetDir, deployRoot string,
@@ -571,6 +569,10 @@ func removeStaleFilesUnderRoot(
 		} else if !os.IsNotExist(statErr) {
 			return fmt.Errorf("stat source path %s: %w", manifestPath, statErr)
 		}
+		// Re-check after the source stat: a cancelled deploy must not delete.
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return ctxErr
+		}
 		if err := root.Remove(path); err != nil {
 			removalErrors = append(removalErrors, fmt.Errorf("remove file %s: %w", manifestPath, err))
 			logger.Warn().Err(err).Str(log.FieldPath, manifestPath).Msg("Failed to remove stale file")
@@ -590,109 +592,6 @@ func removeStaleFilesUnderRoot(
 	}
 	if removedCount > 0 {
 		logger.Info().Int("removed", removedCount).Msg("Successfully removed stale files")
-	}
-	return nil
-}
-
-func removeStaleFilesWithOps(
-	ctx context.Context,
-	sourceDir, targetDir string,
-	result *DeployResult,
-	prevManaged map[string]bool,
-	lstat func(string) (os.FileInfo, error),
-	remove func(string) error,
-) error {
-	logger := log.ComponentCtx(ctx, log.ComponentDeploy)
-	logger.Debug().
-		Str(log.FieldPath, sourceDir).
-		Str("target", targetDir).
-		Int("managed_count", len(prevManaged)).
-		Msg("Preparing to remove stale files")
-
-	if len(prevManaged) == 0 {
-		logger.Debug().Str("target", targetDir).Msg("No prior managed-file manifest; skipping stale-file pruning")
-		return nil
-	}
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-
-	hasFiles, err := dirHasRegularFilesContext(ctx, sourceDir)
-	if err != nil {
-		return fmt.Errorf("inspect source %q for stale-file pruning: %w", sourceDir, err)
-	}
-	if !hasFiles {
-		logger.Warn().
-			Str(log.FieldPath, sourceDir).
-			Str("target", targetDir).
-			Int("managed_count", len(prevManaged)).
-			Msg("Source has no regular files but a prior deploy did; skipping stale-file pruning (suspected render failure)")
-		return nil
-	}
-
-	var removalErrors []error
-	var removedCount int
-
-	walkErr := filepath.WalkDir(targetDir, func(path string, d os.DirEntry, err error) error {
-		if ctxErr := ctx.Err(); ctxErr != nil {
-			return ctxErr
-		}
-		if err != nil {
-			return err
-		}
-		// Always descend directories — a managed file may live in a subdir whose
-		// own entry is not in the manifest. Never delete directories themselves.
-		if d.IsDir() {
-			return nil
-		}
-
-		relPath, err := filepath.Rel(targetDir, path)
-		if err != nil {
-			return err
-		}
-		// Only files bosun deployed last time are ours to prune. Manifest keys
-		// are "/"-separated, so normalize before the lookup.
-		if !prevManaged[filepath.ToSlash(relPath)] {
-			return nil
-		}
-
-		// Managed file — remove it only if it is gone from the current source.
-		srcPath := filepath.Join(sourceDir, relPath)
-		if _, statErr := lstat(srcPath); statErr != nil {
-			if !os.IsNotExist(statErr) {
-				logger.Warn().Err(statErr).Str(log.FieldPath, relPath).Msg("Failed to stat source for stale file check")
-				return fmt.Errorf("stat source path %s: %w", relPath, statErr)
-			}
-			if ctxErr := ctx.Err(); ctxErr != nil {
-				return ctxErr
-			}
-			if rmErr := remove(path); rmErr != nil {
-				logger.Warn().Err(rmErr).Str(log.FieldPath, relPath).Msg("Failed to remove stale file")
-				removalErrors = append(removalErrors, fmt.Errorf("remove file %s: %w", relPath, rmErr))
-			} else {
-				logger.Debug().Str(log.FieldPath, relPath).Msg("Removed stale file")
-				removedCount++
-				if result != nil {
-					result.AddDeleted(filepath.ToSlash(relPath))
-				}
-			}
-		}
-		return nil
-	})
-
-	if walkErr != nil {
-		logger.Error().Err(walkErr).Msg("Failed to remove stale files. Reason: directory walk failed")
-		return walkErr
-	}
-	if len(removalErrors) > 0 {
-		logger.Warn().Int("failed_removals", len(removalErrors)).Msg("Some stale files could not be removed")
-		return fmt.Errorf("%d stale file(s) could not be removed: %w", len(removalErrors), errors.Join(removalErrors...))
-	}
-
-	if removedCount > 0 {
-		logger.Info().Int("removed", removedCount).Msg("Successfully removed stale files")
-	} else {
-		logger.Debug().Msg("No stale files found")
 	}
 	return nil
 }
