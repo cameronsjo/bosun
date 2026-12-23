@@ -815,12 +815,13 @@ const recoveryComposeUpTimeout = 10 * time.Minute
 // restoreProjectName returns the compose project the default target deploys
 // under, or "" to let compose derive one. It follows the daemon: BOSUN_TARGETS
 // owns the name when set; otherwise the bosun.yaml in the reconciler's clone
-// wins over the startup config. Without a clone, the local root-level name is
-// the best guess. Restore has no --target flag, so a configuration of named
-// targets gets no project name.
+// wins over the startup config. The daemon never deploys under a root-level
+// name from the local config, so that is only the best guess without a clone.
 func restoreProjectName() string {
 	targets := reconcile.ValidateAndSanitizeTargets(loadConfiguredTargets(), nil)
 	if len(targets) > 1 || (len(targets) == 1 && !targets[0].IsDefault()) {
+		// Restore has no --target flag, so it cannot pick a project.
+		ui.Warning("Named targets are configured, so restore cannot tell which project_name applies; compose will use the directory name")
 		return ""
 	}
 	startupName := loneDefaultProjectName(targets)
@@ -830,19 +831,24 @@ func restoreProjectName() string {
 
 	workDirs := reconcile.DefaultConfig()
 	reconcile.ApplyWorkDirsFromEnv(workDirs, os.Getenv)
-	repoCfg, err := config.LoadFrom(workDirs.RepoDir)
-	if err == nil && repoCfg.ConfigFileFound() {
-		return cmp.Or(loneDefaultProjectName(repoCfg.Targets()), repoCfg.ProjectNameFromFile(), startupName)
+	if _, err := os.Stat(workDirs.RepoDir); errors.Is(err, fs.ErrNotExist) {
+		if cfg, err := config.Load(); err == nil {
+			return cmp.Or(startupName, cfg.ProjectNameFromFile())
+		}
+		return startupName
 	}
+
+	repoCfg, err := config.LoadFrom(workDirs.RepoDir)
 	if err != nil {
 		ui.Warning("Could not read bosun.yaml in %s for the compose project name: %v", workDirs.RepoDir, err)
+		return startupName
 	}
-	if startupName == "" {
-		if cfg, err := config.Load(); err == nil {
-			return cfg.ProjectNameFromFile()
-		}
+	repoTargets := repoCfg.Targets()
+	if len(repoTargets) > 1 && slices.ContainsFunc(repoTargets, reconcile.Target.IsDefault) {
+		// A reload rejects this target list and keeps the startup name.
+		return startupName
 	}
-	return startupName
+	return cmp.Or(loneDefaultProjectName(repoTargets), repoCfg.ProjectNameFromFile(), startupName)
 }
 
 // loneDefaultProjectName returns the project_name of a lone default target.
@@ -855,12 +861,14 @@ func loneDefaultProjectName(targets []reconcile.Target) string {
 
 // recoveryComposeUpArgs builds the docker arguments for the recovery
 // compose-up. An empty projectName leaves the project for compose to derive.
+// It must not pass --remove-orphans: composeFile is one of several files in the
+// project, and compose would remove the services of all the others (#726).
 func recoveryComposeUpArgs(projectName, composeFile string) []string {
 	args := []string{"compose"}
 	if projectName != "" {
 		args = append(args, "-p", projectName)
 	}
-	return append(args, "-f", composeFile, "up", "-d", "--remove-orphans")
+	return append(args, "-f", composeFile, "up", "-d")
 }
 
 func runComposeUp(ctx context.Context, projectName, composeFile string) error {
