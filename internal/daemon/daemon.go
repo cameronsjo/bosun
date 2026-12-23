@@ -2896,6 +2896,9 @@ func ValidateConfig(cfg *Config) error {
 	if cfg.secretsFilesError != nil {
 		errs = append(errs, cfg.secretsFilesError.Error())
 	}
+	if cfg.alertGateError != nil {
+		errs = append(errs, cfg.alertGateError.Error())
+	}
 
 	if cfg.Port < 1 || cfg.Port > 65535 {
 		errs = append(errs, fmt.Sprintf("invalid port: %d", cfg.Port))
