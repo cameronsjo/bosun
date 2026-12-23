@@ -301,7 +301,7 @@ func retryWithBackoff(ctx context.Context, maxRetries int, operation func() erro
 | Restart breaker window | 10m (configurable via `BOSUN_RESTART_WINDOW`) | `RestartWindow` |
 | Git clone | 5m | `GitCloneTimeout` |
 | Git fetch | 2m | `GitFetchTimeout` |
-| Git local ops | 30s | `GitLocalTimeout` |
+| Git local ops, hard reset included | None (go-git's reset takes no context) | — |
 
 ## Error Recovery
 

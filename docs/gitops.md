@@ -584,7 +584,7 @@ command arguments.
 |-----------|---------|
 | Clone | 5 minutes |
 | Fetch | 2 minutes |
-| Local operations | 30 seconds |
+| Local operations, hard reset included | None (go-git's reset takes no context) |
 
 ### State Tracking
 
