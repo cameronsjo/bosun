@@ -841,11 +841,11 @@ func (d *DeployOps) CheckSSHConnectivity(ctx context.Context, host string) error
 		"-o", "ConnectTimeout=5",
 		host, "exit", "0",
 	)
-	stderr := &headBuffer{}
+	stderr := newStderrTail()
 	cmd.Stderr = stderr
 
 	if err := cmd.Run(); err != nil {
-		stderrStr := stderr.String()
+		stderrStr := stderr.raw()
 		return parseSSHError(err, stderrStr, host)
 	}
 	return nil
@@ -1455,14 +1455,14 @@ func (d *DeployOps) EnsureRemoteDir(ctx context.Context, host, dir string) error
 
 	return retryWithBackoff(ctx, DefaultMaxRetries, func() error {
 		cmd := sshExecCommand(ctx, host, shellquote.Join("mkdir", "-p", dir))
-		stderr := &headBuffer{}
+		stderr := newStderrTail()
 		cmd.Stderr = stderr
 
 		if err := cmd.Run(); err != nil {
 			if ctx.Err() == context.DeadlineExceeded {
 				return fmt.Errorf("ssh timed out after %v", SSHTimeout)
 			}
-			return fmt.Errorf("ssh mkdir failed: %w: %s", err, stderr.String())
+			return fmt.Errorf("ssh mkdir failed: %w: %s", err, stderr.raw())
 		}
 		return nil
 	})

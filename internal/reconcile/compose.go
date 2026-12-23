@@ -74,7 +74,7 @@ func (d *DeployOps) ComposeUpMultiple(ctx context.Context, composeFiles []string
 	args := d.composeUpArgs(composeFiles)
 
 	cmd := dockerComposeCommandContext(ctx, args...)
-	stderr := &headBuffer{}
+	stderr := newStderrTail()
 	cmd.Stderr = stderr
 
 	if err := cmd.Run(); err != nil {
@@ -89,7 +89,7 @@ func (d *DeployOps) ComposeUpMultiple(ctx context.Context, composeFiles []string
 			return fmt.Errorf("docker compose up timed out after %v: %w", timeout, ctxErr)
 		}
 
-		stderrStr := stderr.String()
+		stderrStr := stderr.raw()
 		originalErr := fmt.Errorf("docker compose up failed: %w: %s", err, stderrStr)
 
 		// Detect container name conflicts from project name mismatch.
@@ -317,7 +317,7 @@ func (d *DeployOps) composeUpIsolated(ctx context.Context, composeFiles []string
 				rollbackCtx, cancel := cleanupContext()
 				rollbackArgs := d.buildUpArgs([]string{backupFile}, false)
 				rollbackCmd := dockerComposeCommandContext(rollbackCtx, rollbackArgs...)
-				rollbackStderr := &headBuffer{}
+				rollbackStderr := newStderrTail()
 				rollbackCmd.Stderr = rollbackStderr
 
 				if rollbackErr := rollbackCmd.Run(); rollbackErr != nil {
@@ -375,13 +375,13 @@ func (d *DeployOps) composeUpIsolated(ctx context.Context, composeFiles []string
 		orphanCtx, orphanCancel := context.WithTimeout(ctx, d.composeUpTimeout())
 		defer orphanCancel()
 		orphanCmd := dockerComposeCommandContext(orphanCtx, orphanArgs...)
-		orphanStderr := &headBuffer{}
+		orphanStderr := newStderrTail()
 		orphanCmd.Stderr = orphanStderr
 
 		if orphanErr := orphanCmd.Run(); orphanErr != nil {
 			logger.Warn().
 				Err(orphanErr).
-				Str("stderr", orphanStderr.String()).
+				Str("stderr", orphanStderr.raw()).
 				Msg("Orphan reconciliation pass failed (non-fatal)")
 		} else {
 			logger.Info().Msg("Orphan reconciliation pass completed")
@@ -419,12 +419,12 @@ func (d *DeployOps) VerifyContainerHealth(ctx context.Context, composeFile strin
 	args = append(args, "ps", "--all", "--format", "json")
 	cmd := dockerComposeCommandContext(ctx, args...)
 	var stdout bytes.Buffer
-	stderr := &headBuffer{}
+	stderr := newStderrTail()
 	cmd.Stdout = &stdout
 	cmd.Stderr = stderr
 
 	if err := cmd.Run(); err != nil {
-		return fmt.Errorf("failed to check container status: %w: %s", err, stderr.String())
+		return fmt.Errorf("failed to check container status: %w: %s", err, stderr.raw())
 	}
 
 	entries, err := parseComposePSOutput(stdout.Bytes())
@@ -477,14 +477,14 @@ func (d *DeployOps) ComposeUpRemote(ctx context.Context, host, composeDir string
 
 	err := retryWithBackoff(ctx, DefaultMaxRetries, func() error {
 		cmd := sshExecCommand(ctx, host, sshCmd)
-		stderr := &headBuffer{}
+		stderr := newStderrTail()
 		cmd.Stderr = stderr
 
 		if err := cmd.Run(); err != nil {
 			return &sshCommandError{
 				operation: "remote docker compose up failed",
 				cause:     err,
-				stderr:    stderr.String(),
+				stderr:    stderr.raw(),
 			}
 		}
 		return nil
@@ -545,12 +545,12 @@ func (d *DeployOps) classifyComposeFailureRemote(ctx context.Context, host, comp
 
 	cmd := sshExecCommand(ctx, host, sshCmd)
 	var stdout bytes.Buffer
-	stderr := &headBuffer{}
+	stderr := newStderrTail()
 	cmd.Stdout = &stdout
 	cmd.Stderr = stderr
 
 	if err := cmd.Run(); err != nil {
-		return nil, fmt.Errorf("remote docker compose ps failed: %w: %s", err, stderr.String())
+		return nil, fmt.Errorf("remote docker compose ps failed: %w: %s", err, stderr.raw())
 	}
 
 	entries, err := parseComposePSOutput(stdout.Bytes())
@@ -582,12 +582,12 @@ func (d *DeployOps) classifyComposeFailure(ctx context.Context, composeFiles []s
 
 	cmd := dockerComposeCommandContext(ctx, args...)
 	var stdout bytes.Buffer
-	stderr := &headBuffer{}
+	stderr := newStderrTail()
 	cmd.Stdout = &stdout
 	cmd.Stderr = stderr
 
 	if err := cmd.Run(); err != nil {
-		return nil, fmt.Errorf("docker compose ps failed: %w: %s", err, stderr.String())
+		return nil, fmt.Errorf("docker compose ps failed: %w: %s", err, stderr.raw())
 	}
 
 	entries, err := parseComposePSOutput(stdout.Bytes())
@@ -629,11 +629,11 @@ func (d *DeployOps) SignalContainer(ctx context.Context, containerName, signal s
 		Msg("Sending signal to container")
 
 	cmd := exec.CommandContext(ctx, "docker", "kill", "--signal="+signal, containerName)
-	stderr := &headBuffer{}
+	stderr := newStderrTail()
 	cmd.Stderr = stderr
 
 	if err := cmd.Run(); err != nil {
-		return fmt.Errorf("docker kill signal failed: %w: %s", err, stderr.String())
+		return fmt.Errorf("docker kill signal failed: %w: %s", err, stderr.raw())
 	}
 	return nil
 }
@@ -669,11 +669,11 @@ func (d *DeployOps) SignalContainerRemote(ctx context.Context, host, containerNa
 
 	return retryWithBackoff(ctx, DefaultMaxRetries, func() error {
 		cmd := sshExecCommand(ctx, host, sshCmd)
-		stderr := &headBuffer{}
+		stderr := newStderrTail()
 		cmd.Stderr = stderr
 
 		if err := cmd.Run(); err != nil {
-			return fmt.Errorf("remote docker kill signal failed: %w: %s", err, stderr.String())
+			return fmt.Errorf("remote docker kill signal failed: %w: %s", err, stderr.raw())
 		}
 		return nil
 	})

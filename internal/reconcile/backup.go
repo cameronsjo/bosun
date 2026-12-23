@@ -602,7 +602,7 @@ func (d *DeployOps) backupRemoteExcluding(ctx context.Context, host, excludeDir,
 			return fmt.Errorf("failed to create backup file: %w", err)
 		}
 
-		stderr := &headBuffer{}
+		stderr := newStderrTail()
 		cmd := sshExecCommand(ctx, remoteBackupSSHArgs(host, sshCmd)...)
 		cmd.Stdout = outFile
 		cmd.Stderr = stderr
@@ -622,7 +622,7 @@ func (d *DeployOps) backupRemoteExcluding(ctx context.Context, host, excludeDir,
 		// Close before returning so the bytes are flushed regardless of outcome.
 		closeErr := outFile.Close()
 		if runErr != nil {
-			return fmt.Errorf("remote tar failed: %w: %s", runErr, stderr.String())
+			return fmt.Errorf("remote tar failed: %w: %s", runErr, stderr.raw())
 		}
 		if closeErr != nil {
 			return fmt.Errorf("failed to close backup file: %w", closeErr)

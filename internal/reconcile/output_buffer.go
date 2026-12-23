@@ -3,6 +3,7 @@ package reconcile
 import (
 	"strings"
 	"sync"
+	"unicode/utf8"
 
 	"github.com/cameronsjo/bosun/internal/log"
 )
@@ -36,6 +37,9 @@ func (b *headBuffer) Write(p []byte) (int, error) {
 			remaining = len(p)
 		}
 		b.data = append(b.data, p[:remaining]...)
+	}
+	if remaining < len(p) {
+		b.truncated = true
 	}
 	return n, nil
 }
@@ -78,7 +82,15 @@ func (b *tailBuffer) Write(p []byte) (int, error) {
 func (b *tailBuffer) raw() string {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	return string(b.buf)
+	if !b.truncated {
+		return string(b.buf)
+	}
+	tail := b.buf
+	// The cut can land inside a multi-byte character; drop its remainder.
+	for i := 0; i < utf8.UTFMax-1 && len(tail) > 0 && !utf8.RuneStart(tail[0]); i++ {
+		tail = tail[1:]
+	}
+	return "…" + string(tail)
 }
 
 // String returns the kept output with control characters removed. Line

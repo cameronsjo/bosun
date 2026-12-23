@@ -129,10 +129,10 @@ func (d *DeployOps) RollbackFromBackupSet(ctx context.Context, set RollbackSet, 
 	if len(set.ComposeFiles) > 0 {
 		args := d.composeUpArgs(set.ComposeFiles)
 		cmd := dockerComposeCommandContext(rollbackCtx, args...)
-		stderr := &headBuffer{}
+		stderr := newStderrTail()
 		cmd.Stderr = stderr
 		if err := cmd.Run(); err != nil {
-			errs = append(errs, fmt.Errorf("rollback compose up: %w: %s", err, stderr.String()))
+			errs = append(errs, fmt.Errorf("rollback compose up: %w: %s", err, stderr.raw()))
 		}
 	}
 
