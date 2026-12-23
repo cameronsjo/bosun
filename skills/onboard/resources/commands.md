@@ -616,6 +616,8 @@ Show configured alert providers (Discord, SendGrid, Twilio) with masked credenti
 bosun alert status
 ```
 
+Webhook URLs show only the scheme and host, such as `https://discord.com/(path redacted)`, because the rest of the URL holds the token. A value that is not a URL shows as `(unparseable URL)`.
+
 Without a project config it reads the environment alone, with the daemon's names and defaults: `BOSUN_` variables first, then the legacy ones, including sender and recipient settings, and `Alert on failure` and `Alert on recovery` default to yes.
 
 ### `bosun alert test`
