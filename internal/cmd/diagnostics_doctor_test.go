@@ -18,6 +18,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/cameronsjo/bosun/internal/config"
+	"github.com/cameronsjo/bosun/internal/daemon"
 	"github.com/cameronsjo/bosun/internal/preflight"
 )
 
@@ -779,26 +780,38 @@ func TestWebhookAddr(t *testing.T) {
 	t.Run("defaults to localhost:8080", func(t *testing.T) {
 		t.Setenv("PORT", "")
 		t.Setenv("WEBHOOK_PORT", "")
-		assert.Equal(t, "localhost:8080", webhookAddr())
+		assert.Equal(t, "localhost:8080", webhookAddr(daemon.ConfigFromEnv()))
 	})
 
 	t.Run("reads PORT", func(t *testing.T) {
 		t.Setenv("PORT", "9080")
 		t.Setenv("WEBHOOK_PORT", "")
-		assert.Equal(t, "localhost:9080", webhookAddr())
+		assert.Equal(t, "localhost:9080", webhookAddr(daemon.ConfigFromEnv()))
 	})
 
 	t.Run("reads WEBHOOK_PORT as legacy alias", func(t *testing.T) {
 		t.Setenv("PORT", "")
 		t.Setenv("WEBHOOK_PORT", "9081")
-		assert.Equal(t, "localhost:9081", webhookAddr())
+		assert.Equal(t, "localhost:9081", webhookAddr(daemon.ConfigFromEnv()))
 	})
 
-	t.Run("PORT takes precedence over WEBHOOK_PORT", func(t *testing.T) {
+	t.Run("WEBHOOK_PORT takes precedence over PORT, as in the daemon", func(t *testing.T) {
 		t.Setenv("PORT", "9080")
 		t.Setenv("WEBHOOK_PORT", "9081")
-		assert.Equal(t, "localhost:9080", webhookAddr())
+		assert.Equal(t, "localhost:9081", webhookAddr(daemon.ConfigFromEnv()))
 	})
+}
+
+// TestCheckWebhook_HTTPDisabled covers a daemon run with BOSUN_DISABLE_HTTP:
+// nothing listens, so a "not responding" warning would be wrong.
+func TestCheckWebhook_HTTPDisabled(t *testing.T) {
+	t.Setenv("BOSUN_DISABLE_HTTP", "true")
+
+	var result CheckResult
+	output := captureWebhookColorOutput(t, func() { result = checkWebhook() })
+	assert.Equal(t, CheckResult{}, result)
+	assert.Contains(t, output, "Webhook check skipped")
+	assert.NotContains(t, output, "not responding")
 }
 
 func TestCheckWebhook_UsesEnvAddr(t *testing.T) {

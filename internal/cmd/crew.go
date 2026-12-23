@@ -113,34 +113,50 @@ var crewLogsCmd = &cobra.Command{
 		}()
 
 		return withDockerClientContext(ctx, func(client *docker.Client) error {
-			reader, err := client.Logs(ctx, name, crewTail, crewFollow)
-			if err != nil {
-				return fmt.Errorf("get logs: %w", err)
-			}
-
-			// Stream logs to stdout, stripping Docker multiplex headers
-			_, copyErr := stdCopy(os.Stdout, os.Stderr, reader)
-
-			// Always close reader and capture error
-			closeErr := reader.Close()
-
-			// Handle copy errors first
-			if copyErr != nil {
-				if ctx.Err() != nil {
-					// Context cancelled, normal exit
-					return nil
-				}
-				return fmt.Errorf("read logs: %w", copyErr)
-			}
-
-			// Report close errors (usually less critical but shouldn't be silent)
-			if closeErr != nil {
-				ui.Warning("Failed to close log reader: %v", closeErr)
-			}
-
-			return nil
+			return streamContainerLogs(ctx, client, name, crewTail, crewFollow, os.Stdout, os.Stderr)
 		})
 	},
+}
+
+// streamContainerLogs copies a container's logs to stdout and stderr. A
+// container with a TTY has one raw stream with no frame headers, so it is
+// copied as is; every other container's stream is demultiplexed.
+func streamContainerLogs(ctx context.Context, client *docker.Client, name string, tail int, follow bool, stdout, stderr io.Writer) error {
+	details, err := client.Inspect(ctx, name)
+	if err != nil {
+		return fmt.Errorf("get logs: %w", err)
+	}
+
+	reader, err := client.Logs(ctx, name, tail, follow)
+	if err != nil {
+		return fmt.Errorf("get logs: %w", err)
+	}
+
+	var copyErr error
+	if details.Tty {
+		_, copyErr = io.Copy(stdout, reader)
+	} else {
+		_, copyErr = stdCopy(stdout, stderr, reader)
+	}
+
+	// Always close reader and capture error
+	closeErr := reader.Close()
+
+	// Handle copy errors first
+	if copyErr != nil {
+		if ctx.Err() != nil {
+			// Context cancelled, normal exit
+			return nil
+		}
+		return fmt.Errorf("read logs: %w", copyErr)
+	}
+
+	// Report close errors (usually less critical but shouldn't be silent)
+	if closeErr != nil {
+		ui.Warning("Failed to close log reader: %v", closeErr)
+	}
+
+	return nil
 }
 
 var crewInspectCmd = &cobra.Command{
