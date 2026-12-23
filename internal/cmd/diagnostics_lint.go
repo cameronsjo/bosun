@@ -169,7 +169,7 @@ func runLint(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("%d lint error(s) found", errors)
 	}
 
-	if scope.renderFailed && target == "" {
+	if scope.renderFailed {
 		// Not an error: the service may need values from an overlay that only
 		// provision receives.
 		_, _ = ui.Yellow.Printf("! No errors found, but %s could not be rendered, so it is not confirmed valid.\n", target)
