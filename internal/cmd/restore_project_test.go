@@ -120,7 +120,7 @@ func TestDoRestore_ComposeProject(t *testing.T) {
 			}
 			argsFile := filepath.Join(binDir, "args")
 			require.NoError(t, os.WriteFile(filepath.Join(binDir, "docker"),
-				[]byte("#!/bin/sh\necho \"$*\" > \"$DOCKER_ARGS_FILE\"\n"), 0o755))
+				[]byte("#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$DOCKER_ARGS_FILE\"\n"), 0o755))
 			t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
 			t.Setenv("DOCKER_ARGS_FILE", argsFile)
 			t.Setenv("REPO_DIR", repoDir)
@@ -131,13 +131,13 @@ func TestDoRestore_ComposeProject(t *testing.T) {
 
 			got, err := os.ReadFile(argsFile)
 			require.NoError(t, err)
-			project := ""
+			want := []string{"compose"}
 			if tt.want != "" {
-				project = "-p " + tt.want + " "
+				want = append(want, "-p", tt.want)
 			}
-			composeFile := filepath.Join(f.appdata, "compose", "core.yml")
-			assert.Equal(t, "compose "+project+"-f "+composeFile+" up -d",
-				strings.TrimSpace(string(got)))
+			want = append(want, "-f", filepath.Join(f.appdata, "compose", "core.yml"), "up", "-d")
+			// One argument per line, so "-p homelab" as a single argument fails.
+			assert.Equal(t, want, strings.Split(strings.TrimSpace(string(got)), "\n"))
 		})
 	}
 }
