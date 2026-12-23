@@ -253,10 +253,10 @@ func TestReplicaSelection_Consumers(t *testing.T) {
 	}
 }
 
-// TestReplicaSelection_HealthIgnoredByDrift: an older healthy replica beside a
-// newer unhealthy one yields no unhealthy drift item, in either list order. The
-// unhealthy replica is not reported until per-replica drift (#853).
-func TestReplicaSelection_HealthIgnoredByDrift(t *testing.T) {
+// TestReplicaSelection_HealthIgnoredByHealthPoll: an older healthy replica
+// beside a newer unhealthy one passes the post-deploy health poll, which reads
+// the selected replica. Drift reports the unhealthy one (replica_drift_test.go).
+func TestReplicaSelection_HealthIgnoredByHealthPoll(t *testing.T) {
 	items := []container.Summary{
 		replicaSummary("aaa", "core-web-1", "running", "Up 10 minutes (healthy)", 1000),
 		replicaSummary("bbb", "core-web-2", "running", "Up 10 minutes (unhealthy)", 2000),
@@ -266,7 +266,7 @@ func TestReplicaSelection_HealthIgnoredByDrift(t *testing.T) {
 	for _, order := range listOrders(items) {
 		t.Run(order.name, func(t *testing.T) {
 			actual := collectReplicas(t, order.items)
-			assert.Empty(t, CompareDrift(declared, actual).Items)
+			assert.Empty(t, classifyHealth(declared, actual))
 		})
 	}
 }
