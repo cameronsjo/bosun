@@ -14,7 +14,9 @@ import (
 
 // TestDoRestore_ComposeProject pins that restore starts the stack under the
 // project the default target deploys under. Without -p, compose derives the
-// project from the directory name and starts a second copy of the stack.
+// project from the directory name and starts a second copy of the stack. The
+// exact arguments also pin that --remove-orphans stays out: restore starts
+// core.yml alone, so the flag would remove every other stack in the project.
 func TestDoRestore_ComposeProject(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("uses a shell script as the docker stand-in")
@@ -23,6 +25,7 @@ func TestDoRestore_ComposeProject(t *testing.T) {
 	tests := []struct {
 		name       string
 		repo       string // bosun.yaml in the reconciler's clone; "" = no file
+		noClone    bool   // the reconciler's clone does not exist
 		local      string // bosun.yaml in the working directory; "" = no file
 		envTargets string
 		want       string // "" = no -p
@@ -55,9 +58,24 @@ func TestDoRestore_ComposeProject(t *testing.T) {
 			local: "project_name: local\n",
 		},
 		{
-			name:  "local root-level name without a repo clone",
-			local: "project_name: homelab\n",
-			want:  "homelab",
+			name:    "local root-level name without a repo clone",
+			noClone: true,
+			local:   "project_name: homelab\n",
+			want:    "homelab",
+		},
+		{
+			name:  "local root-level name is not used when the clone has no config",
+			local: "project_name: local\n",
+		},
+		{
+			name:  "startup target name stands when the clone config is malformed",
+			repo:  "project_name: [\n",
+			local: "project_name: local\ntargets:\n  - name: default\n    project_name: startup\n",
+			want:  "startup",
+		},
+		{
+			name: "clone config the daemon rejects is not used",
+			repo: "project_name: root\ntargets:\n  - name: default\n  - name: unraid\n",
 		},
 		{
 			name:       "BOSUN_TARGETS wins over the repo clone",
@@ -91,6 +109,9 @@ func TestDoRestore_ComposeProject(t *testing.T) {
 				map[string]string{"compose/core.yml": "services: {}\n"})
 
 			repoDir, workDir, binDir := t.TempDir(), t.TempDir(), t.TempDir()
+			if tt.noClone {
+				repoDir = filepath.Join(repoDir, "missing")
+			}
 			if tt.repo != "" {
 				require.NoError(t, os.WriteFile(filepath.Join(repoDir, "bosun.yaml"), []byte(tt.repo), 0o644))
 			}
@@ -115,7 +136,7 @@ func TestDoRestore_ComposeProject(t *testing.T) {
 				project = "-p " + tt.want + " "
 			}
 			composeFile := filepath.Join(f.appdata, "compose", "core.yml")
-			assert.Equal(t, "compose "+project+"-f "+composeFile+" up -d --remove-orphans",
+			assert.Equal(t, "compose "+project+"-f "+composeFile+" up -d",
 				strings.TrimSpace(string(got)))
 		})
 	}
