@@ -179,6 +179,10 @@ prefix such as `appdata/`. Absolute or traversal paths are redacted. `No deploy
 paths changed; post-sync hooks have nothing to evaluate` is a separate informational
 outcome and does not indicate a pattern problem.
 
+After a failed deploy, hooks wait for the next hook pass. The paths they are owed
+for are listed under `owed_hook_paths` in the deploy state file, and that pass
+logs `Evaluating post-sync hooks owed by an earlier deploy`.
+
 ### Git sync is wedged
 
 Symptom: a reconcile cycle runs far longer than any configured bound, holding

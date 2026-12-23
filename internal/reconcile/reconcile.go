@@ -332,6 +332,18 @@ type Reconciler struct {
 	preDeployUnhealthy map[string]bool
 	stagingOps         stagingEvidenceOps
 
+	// owedHookPaths are the paths earlier deploys left owed to post-sync hooks
+	// (DeployState.OwedHookPaths as it was before this run's deploy).
+	// executePostSyncHooks evaluates them with this run's changes (#933).
+	owedHookPaths []string
+	// earlierDeployAttempt is NeedsRedeploy as it was before this run's deploy:
+	// an earlier attempt got as far as the deploy, so it may have left
+	// containers running even when no deploy has ever succeeded.
+	earlierDeployAttempt bool
+	// onFilesSynced, set by Run, is called by deployLocal once every file is in
+	// place and before compose up, so owed paths survive a crash in compose up.
+	onFilesSynced func(*DeployResult)
+
 	// Changed-only compose up inputs (#726), set in Run() before the deploy.
 	// composeFullRunReason, when non-empty, makes deployLocal run compose up
 	// on every file. preDeployPresent holds the services with a present
@@ -545,6 +557,9 @@ func (r *Reconciler) Run(ctx context.Context) (runErr error) {
 	r.lastComposeFiles = nil
 	r.runStartTime = startTime
 	r.preDeployUnhealthy = nil
+	r.owedHookPaths = nil
+	r.earlierDeployAttempt = false
+	r.onFilesSynced = nil
 	r.composeFullRunReason = ""
 	r.preDeployPresent = nil
 	r.preDeployContainers = nil
@@ -945,6 +960,9 @@ func (r *Reconciler) Run(ctx context.Context) (runErr error) {
 	r.prevDeclaredServices = state.DeclaredServices
 	r.prevComposeUnmanaged = state.ComposeUnmanagedEntries
 	r.prevComposeUnmanagedKnown = state.ComposeUnmanagedRecorded
+	r.owedHookPaths = state.OwedHookPaths
+	r.earlierDeployAttempt = state.NeedsRedeploy
+	r.onFilesSynced = func(result *DeployResult) { r.recordOwedHookPaths(ctx, state, result) }
 
 	// Step 5: Deploy.
 	// Mark NeedsRedeploy before deploy starts so partial failures
@@ -958,6 +976,9 @@ func (r *Reconciler) Run(ctx context.Context) (runErr error) {
 	spanCtx, finishSpan = sentrypkg.StartSpan(ctx, "reconcile.deploy", "Deployment")
 	spanCtx, otelDeploySpan := telemetry.Tracer("reconcile").Start(spanCtx, "reconcile.deploy")
 	deployResult, err := r.doDeploy(spanCtx, secrets, localDeploy, state.DeployedFiles)
+	// Again after the deploy: a sync that failed midway never reached
+	// onFilesSynced, but its files are on disk too.
+	r.recordOwedHookPaths(ctx, state, deployResult)
 	if err != nil {
 		finishSpan(err)
 		telemetry.SpanError(otelDeploySpan, err)
@@ -965,11 +986,12 @@ func (r *Reconciler) Run(ctx context.Context) (runErr error) {
 		// The destination rename completed before post-write verification
 		// failed. Run hooks for those recorded paths, but keep the deployment
 		// failed so NeedsRedeploy and the circuit breaker retain their normal
-		// semantics.
+		// semantics. After any other failure the paths stay owed, and the next
+		// hook pass evaluates them (#933).
 		if errors.Is(err, fileutil.ErrPostWriteVerification) &&
 			deployResult != nil && r.dockerClientFn != nil && !r.config.DryRun &&
 			len(r.config.PostSyncHooks.Value) > 0 {
-			if hookErr := r.runPostSyncHooksWithSpan(ctx, state.LastDeployedCommit, after, deployResult, localDeploy); hookErr != nil {
+			if hookErr := r.runPostSyncHooksWithSpan(ctx, state, after, deployResult, localDeploy); hookErr != nil {
 				err = errors.Join(err, hookErr)
 			}
 		}
@@ -1010,30 +1032,28 @@ func (r *Reconciler) Run(ctx context.Context) (runErr error) {
 		// WrittenFiles could act on paths the revert just undid, and re-running it
 		// against the reverted tree serves no purpose while the deploy is being
 		// retried (#392 follow-up; see the rollback scope note in runHealthGate).
+		// The paths stay owed, so the next hook pass evaluates them (#933).
 		if rolledBack {
 			logger.Warn().Msg("Skipping post-sync hooks: health-gate rollback reverted the full managed tree; hooks skipped as belt-and-suspenders while the deploy retries")
 			ui.Warning("Skipping post-sync hooks: rollback reverted the full managed tree")
 		} else if r.dockerClientFn != nil && !r.config.DryRun && len(r.config.PostSyncHooks.Value) > 0 {
-			if hookErr := r.runPostSyncHooksWithSpan(ctx, state.LastDeployedCommit, after, deployResult, localDeploy); hookErr != nil {
+			if hookErr := r.runPostSyncHooksWithSpan(ctx, state, after, deployResult, localDeploy); hookErr != nil {
 				return fmt.Errorf("health gate failed: %w", errors.Join(healthGateErr, hookErr))
 			}
 		}
 		return fmt.Errorf("health gate failed: %w", healthGateErr)
 	}
 
-	// Capture previous commit before updating state (needed for post-sync hooks).
-	previousCommit := state.LastDeployedCommit
-
 	// Execute post-sync hooks if any deploy paths changed and hooks are configured.
 	// Hooks run BEFORE health verification (so it observes the post-hook
-	// container state) and before success is recorded (so a local verify failure
-	// retries them on the next reconcile).
+	// container state) and before success is recorded (the hook diff base is
+	// still the last successful deploy).
 	// A hook pass that runs past PostSyncHookTimeout (or is cut off by the
 	// cycle's cancellation) fails the reconcile: success is not recorded,
 	// NeedsRedeploy stays set from Step 5, and the next reconcile retries the
 	// hooks (CAM-2283). Ordinary hook errors remain non-fatal.
 	if r.dockerClientFn != nil && !r.config.DryRun && len(r.config.PostSyncHooks.Value) > 0 {
-		if hookErr := r.runPostSyncHooksWithSpan(ctx, previousCommit, after, deployResult, localDeploy); hookErr != nil {
+		if hookErr := r.runPostSyncHooksWithSpan(ctx, state, after, deployResult, localDeploy); hookErr != nil {
 			r.sendThrottledFailureAlert(ctx, state, "post-sync hooks did not finish", hookErr)
 			return hookErr
 		}
@@ -1098,6 +1118,13 @@ func (r *Reconciler) Run(ctx context.Context) (runErr error) {
 	// was gated on > 1, and keeping it would report "0 prior failures" in
 	// exactly the case this fix exists to serve.
 	clearFailureState := r.retractFailureAlert(ctx, state)
+
+	// Nothing is owed when no hook is configured, or after a clean first deploy,
+	// whose containers started with the new files. Otherwise only a finished hook
+	// pass clears the list (settleOwedHookPaths).
+	if len(r.config.PostSyncHooks.Value) == 0 || r.isCleanFirstDeploy(state.LastDeployedCommit) {
+		state.OwedHookPaths = nil
+	}
 
 	// Record successful deployment in state file.
 	state.LastDeployedCommit = after
@@ -1340,7 +1367,11 @@ func (r *Reconciler) verifyPostDeploy(ctx context.Context, state *DeployState, c
 // it finished — its own deadline or the cycle's cancellation — returns an error:
 // the hooks did not complete, so the caller must fail the reconcile rather than
 // record success over hooks that never ran.
-func (r *Reconciler) runPostSyncHooksWithSpan(ctx context.Context, previousCommit, currentCommit string, deployResult *DeployResult, local bool) error {
+//
+// A pass that ran to its end clears state.OwedHookPaths, hook errors included.
+// An interrupted pass, one that had no Docker client, and the first-deploy skip
+// leave them owed.
+func (r *Reconciler) runPostSyncHooksWithSpan(ctx context.Context, state *DeployState, currentCommit string, deployResult *DeployResult, local bool) error {
 	spanCtx, span := telemetry.Tracer("reconcile").Start(ctx, "reconcile.post_sync_hooks",
 		trace.WithAttributes(telemetry.IntAttr("hook_count", len(r.config.PostSyncHooks.Value))),
 	)
@@ -1348,7 +1379,7 @@ func (r *Reconciler) runPostSyncHooksWithSpan(ctx context.Context, previousCommi
 
 	hookCtx, cancel := withStepTimeout(spanCtx, "post-sync hooks", r.postSyncHookTimeout())
 	defer cancel()
-	matched, err := r.executePostSyncHooks(hookCtx, previousCommit, currentCommit, deployResult, local)
+	matched, err := r.executePostSyncHooks(hookCtx, state.LastDeployedCommit, currentCommit, deployResult, local)
 	span.SetAttributes(telemetry.IntAttr("hooks_matched", matched))
 	if interrupted := stepInterrupted(hookCtx, err); interrupted != nil {
 		telemetry.SpanError(span, interrupted)
@@ -1359,6 +1390,9 @@ func (r *Reconciler) runPostSyncHooksWithSpan(ctx context.Context, previousCommi
 			Msg("Post-sync hooks did not finish before their deadline; failing the reconcile")
 		ui.Error("Post-sync hooks did not finish: %v", interrupted)
 		return fmt.Errorf("post-sync hooks interrupted: %w", interrupted)
+	}
+	if !errors.Is(err, errHookClientUnavailable) && !r.isCleanFirstDeploy(state.LastDeployedCommit) {
+		r.settleOwedHookPaths(ctx, state)
 	}
 	if err != nil {
 		telemetry.SpanError(span, err)
@@ -1372,7 +1406,9 @@ func (r *Reconciler) runPostSyncHooksWithSpan(ctx context.Context, previousCommi
 // containers via configured hooks. Content-hash local results are authoritative
 // even when empty; standard-copy local results are direct evidence when either
 // path slice is non-empty and otherwise fall back to normalized git diff. Remote
-// deploys make every hook eligible regardless of either result slice.
+// deploys make every hook eligible regardless of either result slice. Paths an
+// earlier deploy left owed (r.owedHookPaths) are evaluated with this deploy's
+// changes, whatever their source.
 func (r *Reconciler) executePostSyncHooks(ctx context.Context, previousCommit, currentCommit string, deployResult *DeployResult, local bool) (int, error) {
 	logger := log.ComponentCtx(ctx, log.ComponentReconcile)
 	if err := ValidatePostSyncHooks(r.config.PostSyncHooks.Value); err != nil {
@@ -1383,7 +1419,7 @@ func (r *Reconciler) executePostSyncHooks(ctx context.Context, previousCommit, c
 		return 0, nil
 	}
 
-	if previousCommit == "" {
+	if r.isCleanFirstDeploy(previousCommit) {
 		logger.Debug().Msg("No previous commit for post-sync hooks (first deploy), skipping")
 		return 0, nil
 	}
@@ -1401,13 +1437,14 @@ func (r *Reconciler) executePostSyncHooks(ctx context.Context, previousCommit, c
 		// on a FUSE mount. See GitHub #197.
 		changeSource = "remote_untracked"
 		logger.Info().Msg("Remote deploy: firing all post-sync hooks (no path-level tracking available)")
-	} else if deployResult != nil && (r.config.ContentHashSync || len(deployResult.WrittenFiles) > 0 || len(deployResult.DeletedFiles) > 0) {
+	} else if deployResult != nil && (previousCommit == "" || r.config.ContentHashSync || len(deployResult.WrittenFiles) > 0 || len(deployResult.DeletedFiles) > 0) {
 		// Combine writes and deletions: a commit that both writes an unrelated
 		// file and deletes a hook-matched one must still fire that hook (#234).
 		// With content-hash sync enabled, an empty result is authoritative: the
 		// deploy compared every managed file and wrote or deleted nothing. Standard
 		// copy mode does not populate per-path changes, so its empty result still
-		// falls back to git diff.
+		// falls back to git diff, except when no deploy has succeeded yet: there is
+		// no commit to diff against.
 		changeSource = "deploy_result"
 		changedPaths = make([]string, 0, len(deployResult.WrittenFiles)+len(deployResult.DeletedFiles))
 		changedPaths = append(changedPaths, deployResult.WrittenFiles...)
@@ -1436,6 +1473,13 @@ func (r *Reconciler) executePostSyncHooks(ctx context.Context, previousCommit, c
 				Int("deploy_paths", len(changedPaths)).
 				Msg("Normalized git diff paths for post-sync hooks")
 		}
+	}
+
+	if len(r.owedHookPaths) > 0 {
+		logger.Info().
+			Int("owed_paths", len(r.owedHookPaths)).
+			Msg("Evaluating post-sync hooks owed by an earlier deploy")
+		changedPaths = mergeHookPaths(changedPaths, r.owedHookPaths)
 	}
 
 	if len(changedPaths) == 0 && !diffFailed && !remoteMode {
@@ -1479,9 +1523,8 @@ func (r *Reconciler) executePostSyncHooks(ctx context.Context, previousCommit, c
 
 	client := r.dockerClientFn()
 	if client == nil {
-		hookErr := fmt.Errorf("docker client unavailable for post-sync hooks")
 		logger.Warn().Int("hooks_matched", len(matched)).Msg("Cannot execute post-sync hooks: Docker client unavailable")
-		return len(matched), hookErr
+		return len(matched), errHookClientUnavailable
 	}
 
 	// Resolve the effective settle delay: an explicitly configured delay
@@ -2506,6 +2549,8 @@ func (r *Reconciler) getTargetHost(secrets map[string]any) string {
 // Returns a DeployResult with paths actually created, written, or deleted on
 // disk and the full managed-file manifest for this deploy. prevManaged is the
 // prior deploy's manifest (appdata-relative), which scopes stale-file pruning.
+// An error after the first sync still returns the result: its files are on disk,
+// and Run records them as owed to post-sync hooks (#933).
 func (r *Reconciler) deployLocal(ctx context.Context, prevManaged []string) (*DeployResult, error) {
 	ui.Info("Using local deployment mode")
 	if r.config.DryRun {
@@ -2567,7 +2612,7 @@ func (r *Reconciler) deployLocal(ctx context.Context, prevManaged []string) (*De
 		dst := filepath.Join(appdata, t.TargetPath)
 		expectedSourceType, err := captureSourceType(src)
 		if err != nil {
-			return nil, err
+			return result, err
 		}
 		ui.Info("  Syncing %s...", t.RelPath)
 		snapshot := len(result.WrittenFiles)
@@ -2583,13 +2628,14 @@ func (r *Reconciler) deployLocal(ctx context.Context, prevManaged []string) (*De
 				result.PrefixLatestDeleted(deletedSnapshot, t.RelPath)
 				return result, err
 			}
-			if err := verifyTarget(src, dst, result.WrittenFiles[snapshot:], expectedSourceType); err != nil {
-				return nil, err
-			}
+			verifyErr := verifyTarget(src, dst, result.WrittenFiles[snapshot:], expectedSourceType)
 			result.PrefixLatest(snapshot, t.RelPath)
 			result.PrefixLatestDeleted(deletedSnapshot, t.RelPath)
+			if verifyErr != nil {
+				return nil, verifyErr
+			}
 			if err := recordManaged(result, src, t.TargetPath); err != nil {
-				return nil, err
+				return result, err
 			}
 		} else {
 			// No os.MkdirAll here: dst's parent is appdata itself, which the
@@ -2608,11 +2654,12 @@ func (r *Reconciler) deployLocal(ctx context.Context, prevManaged []string) (*De
 			}
 			// DeployLocalFile records filepath.Base, so verify against dst's
 			// parent dir and prefix t.RelPath with its dir for hook matching.
-			if err := verifyTarget(src, filepath.Dir(dst), result.WrittenFiles[snapshot:], expectedSourceType); err != nil {
-				return nil, err
-			}
+			verifyErr := verifyTarget(src, filepath.Dir(dst), result.WrittenFiles[snapshot:], expectedSourceType)
 			result.PrefixLatest(snapshot, filepath.Dir(t.RelPath))
 			result.PrefixLatestDeleted(deletedSnapshot, t.RelPath)
+			if verifyErr != nil {
+				return nil, verifyErr
+			}
 			// Single-file targets are not walked by removeStaleFiles, but record
 			// them in the manifest so the set reflects everything bosun deployed.
 			result.AddManaged(filepath.ToSlash(t.TargetPath))
@@ -2625,7 +2672,7 @@ func (r *Reconciler) deployLocal(ctx context.Context, prevManaged []string) (*De
 	if hasTarget(targets, "compose") {
 		expectedSourceType, err := captureSourceType(composeStaging)
 		if err != nil {
-			return nil, err
+			return result, err
 		}
 		ui.Info("  Syncing compose files...")
 		snapshot := len(result.WrittenFiles)
@@ -2636,14 +2683,19 @@ func (r *Reconciler) deployLocal(ctx context.Context, prevManaged []string) (*De
 			result.PrefixLatestDeleted(deletedSnapshot, "compose")
 			return result, err
 		}
-		if err := verifyTarget(composeStaging, composeTarget, result.WrittenFiles[snapshot:], expectedSourceType); err != nil {
-			return nil, err
-		}
+		verifyErr := verifyTarget(composeStaging, composeTarget, result.WrittenFiles[snapshot:], expectedSourceType)
 		result.PrefixLatest(snapshot, "compose")
 		result.PrefixLatestDeleted(deletedSnapshot, "compose")
-		if err := recordManaged(result, composeStaging, "compose"); err != nil {
-			return nil, err
+		if verifyErr != nil {
+			return nil, verifyErr
 		}
+		if err := recordManaged(result, composeStaging, "compose"); err != nil {
+			return result, err
+		}
+	}
+
+	if r.onFilesSynced != nil {
+		r.onFilesSynced(result)
 	}
 
 	// Reload services with per-file isolated compose up and rollback.
@@ -2651,7 +2703,7 @@ func (r *Reconciler) deployLocal(ctx context.Context, prevManaged []string) (*De
 		ui.Info("  Reloading services...")
 		composeFiles, err := filepath.Glob(filepath.Join(composeTarget, "*.yml"))
 		if err != nil {
-			return nil, fmt.Errorf("failed to glob compose files: %w", err)
+			return result, fmt.Errorf("failed to glob compose files: %w", err)
 		}
 		// compose_ignore entries are operator-owned: never inspected or run.
 		managed := liveManagedSet(appdata, result)
@@ -2671,7 +2723,7 @@ func (r *Reconciler) deployLocal(ctx context.Context, prevManaged []string) (*De
 				summary, composeErr := r.deploy.composeUpIsolated(ctx, sel.Files, r.lastBackupPath, sel.All)
 				if composeErr != nil {
 					// All files failed — fatal.
-					return nil, fmt.Errorf("CRITICAL: all compose files failed to deploy: %w", composeErr)
+					return result, fmt.Errorf("CRITICAL: all compose files failed to deploy: %w", composeErr)
 				}
 				if summary.Failed > 0 {
 					// Partial failure — the started stacks stay up, but the deploy is
@@ -2691,7 +2743,7 @@ func (r *Reconciler) deployLocal(ctx context.Context, prevManaged []string) (*De
 					}
 					ui.Warning("Partial deploy: %d/%d files succeeded, %d failed (%d rolled back)",
 						summary.Succeeded, len(sel.Files), summary.Failed, summary.RolledBack)
-					return nil, partialDeployError(summary, len(sel.Files))
+					return result, partialDeployError(summary, len(sel.Files))
 				}
 				// Check for unhealthy warnings.
 				for _, res := range summary.Results {

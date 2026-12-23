@@ -1131,6 +1131,10 @@ Some operations log warnings but continue:
 - agentgateway reload failure (warns, continues)
 - Staging cleanup failure when owner-only retention succeeds (warns)
 
+A deploy whose compose up fails runs no post-sync hooks in that cycle. Bosun records the changed paths in the deploy state file
+(`owed_hook_paths`) and evaluates them in the next hook pass, even when that
+deploy finds the files unchanged. A pass that runs to its end clears them.
+
 ## Security Considerations
 
 ### Secret Handling

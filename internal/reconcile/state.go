@@ -106,6 +106,12 @@ type DeployState struct {
 	// new git changes, bypassing the shouldSkipDeploy check.
 	NeedsRedeploy bool `json:"needs_redeploy,omitempty"`
 
+	// OwedHookPaths are the staging-relative paths a deploy wrote or deleted
+	// whose post-sync hooks have not run yet. A failed deploy leaves its files
+	// on disk, so the retry sees no change; the next hook pass evaluates these
+	// together with its own changes, and a finished pass clears them (#933).
+	OwedHookPaths []string `json:"owed_hook_paths,omitempty"`
+
 	// Health verification results from last post-deploy check.
 	HealthVerifiedAt         time.Time `json:"health_verified_at,omitempty"`
 	HealthVerificationPassed bool      `json:"health_verification_passed,omitempty"`
