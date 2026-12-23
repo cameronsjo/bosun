@@ -145,11 +145,73 @@ func TestDisplayAlertStatus(t *testing.T) {
 
 		output := captureStdout(t, func() { displayAlertStatus(cfg) })
 
-		assert.Equal(t, 4, strings.Count(output, "[configured]"))
+		assert.Equal(t, 2, strings.Count(output, "Webhook URL: (unparseable URL)"))
+		assert.Equal(t, 2, strings.Count(output, "[configured]"))
 		for _, secret := range secrets {
 			assert.NotContains(t, output, secret)
 		}
 	})
+}
+
+func TestDisplayAlertStatus_HidesWebhookToken(t *testing.T) {
+	// The URLs have the providers' real shape, with reserved hosts and visibly
+	// fake tokens.
+	const (
+		webhookPath  = "123456789012345678"
+		discordToken = "FakeDiscordTokenFakeDiscordTokenFakeDiscordTokenFakeDiscordTokenTail"
+		slackPath    = "T00000000/B11111111"
+		slackToken   = "FakeSlackTokenFakeSlTail"
+	)
+
+	tests := []struct {
+		name    string
+		cfg     config.AlertConfig
+		want    string
+		secrets []string
+	}{
+		{
+			name:    "discord",
+			cfg:     config.AlertConfig{DiscordWebhookURL: "https://discord.invalid/api/webhooks/" + webhookPath + "/" + discordToken},
+			want:    "  Webhook URL: https://discord.invalid/(path redacted)\n",
+			secrets: []string{"api/webhooks", webhookPath[:4], discordToken[len(discordToken)-4:]},
+		},
+		{
+			name:    "slack",
+			cfg:     config.AlertConfig{SlackWebhookURL: "https://hooks.slack.invalid/services/" + slackPath + "/" + slackToken},
+			want:    "  Webhook URL: https://hooks.slack.invalid/(path redacted)\n",
+			secrets: []string{"services", "T0000", "B1111", slackToken[len(slackToken)-4:]},
+		},
+		{
+			// 41 characters: the old 30+10 mask hid one of them.
+			name:    "url just over the old visible length",
+			cfg:     config.AlertConfig{SlackWebhookURL: "https://slack.invalid/services/ShortSecre"},
+			want:    "  Webhook URL: https://slack.invalid/(path redacted)\n",
+			secrets: []string{"services", "Short", "Secre"},
+		},
+		{
+			name:    "userinfo and query",
+			cfg:     config.AlertConfig{DiscordWebhookURL: "https://fakeuser:fakepass@discord.invalid/hook?token=FakeQueryTail"},
+			want:    "  Webhook URL: https://discord.invalid/(path redacted)\n",
+			secrets: []string{"fakeuser", "fakepass", "token=", "Tail"},
+		},
+		{
+			name:    "value that is not a url",
+			cfg:     config.AlertConfig{DiscordWebhookURL: "discord.invalid/api/webhooks/" + webhookPath + "/" + discordToken},
+			want:    "  Webhook URL: (unparseable URL)\n",
+			secrets: []string{"api/webhooks", webhookPath[:4], discordToken[len(discordToken)-4:]},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			output := captureStdout(t, func() { displayAlertStatus(tt.cfg) })
+
+			assert.Contains(t, output, tt.want)
+			for _, secret := range tt.secrets {
+				assert.NotContains(t, output, secret)
+			}
+		})
+	}
 }
 
 func TestRedactCredential(t *testing.T) {
