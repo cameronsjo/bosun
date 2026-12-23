@@ -197,6 +197,7 @@ func doRollback(cfg *config.Config, target string) {
 	if cfg == nil {
 		ui.Error("Project root not found")
 		os.Exit(1)
+		return
 	}
 
 	snapshots, err := snapshot.List(cfg.ManifestDir)
