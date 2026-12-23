@@ -1,6 +1,7 @@
 package reconcile
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -180,4 +181,29 @@ func TestReloadProjectConfig_TargetOverridesReportChangeOnlyWhenChanged(t *testi
 			assert.True(t, reloadChanged(t, cfg, rc))
 		})
 	}
+}
+
+// Adopting a root-level project_name moves the stack to another Compose
+// project, so the default log level has to name both projects.
+func TestReloadProjectConfig_LogsProjectMoveAtInfo(t *testing.T) {
+	rc := changedFixture()
+	newName := "new-project"
+	rc.ProjectName = &newName
+	cfg := configMatching(rc)
+	cfg.TargetName = DefaultTargetName
+	cfg.ProjectName = "old-project"
+
+	logs := captureSOPSDebugLogs(t, func() {
+		assert.True(t, reloadChanged(t, cfg, rc))
+	})
+
+	var line string
+	for _, l := range strings.Split(logs, "\n") {
+		if strings.Contains(l, `"previous_project_name":"old-project"`) {
+			line = l
+		}
+	}
+	require.NotEmpty(t, line, "no log line names the old project")
+	assert.Contains(t, line, `"level":"info"`)
+	assert.Contains(t, line, `"project_name":"new-project"`)
 }
