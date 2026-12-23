@@ -1350,6 +1350,8 @@ The backup name must be a `backup-*` directory in the backup directory, and its 
 
 A restore stops with an error if a directory below appdata is a symlink that leaves appdata, or any absolute symlink; the appdata directory itself may be a symlink.
 
+If `compose/core.yml` is present after the restore, restore runs `docker compose up -d` under the Compose project the default target deploys to. The name comes from `BOSUN_TARGETS` when it is set, else from `bosun.yaml` in the repository clone (`REPO_DIR`), else from the local `bosun.yaml`. With named targets, restore passes no project name.
+
 **Arguments:**
 
 | Argument | Required | Description |
@@ -1368,6 +1370,7 @@ A restore stops with an error if a directory below appdata is a symlink that lea
 |----------|-------------|
 | `BACKUP_DIR` | Custom backup directory location. A named target in a multi-target deployment backs up under `<dir>/<target>`, so point this at that directory to list or restore its backups |
 | `LOCAL_APPDATA` | Local appdata path for restore target |
+| `REPO_DIR` | Repository clone whose `bosun.yaml` names the Compose project (default: `/app/repo`) |
 
 **Examples:**
 

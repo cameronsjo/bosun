@@ -669,7 +669,7 @@ A backup name is required; there is no "restore latest" default. The name must b
 
 A restore stops with an error if a directory below appdata is a symlink that leaves appdata, or any absolute symlink; the appdata directory itself may be a symlink.
 
-After restoring, automatically runs `docker compose up -d` if a compose file is present.
+After restoring, automatically runs `docker compose up -d` if `compose/core.yml` is present, under the Compose project the default target deploys to. The name comes from `BOSUN_TARGETS` when it is set, else from `bosun.yaml` in the repository clone (`REPO_DIR`), else from the local `bosun.yaml`. With named targets, restore passes no project name, so start the stack yourself with `docker compose -p <project_name>`.
 
 ---
 
