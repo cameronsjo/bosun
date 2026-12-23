@@ -87,6 +87,26 @@ func TestIncludeFunc_InterleavedTemplateRecursion(t *testing.T) {
 	assert.Equal(t, "leaf", got)
 }
 
+// TestIncludeFunc_StackFrameLimit reaches one include through 5000 native
+// {{ template }} levels: past maxIncludeStackFrames, but far from overflowing,
+// so it is safe in process and without the guard it renders "leaf".
+func TestIncludeFunc_StackFrameLimit(t *testing.T) {
+	dir := t.TempDir()
+	writeTemplateFile(t, dir, "_helpers.tpl", `{{- define "leaf" -}}leaf{{- end -}}
+{{- define "deep" -}}
+{{- if gt (int .) 0 -}}{{ template "deep" (sub . 1) }}{{- else -}}{{ include "leaf" . }}{{- end -}}
+{{- end -}}`)
+	engine, err := NewTemplateEngine(dir)
+	require.NoError(t, err)
+
+	_, err = engine.RenderTemplateString(`{{ template "deep" 5000 }}`, &TemplateContext{})
+
+	require.Error(t, err)
+	assert.ErrorIs(t, err, ErrIncludeDepthExceeded)
+	assert.ErrorContains(t, err, "call stack over")
+	assert.Zero(t, engine.includeDepth.Load())
+}
+
 // TestIncludeFunc_SelfRecursion renders a template that includes itself, in
 // a child process. On the original code that overflows the Go stack, which is
 // a fatal error that no recover catches and that would kill this whole test

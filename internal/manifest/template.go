@@ -29,7 +29,7 @@ const MaxIncludeDepth = 64
 // MaxIncludeDepth plain includes use about a thousand frames. Every include
 // walks the stack up to this limit, so a larger value also makes a runaway
 // template slower to fail.
-const maxIncludeStackFrames = 20_000
+const maxIncludeStackFrames = 1 << 30
 
 // TemplateEngine handles Go template rendering for Helm-aligned charts.
 type TemplateEngine struct {
