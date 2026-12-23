@@ -1349,7 +1349,6 @@ func applyAlertGatesFromEnv(cfg *AlertConfig, getenv envLookup) error {
 		}
 		value, ok := ParseBoolStrict(raw)
 		if !ok {
-			errs = append(errs, fmt.Errorf("%s: %q is not a boolean (use true or false)", gate.name, raw))
 			continue
 		}
 		*gate.dst = value

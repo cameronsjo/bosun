@@ -104,3 +104,21 @@ func TestLoadReloadedConfigKeepsEnvironmentAlertGates(t *testing.T) {
 	assert.False(t, *reloaded.OnFailure)
 	assert.False(t, *reloaded.OnRecovery)
 }
+
+// An invalid gate leaves the resolved value alone, and the builder reports
+// every bad variable so its callers can refuse to run.
+func TestAlertGatesRejectNonBooleans(t *testing.T) {
+	isolateReconcileEnv(t, "alerts:\n  on_failure: false\n")
+	t.Setenv("BOSUN_ALERT_ON_SUCCESS", "true")
+	t.Setenv("BOSUN_ALERT_ON_FAILURE", "ture")
+	t.Setenv("BOSUN_ALERT_ON_RECOVERY", " ")
+
+	res := BuildReconcileConfigFromEnv(ReconcileEnvOptions{})
+	require.ErrorContains(t, res.AlertGateErr, `BOSUN_ALERT_ON_FAILURE: "ture"`)
+	require.ErrorContains(t, res.AlertGateErr, `BOSUN_ALERT_ON_RECOVERY: " "`)
+	assert.NotContains(t, res.AlertGateErr.Error(), "BOSUN_ALERT_ON_SUCCESS", "a valid gate is not reported")
+
+	assert.True(t, res.Config.OnSuccess, "a valid gate still applies")
+	assert.False(t, res.Config.OnFailure, "the file value stays")
+	assert.True(t, res.Config.OnRecovery, "the default stays")
+}
