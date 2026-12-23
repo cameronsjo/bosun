@@ -181,7 +181,8 @@ outcome and does not indicate a pattern problem.
 
 After a failed deploy, hooks wait for the next hook pass. The paths they are owed
 for are listed under `owed_hook_paths` in the deploy state file, and that pass
-logs `Evaluating post-sync hooks owed by an earlier deploy`.
+logs `Evaluating post-sync hooks owed by an earlier deploy`. With
+`BOSUN_CONTENT_HASH_SYNC=false` copied files are not listed there.
 
 ### Git sync is wedged
 

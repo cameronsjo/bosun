@@ -1134,6 +1134,9 @@ Some operations log warnings but continue:
 A deploy whose compose up fails runs no post-sync hooks in that cycle. Bosun records the changed paths in the deploy state file
 (`owed_hook_paths`) and evaluates them in the next hook pass, even when that
 deploy finds the files unchanged. A pass that runs to its end clears them.
+This needs content-hash sync (the default). With `BOSUN_CONTENT_HASH_SYNC=false`
+copied files are not recorded: a retry uses the git diff from the last successful
+deploy, and the retry of a failed first deploy runs no hooks.
 
 ## Security Considerations
 
