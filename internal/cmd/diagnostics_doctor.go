@@ -381,7 +381,7 @@ func checkRestartBreakerScope(cfg *config.Config) CheckResult {
 	if !restartBreakerTargetsFromEnv() && cfg.ProjectNameFromFile() != "" {
 		_, _ = ui.Yellow.Println("  ! Restart breaker is enabled for the implicit default target, but the root-level project_name does not scope it at startup; it stops nothing until a reconcile loads project_name from the repository's bosun.yaml")
 	} else {
-		_, _ = ui.Yellow.Println("  ! Restart breaker is enabled for the implicit default target but no project_name is configured, so it will stop nothing")
+		_, _ = ui.Yellow.Println("  ! Restart breaker is enabled for the implicit default target but no usable project_name is configured, so it will stop nothing")
 	}
 	_, _ = ui.Blue.Println("      To fix this:")
 	_, _ = ui.Blue.Println("      - Set project_name on the implicit default target in bosun.yaml (a target named default) or BOSUN_TARGETS")
