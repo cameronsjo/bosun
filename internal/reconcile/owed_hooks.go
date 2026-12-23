@@ -13,9 +13,6 @@ import (
 // other hook error, but the hooks did not run, so their paths stay owed.
 var errHookClientUnavailable = errors.New("docker client unavailable for post-sync hooks")
 
-// settleOwedPaths is off in this commit only, so CI shows the tests fail.
-const settleOwedPaths = false
-
 // mergeHookPaths returns the sorted, distinct union of the given path lists, or
 // nil when they are all empty. It never aliases its inputs.
 func mergeHookPaths(lists ...[]string) []string {
@@ -65,7 +62,7 @@ func (r *Reconciler) isCleanFirstDeploy(lastDeployedCommit string) bool {
 // end. It persists at once, so a later failure in the same cycle (health
 // verification, staging cleanup) does not run the same hooks again.
 func (r *Reconciler) settleOwedHookPaths(ctx context.Context, state *DeployState) {
-	if !settleOwedPaths || len(state.OwedHookPaths) == 0 {
+	if len(state.OwedHookPaths) == 0 {
 		return
 	}
 	state.OwedHookPaths = nil

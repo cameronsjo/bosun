@@ -1122,7 +1122,7 @@ func (r *Reconciler) Run(ctx context.Context) (runErr error) {
 	// Nothing is owed when no hook is configured, or after a clean first deploy,
 	// whose containers started with the new files. Otherwise only a finished hook
 	// pass clears the list (settleOwedHookPaths).
-	if settleOwedPaths && (len(r.config.PostSyncHooks.Value) == 0 || r.isCleanFirstDeploy(state.LastDeployedCommit)) {
+	if len(r.config.PostSyncHooks.Value) == 0 || r.isCleanFirstDeploy(state.LastDeployedCommit) {
 		state.OwedHookPaths = nil
 	}
 
@@ -2694,7 +2694,7 @@ func (r *Reconciler) deployLocal(ctx context.Context, prevManaged []string) (*De
 		}
 	}
 
-	if settleOwedPaths && r.onFilesSynced != nil {
+	if r.onFilesSynced != nil {
 		r.onFilesSynced(result)
 	}
 
