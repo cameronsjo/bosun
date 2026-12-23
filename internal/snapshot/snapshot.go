@@ -607,7 +607,9 @@ func getDirSize(dir string) (int64, error) {
 	return size, err
 }
 
-// getRootSize is getDirSize for a pinned directory.
+// getRootSize is getDirSize for a pinned directory. It fails on a directory name
+// that is not valid UTF-8, as CopyDirBetweenRoots does. Bosun names everything in
+// output/ from YAML, which is UTF-8, so only a foreign directory can hit this.
 func getRootSize(root *os.Root) (int64, error) {
 	var size int64
 	err := fs.WalkDir(fileutil.PinnedRootFS(root), ".", addFileSizes(&size))

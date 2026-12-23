@@ -44,6 +44,9 @@ func CopyDirUnderRoot(ctx context.Context, src, root, dst string) error {
 // other non-regular entries return ErrUnsupportedFileType, and changed parents
 // are synchronized once each after the walk. A dst at or below src is refused
 // when the walk reaches it.
+//
+// Unlike CopyDir, it fails on a source directory whose name is not valid UTF-8,
+// because PinnedRootFS applies fs.ValidPath.
 func CopyDirBetweenRoots(ctx context.Context, src, dst *os.Root) error {
 	if src == nil || dst == nil {
 		return errors.New("copy directory between roots: nil root")
