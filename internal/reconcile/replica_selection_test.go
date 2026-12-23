@@ -205,8 +205,8 @@ func TestCollectActualState_ListsEveryContainer(t *testing.T) {
 			actual := collectReplicas(t, order.items)
 			require.Len(t, actual, 1)
 			assert.Equal(t, []ServiceContainer{
-				{Name: "core-web-1", ID: "aaa000000000", State: "exited"},
-				{Name: "core-web-2", ID: "bbb000000000", State: "running"},
+				{Name: "core-web-1", ID: "aaa000000000", State: "exited", Replica: true},
+				{Name: "core-web-2", ID: "bbb000000000", State: "running", Replica: true},
 			}, actual[0].Containers)
 		})
 	}

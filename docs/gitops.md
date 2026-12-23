@@ -327,7 +327,7 @@ Drift detection compares **declared state** (services defined in rendered compos
 | Type | Severity | Condition |
 |------|----------|-----------|
 | `missing` | Critical | The service's observed container is not running or restarting (e.g., exited); see [Container Matching](#container-matching) for which container that is |
-| `unhealthy` | Critical | Service running but Docker health check reports `unhealthy` |
+| `unhealthy` | Critical | A replica of the service is running but Docker health check reports `unhealthy`, or is stuck restarting |
 | `image_mismatch` | Warning | Running image tag differs from declared (e.g., `nginx:1.24` vs `nginx:1.25`) |
 
 ### Container Matching
@@ -339,7 +339,7 @@ Containers are matched to declared services using Docker Compose v2 labels:
 
 Labels are preferred because they are authoritative and unambiguous. For containers without labels, a name-based fallback parses the `<project>-<service>-<replica>` convention.
 
-A service can match several containers (replicas, a stopped leftover). Bosun observes one per service for drift, the skip check, and the post-deploy health poll: a running or restarting container wins over a stopped one, then the oldest container, then the smallest container ID. Health and a crash-looping replica's restarting/running alternation never change the pick, so a stopped leftover beside a running replica is not reported as `missing`. An unhealthy replica that is not the selected one is not reported ([#853](https://github.com/cameronsjo/bosun/issues/853)). The restart breaker does not use this pick; it watches every running or restarting container of the service (see [Restart Circuit Breaker](#restart-circuit-breaker)).
+A service can match several containers (replicas, a stopped leftover). Bosun observes one per service for drift, the skip check, and the post-deploy health poll: a running or restarting container wins over a stopped one, then the oldest container, then the smallest container ID. Health and a crash-looping replica's restarting/running alternation never change the pick, so a stopped leftover beside a running replica is not reported as `missing`. The `unhealthy` drift type is the exception: it checks every replica, so a failing replica beside a healthy selected one is still reported. A service gets one `unhealthy` item however many replicas fail, and its detail names each failing container. A replica the restart breaker stopped keeps the service `unhealthy` until it runs again or is removed. Containers started by `docker compose run`, and containers of another Compose project that share the service name, do not count as replicas. The post-deploy health poll still reads only the selected container. The restart breaker does not use this pick; it watches every running or restarting container of the service (see [Restart Circuit Breaker](#restart-circuit-breaker)).
 
 ### Image Comparison
 

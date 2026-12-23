@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -27,11 +28,23 @@ const ComposeServiceLabel = "com.docker.compose.service"
 // container's replica number within its service.
 const ComposeContainerNumberLabel = "com.docker.compose.container-number"
 
+// ComposeOneOffLabel is the label Docker Compose v2 sets to "True" on
+// containers started by `docker compose run`.
+const ComposeOneOffLabel = "com.docker.compose.oneoff"
+
 // ServiceContainer is one container of a service, in any state.
 type ServiceContainer struct {
-	Name  string // Full Docker container name (for inspect calls)
-	ID    string // Docker short ID
-	State string
+	Name   string // Full Docker container name (for inspect calls)
+	ID     string // Docker short ID
+	State  string
+	Health string
+	// Replica reports whether this container is a replica of the service: in
+	// the selected container's Compose project, and not a one-off. Only replicas
+	// count for the unhealthy drift check; the restart breaker ignores this.
+	Replica bool
+	// BreakerStopped reports that the restart breaker tripped this container
+	// and it is stopped. MarkBreakerStopped sets it.
+	BreakerStopped bool
 }
 
 // ActualService represents the observed state of a running container.
@@ -43,7 +56,8 @@ type ActualService struct {
 	Health        string
 	// Containers lists every container of the service, in any state, oldest
 	// first. The fields above describe the one selected by preferContainer;
-	// the restart breaker evaluates each of these. A hand-built value may leave
+	// the restart breaker evaluates each of these, and the unhealthy drift
+	// check each one that is a Replica. A hand-built value may leave
 	// it empty, which means the selected container is the only one.
 	Containers []ServiceContainer
 }
@@ -328,7 +342,7 @@ func CollectActualState(ctx context.Context, client *docker.Client, projectName 
 			Image:         c.Image,
 			State:         c.State,
 			Health:        c.Health,
-			Containers:    serviceContainers(all[serviceName]),
+			Containers:    serviceContainers(all[serviceName], c, projectName),
 		})
 	}
 
@@ -354,8 +368,10 @@ func isLiveState(state string) bool {
 }
 
 // serviceContainers lists every container of a service, oldest first (then by
-// ID), so the order does not depend on Docker's list order.
-func serviceContainers(infos []docker.ContainerInfo) []ServiceContainer {
+// ID), so the order does not depend on Docker's list order. selected is the
+// container the service is observed through; its project decides which
+// containers are replicas when no projectName already scopes the listing.
+func serviceContainers(infos []docker.ContainerInfo, selected docker.ContainerInfo, projectName string) []ServiceContainer {
 	sorted := make([]docker.ContainerInfo, len(infos))
 	copy(sorted, infos)
 	sort.Slice(sorted, func(i, j int) bool {
@@ -366,7 +382,13 @@ func serviceContainers(infos []docker.ContainerInfo) []ServiceContainer {
 	})
 	out := make([]ServiceContainer, 0, len(sorted))
 	for _, c := range sorted {
-		out = append(out, ServiceContainer{Name: c.Name, ID: c.ID, State: c.State})
+		out = append(out, ServiceContainer{
+			Name:    c.Name,
+			ID:      c.ID,
+			State:   c.State,
+			Health:  c.Health,
+			Replica: true,
+		})
 	}
 	return out
 }
@@ -440,6 +462,78 @@ func serviceNameFromContainer(containerName, projectName string) string {
 	return trimmed
 }
 
+// failingReplicas returns the replicas of a service that drift reports as
+// unhealthy: restarting ones first, then running unhealthy ones, then ones the
+// restart breaker stopped, each oldest first (Drift Replica Health). A service
+// with no live replica (only a one-off runs, or a hand-built ActualService has
+// no Containers) is judged by its selected container. named reports whether the
+// service has several containers, so a detail must say which one it is about.
+func failingReplicas(svc *ActualService) (failing []ServiceContainer, named bool) {
+	var candidates []ServiceContainer
+	hasLive := false
+	for _, c := range svc.Containers {
+		if c.Replica {
+			candidates = append(candidates, c)
+			hasLive = hasLive || isLiveState(c.State)
+		}
+	}
+	if !hasLive {
+		candidates = append(candidates, ServiceContainer{Name: svc.ContainerName, State: svc.State, Health: svc.Health})
+	}
+
+	var restarting, unhealthy, stopped []ServiceContainer
+	for _, c := range candidates {
+		switch {
+		case c.State == "restarting":
+			restarting = append(restarting, c)
+		case c.State == "running" && c.Health == "unhealthy":
+			unhealthy = append(unhealthy, c)
+		case c.BreakerStopped:
+			stopped = append(stopped, c)
+		}
+	}
+	return slices.Concat(restarting, unhealthy, stopped), len(svc.Containers) > 1
+}
+
+// MarkBreakerStopped flags the stopped containers in actual that the restart
+// breaker tripped. Call it before CompareDrift: without it, a crash-looping
+// replica stops being drift the moment the breaker stops it, and the daemon
+// announces the service as resolved while the replica is down.
+func MarkBreakerStopped(actual []ActualService, tracking map[string]RestartTrackingEntry) {
+	for i := range actual {
+		for j := range actual[i].Containers {
+			c := &actual[i].Containers[j]
+			if c.ID == "" || isLiveState(c.State) {
+				continue
+			}
+			for _, key := range trackedKeysFor(tracking, actual[i].Name) {
+				if entry := tracking[key]; entry.Tripped && entry.ContainerID == c.ID {
+					c.BreakerStopped = true
+				}
+			}
+		}
+	}
+}
+
+// replicaDetail is the DriftItem.Actual text for one failing replica before
+// health enrichment. It is empty for an unhealthy container that needs no name.
+func replicaDetail(c ServiceContainer, named bool) string {
+	var parts []string
+	if c.State == "restarting" {
+		parts = append(parts, restartingActual)
+	}
+	if c.BreakerStopped {
+		parts = append(parts, "state="+c.State, "stopped by restart breaker")
+	}
+	if named {
+		parts = append(parts, "container="+c.Name)
+	}
+	return strings.Join(parts, ", ")
+}
+
+// replicaDetailSeparator joins the details of several failing replicas.
+const replicaDetailSeparator = " | "
+
 // CompareDrift compares declared services against actual running services
 // and returns a drift report identifying any discrepancies.
 func CompareDrift(declared []DeclaredService, actual []ActualService) *DriftReport {
@@ -465,17 +559,7 @@ func CompareDrift(declared []DeclaredService, actual []ActualService) *DriftRepo
 			continue
 		}
 
-		// A container in a restart loop exists; report it as unhealthy
-		// rather than missing so it alerts without implying a redeploy.
-		// Fall through so image drift is still reported for it.
-		if act.State == "restarting" {
-			report.Items = append(report.Items, DriftItem{
-				Service:  decl.Name,
-				Type:     DriftUnhealthy,
-				Declared: decl.Image,
-				Actual:   restartingActual,
-			})
-		} else if act.State != "running" {
+		if !isLiveState(act.State) {
 			report.Items = append(report.Items, DriftItem{
 				Service:  decl.Name,
 				Type:     DriftMissing,
@@ -485,21 +569,36 @@ func CompareDrift(declared []DeclaredService, actual []ActualService) *DriftRepo
 			continue
 		}
 
-		// Check image mismatch.
+		// Check health across every replica. A service gets one item however
+		// many replicas fail, because alert, debounce and self-heal keys are
+		// service plus type. A container in a restart loop exists, so it is
+		// unhealthy rather than missing: it alerts without implying a redeploy,
+		// and image drift is still reported for it below.
+		if failing, named := failingReplicas(act); len(failing) > 0 {
+			details := make([]string, 0, len(failing))
+			for _, c := range failing {
+				details = append(details, replicaDetail(c, named))
+			}
+			item := DriftItem{
+				Service: decl.Name,
+				Type:    DriftUnhealthy,
+				Actual:  strings.Join(details, replicaDetailSeparator),
+			}
+			// Restarting replicas sort first. Only a restart loop carries the
+			// declared image, as before replicas were checked.
+			if failing[0].State == "restarting" {
+				item.Declared = decl.Image
+			}
+			report.Items = append(report.Items, item)
+		}
+
+		// Check image mismatch. This reads the selected container only.
 		if decl.Image != "" && act.Image != "" && !imagesMatch(decl.Image, act.Image) {
 			report.Items = append(report.Items, DriftItem{
 				Service:  decl.Name,
 				Type:     DriftImageMismatch,
 				Declared: decl.Image,
 				Actual:   act.Image,
-			})
-		}
-
-		// Check health status. A restarting container was already reported above.
-		if act.State == "running" && act.Health == "unhealthy" {
-			report.Items = append(report.Items, DriftItem{
-				Service: decl.Name,
-				Type:    DriftUnhealthy,
 			})
 		}
 	}
@@ -513,8 +612,8 @@ const maxHealthOutput = 200
 
 // EnrichUnhealthyItems inspects unhealthy containers to populate DriftItem.Actual
 // with the last health check result (exit code + output). Only calls Docker Inspect
-// for containers with DriftUnhealthy type, so the cost scales with the number of
-// unhealthy containers, not total containers.
+// for the failing replicas of services with DriftUnhealthy type, so the cost
+// scales with the number of unhealthy containers, not total containers.
 func EnrichUnhealthyItems(ctx context.Context, client *docker.Client, report *DriftReport, actual []ActualService) {
 	if !report.HasDrift() {
 		return
@@ -522,10 +621,9 @@ func EnrichUnhealthyItems(ctx context.Context, client *docker.Client, report *Dr
 
 	logger := log.ComponentCtx(ctx, log.ComponentReconcile)
 
-	// Build service→container name lookup from actual services.
-	containerNames := make(map[string]string, len(actual))
-	for _, svc := range actual {
-		containerNames[svc.Name] = svc.ContainerName
+	actualByName := make(map[string]*ActualService, len(actual))
+	for i := range actual {
+		actualByName[actual[i].Name] = &actual[i]
 	}
 
 	for i := range report.Items {
@@ -534,27 +632,42 @@ func EnrichUnhealthyItems(ctx context.Context, client *docker.Client, report *Dr
 			continue
 		}
 
-		containerName, ok := containerNames[item.Service]
+		svc, ok := actualByName[item.Service]
 		if !ok {
 			continue
 		}
 
-		details, err := client.Inspect(ctx, containerName)
-		if err != nil {
-			logger.Debug().
-				Err(err).
-				Str(log.FieldContainer, containerName).
-				Msg("Skipping health enrichment. Reason: inspect failed")
-			continue
+		failing, named := failingReplicas(svc)
+		if len(failing) == 0 {
+			// The item did not come from this snapshot's health; describe the
+			// selected container.
+			failing = []ServiceContainer{{Name: svc.ContainerName, State: svc.State}}
 		}
 
-		detail := formatHealthDetail(details)
-		if item.Actual == restartingActual {
-			// Keep the crash-loop cause; the health detail alone would
-			// read as a failing healthcheck.
-			detail = restartingActual + "; " + detail
+		details := make([]string, 0, len(failing))
+		for _, c := range failing {
+			// Keep the crash-loop cause and the replica's name in front; the
+			// health detail alone would read as a failing healthcheck.
+			detail := replicaDetail(c, named)
+			if c.BreakerStopped {
+				// Its health log predates the stop, so it explains nothing.
+				details = append(details, detail)
+				continue
+			}
+			inspected, err := client.Inspect(ctx, c.Name)
+			if err != nil {
+				logger.Debug().
+					Err(err).
+					Str(log.FieldContainer, c.Name).
+					Msg("Skipping health enrichment. Reason: inspect failed")
+			} else if detail == "" {
+				detail = formatHealthDetail(inspected)
+			} else {
+				detail += "; " + formatHealthDetail(inspected)
+			}
+			details = append(details, detail)
 		}
-		item.Actual = detail
+		item.Actual = strings.Join(details, replicaDetailSeparator)
 	}
 }
 
@@ -635,6 +748,7 @@ func RunDriftCheckWithState(ctx context.Context, client *docker.Client, state *D
 		return nil, nil, fmt.Errorf("collect actual state: %w", err)
 	}
 
+	MarkBreakerStopped(actual, state.RestartTracking)
 	report := CompareDrift(state.DeclaredServices, actual)
 
 	// Enrich unhealthy items with last health check output (inspects only drifting containers).

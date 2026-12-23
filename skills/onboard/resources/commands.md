@@ -358,7 +358,7 @@ bosun drift --target=nas       # Show drift for a specific target
 | Type | Severity | Meaning |
 |------|----------|---------|
 | `missing` | Critical | Declared service is not running (or exited) |
-| `unhealthy` | Critical | Service is running but health check is failing |
+| `unhealthy` | Critical | A replica of the service is running but its health check is failing, or is stuck restarting |
 | `image_mismatch` | Warning | Running image differs from declared image |
 
 By default reads from the daemon's cached drift state. With one configured named target, drift automatically uses that target's daemon-written state file (for example, `deploy-state-nas.json`). When targets are configured, an unknown `--target` is an error instead of probing an arbitrary state filename. An explicit `--state-file` always reads exactly that path, but does not make an unknown configured target valid. Use `--live` for a fresh Docker check.
