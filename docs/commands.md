@@ -404,7 +404,7 @@ bosun drift --target=nas       # Show drift for a specific target
 
 **Target state resolution:** With one configured named target and no `--target`, drift reads that target's daemon-written state file (for example, `deploy-state-nas.json`). With multiple targets, it reports every target. When targets are configured, an unknown `--target` is an error instead of probing an arbitrary state filename. An explicit `--state-file` always reads exactly that path, but does not make an unknown configured target valid.
 
-If the target is unknown, the requested state is missing, or the state cannot establish a deployment, drift exits nonzero without printing command usage. JSON output keeps `"status": "unknown"` and includes an `"error"` field so automation cannot mistake unknown state for a clean deployment.
+If the target is unknown, the requested state is missing, or the state cannot establish a deployment, drift exits nonzero without printing command usage. JSON output keeps `"status": "unknown"` and includes an `"error"` field so automation cannot mistake unknown state for a clean deployment. The error says whether the state file is missing (a first deployment, or lost state if the host has deployed before), corrupt (the recorded deployment is lost), unreadable, or records an attempt that never succeeded.
 
 ### doctor
 

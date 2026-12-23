@@ -560,7 +560,7 @@ func TestRunMultiTargetDrift_Human(t *testing.T) {
 		require.ErrorIs(t, runErr, errDriftStateUnavailable)
 
 		assert.Contains(t, output, "Deployed commit: abc123")
-		// The "No deployments recorded" warning goes through ui.Warning (colored output),
+		// The "Drift state unavailable" warning goes through ui.Warning (colored output),
 		// not fmt.Printf, so it won't appear in stdout capture.
 	})
 
@@ -840,6 +840,79 @@ func TestRunDrift_TargetFlag(t *testing.T) {
 		assert.Contains(t, result.Error, "no declared services")
 		assert.Contains(t, result.Error, stateFile)
 	})
+}
+
+// TestRunDrift_MissingStateDetail pins that the CLI does not describe a damaged
+// or unreadable state file as a first deployment (#478).
+func TestRunDrift_MissingStateDetail(t *testing.T) {
+	tests := []struct {
+		name       string
+		stateFile  func(t *testing.T, path string)
+		want       string
+		wantAbsent string
+	}{
+		{
+			name: "missing file",
+			want: "If this host has deployed before, the state was lost",
+		},
+		{
+			name: "attempted but never deployed",
+			stateFile: func(t *testing.T, path string) {
+				require.NoError(t, reconcile.SaveState(path, &reconcile.DeployState{LastAttemptedCommit: "abc123", AttemptCount: 1}))
+			},
+			want:       "records an attempted deployment but no successful one",
+			wantAbsent: "the state was lost",
+		},
+		{
+			name: "corrupt file",
+			stateFile: func(t *testing.T, path string) {
+				require.NoError(t, os.WriteFile(path, []byte("{truncated"), 0o600))
+			},
+			want:       "is corrupt, so the deployment it recorded is lost",
+			wantAbsent: "no deployment state found",
+		},
+		{
+			name: "unreadable file",
+			stateFile: func(t *testing.T, path string) {
+				// A directory fails the read for root too, unlike mode 0000.
+				require.NoError(t, os.Mkdir(path, 0o700))
+			},
+			want:       "cannot be read",
+			wantAbsent: "no deployment state found",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			saveDriftFlags(t)
+			t.Setenv("BOSUN_TARGETS", "")
+			tmpDir := evalSymlinks(t, t.TempDir())
+			driftStateFile = filepath.Join(tmpDir, reconcile.DefaultStateFile)
+			targets := []reconcile.Target{{Name: "pi"}}
+			stateFile := reconcile.TargetStateFile(tmpDir, targets[0])
+			if tt.stateFile != nil {
+				tt.stateFile(t, stateFile)
+			}
+
+			output := captureStdout(t, func() {
+				require.ErrorIs(t, runMultiTargetDriftJSON(targets), errDriftStateUnavailable)
+			})
+			var multi multiTargetDriftJSON
+			require.NoError(t, json.Unmarshal([]byte(output), &multi))
+			require.Len(t, multi.Targets, 1)
+
+			_, _, runErr := executeDriftCLI(t, "--state-file", stateFile)
+			require.ErrorIs(t, runErr, errDriftStateUnavailable)
+
+			for _, detail := range []string{multi.Targets[0].Error, runErr.Error()} {
+				assert.Contains(t, detail, tt.want)
+				assert.Contains(t, detail, stateFile)
+				if tt.wantAbsent != "" {
+					assert.NotContains(t, detail, tt.wantAbsent)
+				}
+			}
+		})
+	}
 }
 
 func TestReportUnknownDriftState_JSONEncodeError(t *testing.T) {
