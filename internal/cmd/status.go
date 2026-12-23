@@ -60,14 +60,15 @@ func runDaemonStatus(cmd *cobra.Command, args []string) {
 	}
 
 	// Get health for additional info
-	health, err := client.Health(ctx)
-	if err != nil {
-		ui.Warning("Could not get health info: %v", err)
-	}
+	health, healthErr := client.Health(ctx)
 
 	if statusJSON {
-		printStatusJSON(status, health)
+		// stdout carries only the JSON document; the failure travels inside it.
+		printStatusJSON(status, health, healthErr)
 		return
+	}
+	if healthErr != nil {
+		ui.Warning("Could not get health info: %v", healthErr)
 	}
 
 	printStatusHuman(status, health)
@@ -107,9 +108,13 @@ func printStatusHuman(status *daemon.StatusResponse, health *daemon.HealthRespon
 		fmt.Println()
 		healthColor := ui.Green
 		healthIcon := "✓"
-		if health.Status == "degraded" {
+		switch health.Status {
+		case daemon.StatusDegraded:
 			healthColor = ui.Yellow
 			healthIcon = "⚠"
+		case daemon.StatusUnhealthy:
+			healthColor = ui.Red
+			healthIcon = "✗"
 		}
 		_, _ = healthColor.Printf("  %s Health: %s\n", healthIcon, health.Status)
 
@@ -147,10 +152,11 @@ type statusJSONOutput struct {
 	LastError     *string                     `json:"last_error"`
 	Health        *string                     `json:"health"`
 	Ready         *bool                       `json:"ready"`
+	HealthError   *string                     `json:"health_error,omitempty"`
 	Targets       []daemon.TargetHealthStatus `json:"targets,omitempty"`
 }
 
-func printStatusJSON(status *daemon.StatusResponse, health *daemon.HealthResponse) {
+func printStatusJSON(status *daemon.StatusResponse, health *daemon.HealthResponse, healthErr error) {
 	out := statusJSONOutput{
 		State:  status.State,
 		Uptime: status.Uptime,
@@ -168,6 +174,10 @@ func printStatusJSON(status *daemon.StatusResponse, health *daemon.HealthRespons
 	if health != nil {
 		out.Health = &health.Status
 		out.Ready = &health.Ready
+	}
+	if healthErr != nil {
+		msg := healthErr.Error()
+		out.HealthError = &msg
 	}
 	out.Targets = status.Targets
 

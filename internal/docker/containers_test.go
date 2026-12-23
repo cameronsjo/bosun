@@ -132,6 +132,7 @@ func TestClient_Inspect(t *testing.T) {
 								Image:  "nginx:latest",
 								Labels: map[string]string{"env": "prod"},
 								Env:    []string{"FOO=bar", "BAZ=qux"},
+								Tty:    true,
 							},
 							NetworkSettings: &container.NetworkSettings{
 								Ports: network.PortMap{
@@ -160,6 +161,7 @@ func TestClient_Inspect(t *testing.T) {
 				Driver:       "overlay2",
 				Labels:       map[string]string{"env": "prod"},
 				Environment:  []string{"FOO=bar", "BAZ=qux"},
+				Tty:          true,
 			},
 			wantErr: false,
 		},
@@ -234,6 +236,7 @@ func TestClient_Inspect(t *testing.T) {
 				assert.Equal(t, tt.wantDetails.Image, got.Image)
 				assert.Equal(t, tt.wantDetails.State, got.State)
 				assert.Equal(t, tt.wantDetails.Health, got.Health)
+				assert.Equal(t, tt.wantDetails.Tty, got.Tty)
 			}
 		})
 	}

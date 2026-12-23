@@ -2,26 +2,30 @@ import { useState } from 'react';
 import type { APIStatus, ContainersResponse } from '../lib/api';
 import { api } from '../lib/api';
 import { usePolling } from '../hooks/usePolling';
+import { ErrorNotice } from '../components/ErrorNotice';
 import { LoadingState } from '../components/LoadingSpinner';
 
 interface DashboardProps {
+  status: APIStatus | null;
+  statusLoading: boolean;
+  onRefetchStatus: () => Promise<void>;
   onNavigate: (page: 'containers' | 'logs') => void;
 }
 
-export function Dashboard({ onNavigate }: DashboardProps): React.ReactElement {
+export function Dashboard({
+  status,
+  statusLoading,
+  onRefetchStatus,
+  onNavigate,
+}: DashboardProps): React.ReactElement {
   const [isTriggering, setIsTriggering] = useState(false);
   const [showConfirm, setShowConfirm] = useState(false);
 
   const {
-    data: status,
-    isLoading: statusLoading,
-    refetch: refetchStatus,
-  } = usePolling<APIStatus>({
-    fetcher: api.getStatus,
-    interval: 5000,
-  });
-
-  const { data: containers } = usePolling<ContainersResponse>({
+    data: containers,
+    error: containersError,
+    lastUpdated: containersUpdated,
+  } = usePolling<ContainersResponse>({
     fetcher: api.getContainers,
     interval: 5000,
   });
@@ -31,7 +35,7 @@ export function Dashboard({ onNavigate }: DashboardProps): React.ReactElement {
     setIsTriggering(true);
     try {
       await api.trigger('webui');
-      await refetchStatus();
+      await onRefetchStatus();
     } catch (error) {
       console.error('Failed to trigger reconcile:', error);
     } finally {
@@ -195,7 +199,7 @@ export function Dashboard({ onNavigate }: DashboardProps): React.ReactElement {
             <div>
               <p className="form-label">Next Poll</p>
               <p className="stat-value mt-3">
-                {getNextPollIn() || 'Disabled'}
+                {getNextPollIn() || (status ? 'Disabled' : '—')}
               </p>
               {status?.poll_interval && (
                 <p className="stat-sublabel mt-2">
@@ -282,6 +286,15 @@ export function Dashboard({ onNavigate }: DashboardProps): React.ReactElement {
         </div>
 
         <div className="p-6">
+          {containersError && (
+            <div className="mb-6">
+              <ErrorNotice
+                error={containersError}
+                title="Fleet unavailable"
+                lastUpdated={containersUpdated}
+              />
+            </div>
+          )}
           <div className="grid grid-cols-2 md:grid-cols-4 gap-6">
             {/* Total */}
             <div className="text-center">

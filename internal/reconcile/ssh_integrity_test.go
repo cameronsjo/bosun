@@ -291,16 +291,6 @@ func TestCreateVerifiedTransferArchive_UsesPrivateDiscoverableWorkspace(t *testi
 	assert.NoDirExists(t, workspace)
 }
 
-func TestBoundedCommandBuffer(t *testing.T) {
-	var buffer boundedCommandBuffer
-	payload := strings.Repeat("x", commandOutputByteMax+100)
-	n, err := buffer.Write([]byte(payload))
-	require.NoError(t, err)
-	assert.Equal(t, len(payload), n)
-	assert.Less(t, len(buffer.String()), len(payload))
-	assert.True(t, strings.HasSuffix(buffer.String(), "…"))
-}
-
 func TestDeployRemote_ExistingStageCollisionIsNeverReusedOrDeleted(t *testing.T) {
 	setupSSHShim(t)
 	original := newRemoteStageID

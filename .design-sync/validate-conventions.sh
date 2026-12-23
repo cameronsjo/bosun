@@ -10,7 +10,7 @@ done
 for t in $tokens; do
   grep -qF -- "${t}:" "$css" || { echo "MISSING token: $t"; missing=1; }
 done
-for comp in DarkModeToggle ErrorBoundary LoadingSpinner LoadingState OfflineBanner; do
+for comp in AuthErrorBanner DarkModeToggle ErrorBoundary ErrorNotice LoadingSpinner LoadingState OfflineBanner; do
   [ -d "ds-bundle/components/general/$comp" ] || { echo "MISSING component dir: $comp"; missing=1; }
 done
 [ "$missing" -eq 0 ] && echo "CONVENTIONS VALID: all names verify" || echo "CONVENTIONS INVALID"

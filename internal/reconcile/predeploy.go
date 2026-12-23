@@ -9,7 +9,6 @@ import (
 	"runtime"
 	"slices"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/rs/zerolog"
@@ -156,46 +155,6 @@ func preDeployHookEnv(stagingDir, target, commit string) []string {
 	return env
 }
 
-// cappedBuffer keeps the last limit bytes written to it. A hook that prints
-// a lot cannot grow bosun's memory, and the tail is where a failure message
-// usually is.
-type cappedBuffer struct {
-	mu        sync.Mutex
-	limit     int
-	buf       []byte
-	truncated bool
-}
-
-func (b *cappedBuffer) Write(p []byte) (int, error) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	b.buf = append(b.buf, p...)
-	if over := len(b.buf) - b.limit; over > 0 {
-		b.buf = append(b.buf[:0], b.buf[over:]...)
-		b.truncated = true
-	}
-	return len(p), nil
-}
-
-// String returns the kept output with control characters removed. Line
-// breaks become " | " so the output stays one readable log field.
-func (b *cappedBuffer) String() string {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	lines := strings.Split(strings.ReplaceAll(string(b.buf), "\r\n", "\n"), "\n")
-	kept := make([]string, 0, len(lines))
-	for _, line := range lines {
-		if clean := log.SanitizeForOutput(line); clean != "" {
-			kept = append(kept, clean)
-		}
-	}
-	out := strings.Join(kept, " | ")
-	if b.truncated {
-		return "[truncated] " + out
-	}
-	return out
-}
-
 // runPreDeployHooks runs each hook in order with cwd set to stagingDir and
 // stops at the first failure. ctx is the reconcile cycle context, so the
 // cycle deadline bounds the hooks too; each hook also has its own timeout.
@@ -244,7 +203,7 @@ func runOnePreDeployHook(ctx context.Context, h PreDeployHook, timeout time.Dura
 	cmd := exec.CommandContext(hookCtx, h.Command[0], h.Command[1:]...)
 	cmd.Dir = stagingDir
 	cmd.Env = env
-	out := &cappedBuffer{limit: preDeployHookOutputLimit}
+	out := &tailBuffer{limit: preDeployHookOutputLimit}
 	cmd.Stdout = out
 	cmd.Stderr = out
 	// Run the hook in its own process group so a timeout reaches any child

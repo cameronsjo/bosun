@@ -1,7 +1,6 @@
 package snapshot
 
 import (
-	"context"
 	"errors"
 	"math"
 	"os"
@@ -16,24 +15,17 @@ import (
 func testRestoreOps(t *testing.T) restoreOps {
 	t.Helper()
 
-	dirInfo, err := os.Stat(t.TempDir())
-	require.NoError(t, err)
-
-	snapshotIsDir := func(path string) (os.FileInfo, error) {
-		if filepath.Base(filepath.Dir(path)) == "snapshots" {
-			return dirInfo, nil
-		}
-		return nil, os.ErrNotExist
-	}
+	snapshotDir := t.TempDir()
 
 	return restoreOps{
-		stat:         snapshotIsDir,
-		lstat:        snapshotIsDir,
-		dirSize:      func(string) (int64, error) { return 0, nil },
+		stat:         func(string) (os.FileInfo, error) { return nil, os.ErrNotExist },
+		openSnapshot: func(string, string) (*os.Root, error) { return os.OpenRoot(snapshotDir) },
+		dirSize:      func(*os.Root) (int64, error) { return 0, nil },
 		diskSpace:    func(string, int64) error { return nil },
 		hasContent:   func(string) (bool, error) { return false, nil },
 		mkdirAll:     func(string, os.FileMode) error { return nil },
-		copyDir:      func(context.Context, string, string) error { return nil },
+		copyOutput:   func(string, string) error { return nil },
+		copySnapshot: func(*os.Root, string) error { return nil },
 		removeAll:    func(string) error { return nil },
 		rename:       func(string, string) error { return nil },
 		now:          func() time.Time { return time.Date(2024, 1, 2, 3, 4, 5, 6, time.UTC) },
@@ -46,7 +38,7 @@ func TestRestoreWithOps_RejectsInvalidSnapshot(t *testing.T) {
 	t.Run("inspection error preserves cause", func(t *testing.T) {
 		wantErr := errors.New("inspect failed")
 		ops := testRestoreOps(t)
-		ops.lstat = func(string) (os.FileInfo, error) { return nil, wantErr }
+		ops.openSnapshot = func(string, string) (*os.Root, error) { return nil, wantErr }
 
 		err := restoreWithOps(t.TempDir(), "snapshot-broken", ops)
 
@@ -57,7 +49,7 @@ func TestRestoreWithOps_RejectsInvalidSnapshot(t *testing.T) {
 
 	t.Run("missing snapshot retains public error", func(t *testing.T) {
 		ops := testRestoreOps(t)
-		ops.lstat = func(string) (os.FileInfo, error) { return nil, os.ErrNotExist }
+		ops.openSnapshot = func(string, string) (*os.Root, error) { return nil, os.ErrNotExist }
 
 		err := restoreWithOps(t.TempDir(), "snapshot-missing", ops)
 
@@ -65,27 +57,25 @@ func TestRestoreWithOps_RejectsInvalidSnapshot(t *testing.T) {
 	})
 
 	t.Run("symlinked snapshot is refused before any copy", func(t *testing.T) {
-		linkDir := t.TempDir()
-		linkPath := filepath.Join(linkDir, "link")
-		require.NoError(t, os.Symlink(t.TempDir(), linkPath))
-		linkInfo, err := os.Lstat(linkPath)
-		require.NoError(t, err)
+		manifestDir := t.TempDir()
+		require.NoError(t, os.MkdirAll(snapshotsDir(manifestDir), 0755))
+		require.NoError(t, os.Symlink(t.TempDir(), filepath.Join(snapshotsDir(manifestDir), "snapshot-link")))
 		ops := testRestoreOps(t)
-		ops.lstat = func(string) (os.FileInfo, error) { return linkInfo, nil }
-		ops.copyDir = func(context.Context, string, string) error {
-			t.Fatal("copyDir must not run for a symlinked snapshot")
+		ops.openSnapshot = openDirNoFollow
+		ops.copySnapshot = func(*os.Root, string) error {
+			t.Fatal("copySnapshot must not run for a symlinked snapshot")
 			return nil
 		}
 
-		err = restoreWithOps(t.TempDir(), "snapshot-link", ops)
+		err := restoreWithOps(manifestDir, "snapshot-link", ops)
 
 		require.EqualError(t, err, "snapshot is a symlink: snapshot-link")
 	})
 
 	t.Run("invalid name is refused before inspection", func(t *testing.T) {
 		ops := testRestoreOps(t)
-		ops.lstat = func(string) (os.FileInfo, error) {
-			t.Fatal("lstat must not run for an invalid name")
+		ops.openSnapshot = func(string, string) (*os.Root, error) {
+			t.Fatal("openSnapshot must not run for an invalid name")
 			return nil, nil
 		}
 
@@ -116,7 +106,7 @@ func TestRestoreWithOps_EarlyFailuresPreserveCause(t *testing.T) {
 			name:     "snapshot size",
 			wantText: "calculate snapshot size",
 			configure: func(ops *restoreOps, wantErr error) {
-				ops.dirSize = func(string) (int64, error) { return 0, wantErr }
+				ops.dirSize = func(*os.Root) (int64, error) { return 0, wantErr }
 			},
 		},
 		{
@@ -170,7 +160,7 @@ func TestRestoreWithOps_CopyFailuresCleanPartialDirectory(t *testing.T) {
 		wantErr := errors.New("backup copy failed")
 		ops := testRestoreOps(t)
 		ops.hasContent = func(string) (bool, error) { return true, nil }
-		ops.copyDir = func(context.Context, string, string) error { return wantErr }
+		ops.copyOutput = func(string, string) error { return wantErr }
 		var removed string
 		ops.removeAll = func(path string) error {
 			removed = path
@@ -188,7 +178,7 @@ func TestRestoreWithOps_CopyFailuresCleanPartialDirectory(t *testing.T) {
 	t.Run("temporary restore", func(t *testing.T) {
 		wantErr := errors.New("snapshot copy failed")
 		ops := testRestoreOps(t)
-		ops.copyDir = func(context.Context, string, string) error { return wantErr }
+		ops.copySnapshot = func(*os.Root, string) error { return wantErr }
 		var removed string
 		ops.removeAll = func(path string) error {
 			removed = path
@@ -209,8 +199,6 @@ func TestRestoreWithOps_RenameFailuresRecoverOriginal(t *testing.T) {
 	t.Run("current output inspection fails", func(t *testing.T) {
 		wantErr := errors.New("inspect output failed")
 		ops := testRestoreOps(t)
-		// The snapshot is inspected through lstat, so stat only sees the
-		// current output directory.
 		ops.stat = func(string) (os.FileInfo, error) { return nil, wantErr }
 		var removed string
 		ops.removeAll = func(path string) error {
@@ -511,7 +499,7 @@ func TestRestoreWithOps_CleanupFailureIsWarningOnly(t *testing.T) {
 
 	t.Run("cleanup does not run when the restore fails", func(t *testing.T) {
 		ops := testRestoreOps(t)
-		ops.copyDir = func(context.Context, string, string) error { return errors.New("copy failed") }
+		ops.copySnapshot = func(*os.Root, string) error { return errors.New("copy failed") }
 		ops.cleanup = func(string) error {
 			t.Fatal("cleanup must not run after a failed restore")
 			return nil
@@ -531,4 +519,42 @@ func TestDirHasContentForRestore_PreservesInspectionError(t *testing.T) {
 
 	require.Error(t, err)
 	assert.False(t, hasContent)
+}
+
+func TestOpenDirNoFollow_Errors(t *testing.T) {
+	parent := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(parent, "file"), nil, 0644))
+
+	_, err := openDirNoFollow(filepath.Join(parent, "missing"), "x")
+	require.ErrorIs(t, err, os.ErrNotExist)
+	_, err = openDirNoFollow(parent, "missing")
+	require.ErrorIs(t, err, os.ErrNotExist)
+	_, err = openDirNoFollow(parent, "file")
+	require.ErrorIs(t, err, errNotDirectory)
+}
+
+func TestCopyOutput_Errors(t *testing.T) {
+	base := t.TempDir()
+	outDir := filepath.Join(base, "output")
+	require.ErrorContains(t, copyOutput(outDir, base), "open output directory")
+
+	require.NoError(t, os.Mkdir(outDir, 0755))
+	require.ErrorContains(t, copyOutput(outDir, filepath.Join(base, "missing")), "open copy destination")
+}
+
+func TestGetRootSize(t *testing.T) {
+	dir := t.TempDir()
+	require.NoError(t, os.MkdirAll(filepath.Join(dir, "nested"), 0755))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "a"), []byte("abc"), 0644))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "nested", "b"), []byte("defgh"), 0644))
+	root, err := os.OpenRoot(dir)
+	require.NoError(t, err)
+
+	size, err := getRootSize(root)
+	require.NoError(t, err)
+	assert.Equal(t, int64(8), size)
+
+	require.NoError(t, root.Close())
+	_, err = getRootSize(root)
+	require.Error(t, err)
 }

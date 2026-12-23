@@ -103,10 +103,14 @@ func redactURLError(err error) error {
 	if uerr.Op == "parse" {
 		return &transportError{op: uerr.Op, target: "(unparseable URL)", err: errUnparseableURL}
 	}
-	return &transportError{op: uerr.Op, target: redactedTarget(uerr.URL), err: redactURLError(uerr.Err)}
+	return &transportError{op: uerr.Op, target: RedactURL(uerr.URL), err: redactURLError(uerr.Err)}
 }
 
-func redactedTarget(raw string) string {
+// RedactURL names only the scheme and host of a webhook URL, for text a person
+// may read or paste elsewhere. The path, query and userinfo can each hold the
+// token, so none of them is shown, and a value that does not parse as a URL
+// with a host is not quoted at all.
+func RedactURL(raw string) string {
 	u, err := url.Parse(raw)
 	if err != nil || u.Host == "" {
 		return "(unparseable URL)"

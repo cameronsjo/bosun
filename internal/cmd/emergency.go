@@ -197,6 +197,7 @@ func doRollback(cfg *config.Config, target string) {
 	if cfg == nil {
 		ui.Error("Project root not found")
 		os.Exit(1)
+		return
 	}
 
 	snapshots, err := snapshot.List(cfg.ManifestDir)
@@ -686,7 +687,9 @@ func getAppdataDir() string {
 }
 
 // extractTarGzFrom extracts a gzipped tar stream into destDir. The caller
-// opens the archive, so source containment is decided where it is opened.
+// opens the archive, so source containment is decided where it is opened. Every
+// member is created through a root pinned at destDir, so a symlink already in
+// the tree cannot redirect a write outside it. Link members are ignored.
 func extractTarGzFrom(r io.Reader, destDir string) error {
 	gzr, err := gzip.NewReader(r)
 	if err != nil {
@@ -696,12 +699,11 @@ func extractTarGzFrom(r io.Reader, destDir string) error {
 
 	tr := tar.NewReader(gzr)
 
-	// Resolve destDir to absolute path for secure prefix checking
-	absDestDir, err := filepath.Abs(destDir)
+	dest, err := os.OpenRoot(destDir)
 	if err != nil {
-		return fmt.Errorf("resolve destination path: %w", err)
+		return fmt.Errorf("open extraction root: %w", err)
 	}
-	absDestDir = filepath.Clean(absDestDir) + string(os.PathSeparator)
+	defer func() { _ = dest.Close() }()
 
 	// Tar bomb protection counters
 	var fileCount int
@@ -729,21 +731,16 @@ func extractTarGzFrom(r io.Reader, destDir string) error {
 			return fmt.Errorf("invalid file path in archive: %s", header.Name)
 		}
 
-		target := filepath.Join(absDestDir, cleanName)
-		absTarget, err := filepath.Abs(target)
-		if err != nil {
-			return fmt.Errorf("resolve target path: %w", err)
-		}
-
-		// Verify the resolved path is within the destination directory
-		if !strings.HasPrefix(absTarget, absDestDir) {
+		// An absolute name lands under destDir, as tar's leading-'/' strip does.
+		rel := strings.TrimLeft(cleanName, string(os.PathSeparator))
+		if !filepath.IsLocal(rel) {
 			return fmt.Errorf("path traversal attempt detected: %s", header.Name)
 		}
 
 		switch header.Typeflag {
 		case tar.TypeDir:
-			if err := os.MkdirAll(absTarget, 0755); err != nil {
-				return err
+			if err := dest.MkdirAll(rel, 0755); err != nil {
+				return fmt.Errorf("create directory %s: %w", header.Name, err)
 			}
 		case tar.TypeReg:
 			// Check individual file size
@@ -757,11 +754,11 @@ func extractTarGzFrom(r io.Reader, destDir string) error {
 				return fmt.Errorf("archive total size exceeds limit (%d bytes)", MaxExtractTotalSize)
 			}
 
-			if err := os.MkdirAll(filepath.Dir(absTarget), 0755); err != nil {
-				return err
+			if err := dest.MkdirAll(filepath.Dir(rel), 0755); err != nil {
+				return fmt.Errorf("create parent for %s: %w", header.Name, err)
 			}
 
-			if err := extractFile(absTarget, tr, header.Size); err != nil {
+			if err := extractFile(dest, rel, tr, header.Size); err != nil {
 				return fmt.Errorf("extract %s: %w", header.Name, err)
 			}
 		}
@@ -770,9 +767,10 @@ func extractTarGzFrom(r io.Reader, destDir string) error {
 	return nil
 }
 
-// extractFile extracts a single file from a tar reader with proper resource cleanup.
-func extractFile(target string, tr *tar.Reader, size int64) error {
-	outFile, err := os.Create(target)
+// extractFile extracts a single file from a tar reader into dest with proper
+// resource cleanup.
+func extractFile(dest *os.Root, name string, tr *tar.Reader, size int64) error {
+	outFile, err := dest.Create(name)
 	if err != nil {
 		return err
 	}
@@ -796,9 +794,16 @@ func extractFile(target string, tr *tar.Reader, size int64) error {
 	return nil
 }
 
+// deployRestoredConfigs copies the extracted backup into the live target as host
+// root. Containers can write below the target, so every destination is resolved
+// from a handle pinned to it (#669). The target itself is the operator's own
+// setting and may be a symlink.
 func deployRestoredConfigs(ctx context.Context, stagingDir, targetDir string) error {
-	// Use native Go file operations for deployment
-	return fileutil.CopyDir(ctx, stagingDir, targetDir)
+	root, err := fileutil.ResolveConfiguredRoot(targetDir)
+	if err != nil {
+		return err
+	}
+	return fileutil.CopyDirUnderRoot(ctx, stagingDir, root, root)
 }
 
 // recoveryComposeUpTimeout bounds the disaster-recovery compose-up so the

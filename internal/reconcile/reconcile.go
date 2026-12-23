@@ -258,6 +258,11 @@ type Config struct {
 	// Zero means use DefaultBackupTimeout (5 minutes).
 	BackupTimeout time.Duration
 
+	// DecryptTimeout bounds decryption of all secrets files. A decryption that
+	// runs past it fails the reconcile. Zero means use DefaultDecryptTimeout
+	// (5 minutes).
+	DecryptTimeout time.Duration
+
 	// RenderTimeout bounds template rendering. A render that runs past it
 	// fails the reconcile. Zero means use DefaultRenderTimeout (5 minutes).
 	RenderTimeout time.Duration
@@ -1301,6 +1306,7 @@ func (r *Reconciler) verifyPostDeploy(ctx context.Context, state *DeployState, c
 		// Also run a drift check to populate state.DriftItems for consistency.
 		actual, collectErr := CollectActualState(ctx, client, r.config.ProjectName)
 		if collectErr == nil {
+			MarkBreakerStopped(actual, state.RestartTracking)
 			report := CompareDrift(r.declaredServices, actual)
 			state.DriftCheckedAt = report.CheckedAt
 			state.DriftItems = report.Items
@@ -1344,6 +1350,7 @@ func (r *Reconciler) verifyPostDeploy(ctx context.Context, state *DeployState, c
 	// Run drift check for state consistency.
 	actual, collectErr := CollectActualState(ctx, client, r.config.ProjectName)
 	if collectErr == nil {
+		MarkBreakerStopped(actual, state.RestartTracking)
 		report := CompareDrift(r.declaredServices, actual)
 		state.DriftCheckedAt = report.CheckedAt
 		state.DriftItems = report.Items
@@ -2085,20 +2092,28 @@ func (r *Reconciler) decryptSecrets(ctx context.Context) (map[string]any, error)
 	ui.Info("Decrypting secrets...")
 
 	// Build full paths to secret files.
-	var files []string
+	files := make([]string, 0, len(r.config.SecretsFiles))
 	for _, f := range r.config.SecretsFiles {
-		path := filepath.Join(r.config.RepoDir, f)
-		if _, err := os.Stat(path); err != nil {
-			logger.Error().
-				Err(err).
-				Str(log.FieldPath, path).
-				Msg("Failed to decrypt secrets. Reason: secrets file not found")
-			return nil, fmt.Errorf("secrets file not found: %s", path)
-		}
-		files = append(files, path)
+		files = append(files, filepath.Join(r.config.RepoDir, f))
 	}
 
-	secrets, err := r.sops.DecryptFiles(ctx, files)
+	// Decryption runs under its own deadline (#974): gpg is killed and KMS and
+	// Vault requests are aborted when it passes. The goroutine must not touch r,
+	// because an abandoned one outlives this call.
+	decryptCtx, cancel := withStepTimeout(ctx, "secret decryption", r.decryptTimeout())
+	defer cancel()
+	sops := r.sops
+	secrets, err := awaitDecrypt(decryptCtx, decryptAbandonGrace, func(ctx context.Context) (map[string]any, error) {
+		for _, path := range files {
+			if _, err := os.Stat(path); err != nil {
+				return nil, fmt.Errorf("secrets file not found: %s: %w", path, err)
+			}
+		}
+		return sops.DecryptFiles(ctx, files)
+	})
+	if interrupted := stepInterrupted(decryptCtx, err); interrupted != nil {
+		err = interrupted
+	}
 	if err != nil {
 		logger.Error().
 			Err(err).
@@ -2660,7 +2675,7 @@ func (r *Reconciler) deployLocal(ctx context.Context, prevManaged []string) (*De
 			if verifyErr != nil {
 				return result, verifyErr
 			}
-			// Single-file targets are not walked by removeStaleFiles, but record
+			// Single-file targets are not walked by removeStaleFilesUnderRoot, but record
 			// them in the manifest so the set reflects everything bosun deployed.
 			result.AddManaged(filepath.ToSlash(t.TargetPath))
 		}

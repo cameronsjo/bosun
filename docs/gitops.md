@@ -327,7 +327,7 @@ Drift detection compares **declared state** (services defined in rendered compos
 | Type | Severity | Condition |
 |------|----------|-----------|
 | `missing` | Critical | The service's observed container is not running or restarting (e.g., exited); see [Container Matching](#container-matching) for which container that is |
-| `unhealthy` | Critical | Service running but Docker health check reports `unhealthy` |
+| `unhealthy` | Critical | A replica of the service is running but Docker health check reports `unhealthy`, or is stuck restarting |
 | `image_mismatch` | Warning | Running image tag differs from declared (e.g., `nginx:1.24` vs `nginx:1.25`) |
 
 ### Container Matching
@@ -339,7 +339,7 @@ Containers are matched to declared services using Docker Compose v2 labels:
 
 Labels are preferred because they are authoritative and unambiguous. For containers without labels, a name-based fallback parses the `<project>-<service>-<replica>` convention.
 
-A service can match several containers (replicas, a stopped leftover). Bosun observes one per service for drift, the skip check, and the post-deploy health poll: a running or restarting container wins over a stopped one, then the oldest container, then the smallest container ID. Health and a crash-looping replica's restarting/running alternation never change the pick, so a stopped leftover beside a running replica is not reported as `missing`. An unhealthy replica that is not the selected one is not reported ([#853](https://github.com/cameronsjo/bosun/issues/853)). The restart breaker does not use this pick; it watches every running or restarting container of the service (see [Restart Circuit Breaker](#restart-circuit-breaker)).
+A service can match several containers (replicas, a stopped leftover). Bosun observes one per service for drift, the skip check, and the post-deploy health poll: a running or restarting container wins over a stopped one, then the oldest container, then the smallest container ID. Health and a crash-looping replica's restarting/running alternation never change the pick, so a stopped leftover beside a running replica is not reported as `missing`. The `unhealthy` drift type is the exception: it checks every replica, so a failing replica beside a healthy selected one is still reported. A service gets one `unhealthy` item however many replicas fail, and its detail names each failing container. A replica the restart breaker stopped keeps the service `unhealthy` until it runs again or is removed. Containers started by `docker compose run`, and containers of another Compose project that share the service name, do not count as replicas. The post-deploy health poll still reads only the selected container. The restart breaker does not use this pick; it watches every running or restarting container of the service (see [Restart Circuit Breaker](#restart-circuit-breaker)).
 
 ### Image Comparison
 
@@ -361,6 +361,17 @@ A reconcile trigger that arrives while a drift check runs waits for that check t
 
 Set `BOSUN_DRIFT_INTERVAL=0` to disable periodic drift checks.
 
+**When no deployment is recorded**, a drift check has nothing to compare. The daemon says which case it is, once at startup before the first reconcile can rewrite the state file, and again at each drift check:
+
+| Log level | Meaning |
+|-----------|---------|
+| info: `No deployment recorded yet` | First deployment. Drift checks start after a deployment succeeds |
+| warn: `Deploy state lost` | The state file is corrupt (`reason=state_file_corrupt`), or this daemon process read a recorded deployment earlier and it is gone (`reason=recorded_deployment_gone`) |
+| warn: `Deploy state probably lost` | `reason=prior_containers_exist`: containers of the target's Compose project (any project, while its name is not known yet), started from `<local_appdata_path>/compose`, are older than the daemon process. Check that the state directory is on persistent storage. A first deployment that failed before a daemon restart looks the same |
+| warn: `The deploy state file cannot be read` | Its content is unknown. Check ownership and permissions |
+
+In detailed status, the per-target `drift` record is `unknown` for a first deployment and `unavailable` for lost or unreadable state. `GET /api/drift`, and a lone default target, which has no per-target record, do not separate them: read the log. A dry-run daemon never records a deployment, so it ignores existing containers. The startup diagnosis is skipped when `BOSUN_DRIFT_INTERVAL=0`.
+
 **Under dry run (`bosun daemon -n`, `DRY_RUN=true`) the drift check observes only.** It still detects drift, logs it, and updates metrics, and it keeps the last result in memory: `GET /api/drift` (default target) and the per-target `drift` record in detailed status serve that observation (status, items, `checked_at`), not the state file, whose drift fields stay frozen at the last real run. Before the first dry-run tick they report `unknown` with no items. `bosun drift` reads the state file and therefore shows the frozen record. The tick does not save the state file, run the restart circuit breaker (so no container is stopped), consume a self-heal attempt or trigger a reconcile, or send a drift, resolution, or breaker alert. Dedup and cooldown state could not persist across ticks, so alerts would repeat every interval.
 
 #### Restart Circuit Breaker
@@ -369,7 +380,7 @@ The restart circuit breaker samples container identity and restart counts during
 
 #### Drift Self-Heal Breaker
 
-With `BOSUN_DRIFT_SELF_HEAL=true`, periodic drift may trigger reconciliation, but one stable set of drifted `service:type` items receives at most `BOSUN_DRIFT_SELF_HEAL_MAX_ATTEMPTS` attempts (default `3`). The attempt count and cooldown timestamp are stored in each effective target's deploy state file, so daemon restarts and signature churn cannot bypass the bound or cooldown. Continued drift after the final attempt marks the signature exhausted and sends one `self-heal-exhausted` alert; a changed signature gets a fresh budget. Resolved drift re-arms a later recurrence only once drift checks have stayed clean for one hour: a clean check starts that interval (persisted in the state file), a clean check at least an hour later completes it, and any drift in between restarts it. One briefly clean check, such as a crash-looping container caught running, keeps the consumed attempts and exhaustion. Breaker logs and alerts use a short opaque signature identifier plus counts rather than service names or image values.
+With `BOSUN_DRIFT_SELF_HEAL=true`, periodic drift may trigger reconciliation, but one stable set of drifted `service:type` items receives at most `BOSUN_DRIFT_SELF_HEAL_MAX_ATTEMPTS` attempts (default `3`). The attempt count and cooldown timestamp are stored in each effective target's deploy state file, so daemon restarts and signature churn cannot bypass the bound or cooldown. Continued drift after the final attempt marks the signature exhausted and sends one `self-heal-exhausted` alert; a changed signature gets a fresh budget. A service with several containers whose failing replicas were all tripped by the restart breaker is still reported and alerted, but does not trigger self-heal while another replica is still running: a redeploy would start them again, and the breaker does not stop a container it has already tripped. With no replica running the service is `missing`, which does trigger self-heal. Resolved drift re-arms a later recurrence only once drift checks have stayed clean for one hour: a clean check starts that interval (persisted in the state file), a clean check at least an hour later completes it, and any drift in between restarts it. One briefly clean check, such as a crash-looping container caught running, keeps the consumed attempts and exhaustion. Breaker logs and alerts use a short opaque signature identifier plus counts rather than service names or image values.
 
 #### Drift Alert Debounce
 
@@ -584,7 +595,7 @@ command arguments.
 |-----------|---------|
 | Clone | 5 minutes |
 | Fetch | 2 minutes |
-| Local operations | 30 seconds |
+| Local operations, hard reset included | None (go-git's reset takes no context) |
 
 ### State Tracking
 
@@ -652,7 +663,7 @@ export SOPS_AGE_KEY_FILE="/path/to/my/key"
 
 Before decryption, the system validates:
 
-1. File exists
+1. File exists and is a regular file (a FIFO or device is refused)
 2. Valid YAML syntax
 3. Contains a `sops` metadata mapping
 4. Contains a non-empty MAC and a valid RFC3339 `lastmodified` timestamp
@@ -864,18 +875,24 @@ After deployment:
 | SSH commands | 30 seconds |
 | File sync | 5 minutes |
 | docker compose up | 10 minutes |
+| Secret decryption, all files (`BOSUN_DECRYPT_TIMEOUT`) | 5 minutes |
 | Template rendering (`BOSUN_RENDER_TIMEOUT`) | 5 minutes |
 | Post-sync hook pass, delays included (`BOSUN_POST_SYNC_HOOK_TIMEOUT`) | 5 minutes |
 
-A render or hook pass that runs past its deadline fails the reconcile; neither
-is skipped. The render deadline is cooperative (checked between staging
+A decryption, render or hook pass that runs past its deadline fails the
+reconcile; none is skipped. The render deadline is cooperative (checked between staging
 entries, between files, and on every template output write), so one blocked
 filesystem call or a template that loops without output is not interrupted.
 Hook passes had no limit before: if settle plus per-hook delays can exceed
 5 minutes, raise `BOSUN_POST_SYNC_HOOK_TIMEOUT`. The daemon warns at startup
-when the configured delays alone reach it. Secret decryption has no step deadline of its own: the go-sops
-library does not accept a context, so it is bounded only by the daemon's cycle
-timeout, which cannot interrupt it either (CAM-2283).
+when the configured delays alone reach it.
+
+At the decryption deadline Bosun kills a running `gpg` and aborts AWS KMS, GCP
+KMS, Azure Key Vault and Vault requests. Some work cannot be cancelled: a read
+from a hung mount, a `SOPS_AGE_KEY_CMD` command, an age plugin, a passphrase
+prompt, or a HuaweiCloud KMS request. Bosun waits 2 more seconds for it, then
+fails the reconcile and releases the target lock while that work runs on in the
+background.
 
 ### Retry Logic
 
@@ -1037,6 +1054,10 @@ backup path can reach compose or the orphan-reconciliation pass. The 10 GiB
 whole-decompressed-stream bound includes tar headers, padding, skipped entry
 bodies, and trailing data; extraction drains to true gzip EOF so trailer
 checksum failures are rejected.
+
+The health-gate rollback then writes and deletes live files through a handle
+pinned to the appdata root. A service directory swapped for a symlink that
+leaves appdata is refused, and the other files are still restored.
 
 Local rollback extraction retains reconcile logging metadata but runs under a
 background-derived independent compose timeout. Cancellation of the failed

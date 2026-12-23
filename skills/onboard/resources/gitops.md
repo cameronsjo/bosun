@@ -131,6 +131,12 @@ but Bosun never logs raw SOPS library errors or the decrypted MACs, encrypted
 values, key identifiers, and additional local paths they may contain. The
 requested secrets-file path remains in the surrounding error context.
 
+Decryption of all secrets files runs under `BOSUN_DECRYPT_TIMEOUT` (default
+`5m`). Past it the reconcile fails and releases the target lock: `gpg` is killed
+and KMS and Vault requests are aborted. A hung mount, an age key command or
+plugin, a passphrase prompt, or a HuaweiCloud KMS request cannot be cancelled;
+Bosun abandons it after 2 more seconds. A secrets file must be a regular file.
+
 Age identity resolution checks `SOPS_AGE_KEY`, then `SOPS_AGE_KEY_FILE`, then
 `~/.config/sops/age/keys.txt`. Direct key content takes precedence and is
 checked with SOPS's own rules for that variable (whitespace-separated keys,
@@ -319,7 +325,7 @@ After compose up, bosun polls container health via the Docker API and, on a fail
 - **`declared`**: polls all declared services, exempting any service that was already unhealthy *before* this deploy (a pre-existing casualty, per #392) — only a service this deploy made unhealthy triggers rollback. Opt-in, because it adds flapping-healthcheck rollback churn on top of the fail-retry-alert path a failed post-deploy verification already provides.
 - **`off`**: no health gate.
 
-Containers must be running and healthy (or have no healthcheck defined) within the `HealthGateTimeout` (default 60s, `BOSUN_HEALTH_GATE_TIMEOUT`; set it to `0` to disable the gate). On failure, rollback reverts the **full managed tree** — every file this deploy wrote (appdata configs and compose files, from the deploy's `ManagedFiles`) is restored to its backed-up content, not just the compose files (#445) — then re-applies the restored compose files with `docker compose up`. Files the failed deploy *added* are removed only against a fresh backup anchor (this deploy's own pre-deploy backup), never a stale fallback anchor. A per-file restore failure does not abort the rest (errors are joined). Post-sync hooks are still skipped when a rollback ran. A throttled failure alert fires on the `1/3/10/30` attempt-count schedule under every scope; **under `declared` scope only**, a rollback alert fires alongside it on the same window (critical mode sends no rollback alert — its alert surface is unchanged).
+Containers must be running and healthy (or have no healthcheck defined) within the `HealthGateTimeout` (default 60s, `BOSUN_HEALTH_GATE_TIMEOUT`; set it to `0` to disable the gate). On failure, rollback reverts the **full managed tree** — every file this deploy wrote (appdata configs and compose files, from the deploy's `ManagedFiles`) is restored to its backed-up content, not just the compose files (#445) — then re-applies the restored compose files with `docker compose up`. Files the failed deploy *added* are removed only against a fresh backup anchor (this deploy's own pre-deploy backup), never a stale fallback anchor. A per-file restore failure does not abort the rest (errors are joined). Live files are written and deleted through a handle pinned to the appdata root, so a service directory swapped for a symlink that leaves appdata is refused. Post-sync hooks are still skipped when a rollback ran. A throttled failure alert fires on the `1/3/10/30` attempt-count schedule under every scope; **under `declared` scope only**, a rollback alert fires alongside it on the same window (critical mode sends no rollback alert — its alert surface is unchanged).
 
 The health gate is skipped regardless of scope when: dry run is active, the deploy is remote (`TargetHost` set — Docker API is local-only), or no Docker client is available.
 
@@ -707,10 +713,21 @@ Drift is the difference between what you declared (in your deploy state) and wha
 1. The daemon periodically checks running containers against the declared deploy state
 2. It uses Docker Compose v2 labels (`com.docker.compose.project`, `com.docker.compose.service`) for authoritative matching
 3. Falls back to name-based parsing (`<project>-<service>-<replica>`) for containers without labels
-4. Observes one container per service: a running or restarting container wins over a stopped one, then the oldest, then the smallest container ID. Health never changes the pick, so a stopped leftover beside a running replica is not reported as `missing`. The restart breaker is separate: it watches every running or restarting container of a service, each with its own baseline, and a container it stopped stays tripped while a sibling runs
+4. Observes one container per service: a running or restarting container wins over a stopped one, then the oldest, then the smallest container ID. Health never changes the pick, so a stopped leftover beside a running replica is not reported as `missing`. The `unhealthy` type is the exception: it checks every replica (not `docker compose run` one-offs, nor another project's containers with the same service name) and reports one item per service that names each failing container, including one the restart breaker stopped. The restart breaker is separate: it watches every running or restarting container of a service, each with its own baseline, and a container it stopped stays tripped while a sibling runs
 5. Results are cached in the deploy state file
 
 A periodic drift check skips while a reconciliation runs or a reconcile trigger is waiting. A trigger that arrives during a drift check waits for that check to finish, then starts. Status endpoints are never blocked by a running drift check.
+
+**When no deployment is recorded**, a drift check has nothing to compare. The daemon says which case it is, once at startup before the first reconcile can rewrite the state file, and again at each drift check:
+
+| Log level | Meaning |
+|-----------|---------|
+| info: `No deployment recorded yet` | First deployment. Drift checks start after a deployment succeeds |
+| warn: `Deploy state lost` | The state file is corrupt (`reason=state_file_corrupt`), or this daemon process read a recorded deployment earlier and it is gone (`reason=recorded_deployment_gone`) |
+| warn: `Deploy state probably lost` | `reason=prior_containers_exist`: containers of the target's Compose project (any project, while its name is not known yet), started from `<local_appdata_path>/compose`, are older than the daemon process. Check that the state directory is on persistent storage. A first deployment that failed before a daemon restart looks the same |
+| warn: `The deploy state file cannot be read` | Its content is unknown. Check ownership and permissions |
+
+In detailed status, the per-target `drift` record is `unknown` for a first deployment and `unavailable` for lost or unreadable state. `GET /api/drift`, and a lone default target, which has no per-target record, do not separate them: read the log. A dry-run daemon never records a deployment, so it ignores existing containers. The startup diagnosis is skipped when `BOSUN_DRIFT_INTERVAL=0`.
 
 Under dry run (`bosun daemon -n`, `DRY_RUN=true`) the drift check observes only: it detects, logs, and updates metrics, and keeps its last result in memory: `GET /api/drift` (default target) and the per-target `drift` status serve that observation (`unknown` with no items before the first tick), while the state file's drift fields stay frozen at the last real run (so `bosun drift` shows the frozen record). It saves no state, runs no restart breaker (no container is stopped), triggers no self-heal, and sends no drift, resolution, or breaker alert.
 
@@ -719,7 +736,7 @@ Under dry run (`bosun daemon -n`, `DRY_RUN=true`) the drift check observes only:
 | Type | Severity | Meaning |
 |------|----------|---------|
 | `missing` | Critical | Declared service is not running (or has exited) |
-| `unhealthy` | Critical | Service is running but health check is failing |
+| `unhealthy` | Critical | A replica of the service is running but its health check is failing, or is stuck restarting |
 | `image_mismatch` | Warning | Running image differs from declared image |
 
 ### Drift Alert Debounce
@@ -744,6 +761,7 @@ When drift is detected, bosun normally only sends alerts. With self-healing enab
 - **`BOSUN_DRIFT_SELF_HEAL_COOLDOWN`** or **`drift_self_heal_cooldown`** in `bosun.yaml`: Minimum interval between self-heal reconciliations. Default `15m`.
 - **`BOSUN_DRIFT_SELF_HEAL_MAX_ATTEMPTS`**: Positive maximum attempts for one stable set of drifted `service:type` items. Default `3`.
 - Self-heal skips when a reconciliation is already in progress (prevents infinite loops).
+- A service with several containers whose failing replicas were all tripped by the restart breaker is still reported and alerted, but does not trigger self-heal while another replica is still running: a redeploy would start them again, and the breaker does not stop a container it has already tripped. With no replica running the service is `missing`, which does trigger self-heal.
 - Self-heal fires asynchronously so it does not block the drift check loop.
 - Attempts and cooldown state persist in the deploy state file, so restarting the daemon does not restore a consumed budget.
 - A changed drift signature starts a fresh attempt budget but still honors the last global cooldown. Cleared drift re-arms a later recurrence only after drift checks stay clean for one hour (a clean check starts the interval, a clean check at least an hour later completes it, any drift in between restarts it); one briefly clean check, such as a crash-looping container caught running, keeps the consumed attempts and exhaustion.

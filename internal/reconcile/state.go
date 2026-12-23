@@ -2,6 +2,7 @@ package reconcile
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -235,21 +236,34 @@ func ShouldAlert(attemptCount, lastAlertedAttempt int) bool {
 	return false
 }
 
+// ErrStateCorrupt reports that a deploy state file exists but does not decode,
+// so whatever deployment it recorded is lost.
+var ErrStateCorrupt = errors.New("deploy state file is corrupt")
+
 // LoadState reads the deploy state file. Returns zero state on missing or
 // corrupt files — this is correct fail-open behavior (triggers a full deploy).
 func LoadState(path string) *DeployState {
+	state, _ := LoadStateChecked(path)
+	return state
+}
+
+// LoadStateChecked is LoadState for callers that report on the state: it
+// returns the same never-nil state, plus why an existing file gave none. A
+// missing file is not an error. A file that does not decode is ErrStateCorrupt;
+// any other error means the file could not be read, and its content is unknown.
+func LoadStateChecked(path string) (*DeployState, error) {
 	logger := log.Component(log.ComponentReconcile)
 	data, err := os.ReadFile(path)
 	if err != nil {
 		if os.IsNotExist(err) {
 			logger.Debug().Str(log.FieldPath, path).Msg("State file not found, initializing fresh state")
-			return &DeployState{SchemaVersion: currentSchemaVersion}
+			return &DeployState{SchemaVersion: currentSchemaVersion}, nil
 		}
 		logger.Warn().
 			Err(err).
 			Str(log.FieldPath, path).
 			Msg("Failed to load state. Reason: cannot read state file, treating as never deployed")
-		return &DeployState{SchemaVersion: currentSchemaVersion}
+		return &DeployState{SchemaVersion: currentSchemaVersion}, err
 	}
 
 	var state DeployState
@@ -258,7 +272,7 @@ func LoadState(path string) *DeployState {
 			Err(err).
 			Str(log.FieldPath, path).
 			Msg("Failed to load state. Reason: state file is corrupt, treating as never deployed")
-		return &DeployState{SchemaVersion: currentSchemaVersion}
+		return &DeployState{SchemaVersion: currentSchemaVersion}, fmt.Errorf("%w: %w", ErrStateCorrupt, err)
 	}
 
 	logger.Debug().
@@ -266,7 +280,7 @@ func LoadState(path string) *DeployState {
 		Int("deploy_count", state.DeployCount).
 		Int("attempt_count", state.AttemptCount).
 		Msg("Successfully loaded deploy state")
-	return &state
+	return &state, nil
 }
 
 // SaveState atomically writes the deploy state to disk.
