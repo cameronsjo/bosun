@@ -183,33 +183,56 @@ func runPortsFree(registry *manifest.PortRegistry, rangeStr string) error {
 func buildPortRegistry(cfg *config.Config) (*manifest.PortRegistry, bool, error) {
 	registry := manifest.NewPortRegistry()
 
-	composeDir := filepath.Join(cfg.OutputDir(), "compose")
-	entries, err := os.ReadDir(composeDir)
+	files, err := renderedComposeFiles(cfg)
 	if err != nil {
-		if os.IsNotExist(err) {
-			return registry, false, nil
-		}
-		return nil, false, fmt.Errorf("read compose output dir: %w", err)
+		return nil, false, err
 	}
 
 	loaded := 0
-	for _, entry := range entries {
-		if entry.IsDir() || !isYAMLFile(entry.Name()) {
-			continue
-		}
-
-		stackName := strings.TrimSuffix(entry.Name(), filepath.Ext(entry.Name()))
-		filePath := filepath.Join(composeDir, entry.Name())
-
-		if err := addPortsFromCompose(registry, filePath, stackName); err != nil {
+	for _, file := range files {
+		if err := addPortsFromCompose(registry, file.path, file.stack); err != nil {
 			// Non-fatal: log warning and continue with remaining stacks.
-			ui.Warning("Failed to parse compose file %s: %v", entry.Name(), err)
+			ui.Warning("Failed to parse compose file %s: %v", filepath.Base(file.path), err)
 			continue
 		}
 		loaded++
 	}
 
 	return registry, loaded > 0, nil
+}
+
+// renderedCompose is one compose file in the provision output directory.
+type renderedCompose struct {
+	path  string
+	stack string
+}
+
+// renderedComposeFiles lists the rendered compose files in name order. A
+// missing output directory means nothing was provisioned yet and is not an
+// error. Provision writes <stack>.yml.tmpl; its output is still plain YAML,
+// with any template expression held inside a string value.
+func renderedComposeFiles(cfg *config.Config) ([]renderedCompose, error) {
+	composeDir := filepath.Join(cfg.OutputDir(), "compose")
+	entries, err := os.ReadDir(composeDir)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("read compose output dir: %w", err)
+	}
+
+	var files []renderedCompose
+	for _, entry := range entries {
+		name := strings.TrimSuffix(entry.Name(), ".tmpl")
+		if entry.IsDir() || !isYAMLFile(name) {
+			continue
+		}
+		files = append(files, renderedCompose{
+			path:  filepath.Join(composeDir, entry.Name()),
+			stack: strings.TrimSuffix(name, filepath.Ext(name)),
+		})
+	}
+	return files, nil
 }
 
 // addPortsFromCompose reads a compose YAML file and registers all its port

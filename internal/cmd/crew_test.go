@@ -2,13 +2,87 @@ package cmd
 
 import (
 	"bytes"
+	"context"
+	"errors"
 	"io"
 	"strings"
 	"testing"
 
+	"github.com/moby/moby/api/types/container"
+	"github.com/moby/moby/client"
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/cameronsjo/bosun/internal/docker"
+	"github.com/cameronsjo/bosun/internal/docker/dockertest"
 )
+
+// TestStreamContainerLogs covers both log stream formats. A TTY container sends
+// raw bytes; reading them as frames used to drop text and end in an error.
+func TestStreamContainerLogs(t *testing.T) {
+	const rawLine = "plain terminal output\r\n"
+	framed := "\x01\x00\x00\x00\x00\x00\x00\x04out\n" + "\x02\x00\x00\x00\x00\x00\x00\x04err\n"
+
+	newMock := func(tty bool, logs string) *dockertest.MockDockerAPI {
+		mock := dockertest.NewMockDockerAPI()
+		mock.ContainerInspectFunc = func(context.Context, string, client.ContainerInspectOptions) (client.ContainerInspectResult, error) {
+			return client.ContainerInspectResult{Container: container.InspectResponse{
+				ID:              "abc1234567890000",
+				State:           &container.State{},
+				Config:          &container.Config{Tty: tty},
+				NetworkSettings: &container.NetworkSettings{},
+			}}, nil
+		}
+		mock.ContainerLogsFunc = func(context.Context, string, client.ContainerLogsOptions) (client.ContainerLogsResult, error) {
+			return io.NopCloser(strings.NewReader(logs)), nil
+		}
+		return mock
+	}
+	stream := func(mock *dockertest.MockDockerAPI) (stdout, stderr string, err error) {
+		var out, errOut bytes.Buffer
+		err = streamContainerLogs(context.Background(), docker.NewClientWithAPI(mock), "web", 100, false, &out, &errOut)
+		return out.String(), errOut.String(), err
+	}
+
+	t.Run("tty stream is copied raw", func(t *testing.T) {
+		stdout, stderr, err := stream(newMock(true, rawLine))
+		require.NoError(t, err)
+		assert.Equal(t, rawLine, stdout)
+		assert.Empty(t, stderr)
+	})
+
+	t.Run("multiplexed stream is split", func(t *testing.T) {
+		stdout, stderr, err := stream(newMock(false, framed))
+		require.NoError(t, err)
+		assert.Equal(t, "out\n", stdout)
+		assert.Equal(t, "err\n", stderr)
+	})
+
+	t.Run("truncated frame is an error", func(t *testing.T) {
+		_, _, err := stream(newMock(false, "\x01\x00"))
+		assert.ErrorContains(t, err, "read logs")
+	})
+
+	t.Run("inspect failure", func(t *testing.T) {
+		mock := newMock(false, framed)
+		mock.ContainerInspectFunc = func(context.Context, string, client.ContainerInspectOptions) (client.ContainerInspectResult, error) {
+			return client.ContainerInspectResult{}, errors.New("no such container")
+		}
+		_, _, err := stream(mock)
+		assert.ErrorContains(t, err, "no such container")
+		assert.Zero(t, mock.ContainerLogsCalls)
+	})
+
+	t.Run("logs failure", func(t *testing.T) {
+		mock := newMock(false, framed)
+		mock.ContainerLogsFunc = func(context.Context, string, client.ContainerLogsOptions) (client.ContainerLogsResult, error) {
+			return nil, errors.New("log driver does not support reading")
+		}
+		_, _, err := stream(mock)
+		assert.ErrorContains(t, err, "get logs")
+	})
+}
 
 func TestCrewCmd_Help(t *testing.T) {
 	t.Run("crew shows help", func(t *testing.T) {

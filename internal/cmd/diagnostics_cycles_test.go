@@ -346,7 +346,7 @@ func TestCheckDependencyCycles_WithFiles(t *testing.T) {
 			ManifestDir: manifestDir,
 		}
 
-		cycles := checkDependencyCycles(cfg)
+		cycles := checkDependencyCycles(cfg, "")
 		assert.Empty(t, cycles)
 	})
 
@@ -373,7 +373,7 @@ func TestCheckDependencyCycles_WithFiles(t *testing.T) {
 			ManifestDir: manifestDir,
 		}
 
-		cycles := checkDependencyCycles(cfg)
+		cycles := checkDependencyCycles(cfg, "")
 		assert.NotEmpty(t, cycles)
 	})
 
@@ -398,7 +398,7 @@ func TestCheckDependencyCycles_WithFiles(t *testing.T) {
 			ManifestDir: manifestDir,
 		}
 
-		cycles := checkDependencyCycles(cfg)
+		cycles := checkDependencyCycles(cfg, "")
 		assert.Empty(t, cycles)
 	})
 }

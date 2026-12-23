@@ -343,6 +343,9 @@ Displays:
 - Resources (memory, CPU, volumes)
 - Recent activity
 
+Exits non-zero when the deployment targets cannot be resolved or Docker is not
+available.
+
 ### log
 
 Show release history.
@@ -422,7 +425,7 @@ Checks:
 - Manifest directory exists
 - SSH deploy key is a regular, non-empty file with owner-only permissions on
   POSIX; Windows reports that ACLs require separate inspection
-- Webhook responding
+- Webhook responding, on the port the daemon would bind (`WEBHOOK_PORT` overrides `PORT`); skipped when `BOSUN_DISABLE_HTTP` is true
 - Restart breaker sampling cadence (`BOSUN_DRIFT_INTERVAL` should not exceed `BOSUN_RESTART_WINDOW`)
 - Traefik configuration (if Traefik service detected):
   - HTTPS redirect configured
@@ -446,7 +449,13 @@ Validates:
 - Service manifests have required fields
 - Stack manifests are valid
 - Dependencies are correct
-- No port conflicts
+- No host-port conflicts, within a stack or across stacks. This is the same check
+  as `bosun ports`; Traefik's `loadbalancer.server.port` label names a container
+  port and is not counted
+
+`target` names one service or stack manifest, with or without `.yml`. Only that
+manifest is validated, and only the dependency, port and cycle findings that
+involve it are reported. An unknown name is an error.
 
 `--repo-paths` checks that bosun can check out every path tracked in the git
 repository containing `dir` (default: the current directory), and exits non-zero
@@ -683,6 +692,8 @@ bosun daemon-status --socket /tmp/bosun.sock
 
 `daemon-status` gets last-reconcile and last-error diagnostics from `/status`;
 the bounded `/health` response supplies only the displayed health and readiness.
+If the `/health` request fails, `--json` sets `health` and `ready` to `null` and
+adds a `health_error` field; stdout stays a single JSON document.
 
 ### validate
 

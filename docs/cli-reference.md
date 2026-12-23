@@ -949,7 +949,8 @@ bosun bridge
 
 | Code | Meaning |
 |------|---------|
-| `0` | Dashboard displayed (always succeeds if Docker is available) |
+| `0` | Dashboard displayed, or all configured targets are remote |
+| `1` | Deployment targets cannot be resolved, or Docker is not available |
 
 **Related Commands:**
 
@@ -1008,6 +1009,7 @@ bosun ledger 5
 | Code | Meaning |
 |------|---------|
 | `0` | History displayed successfully |
+| `1` | Project configuration cannot be loaded |
 
 **Related Commands:**
 
@@ -1159,7 +1161,7 @@ Validates all manifest files including provisions, services, and stacks. Checks 
 
 | Argument | Required | Description |
 |----------|----------|-------------|
-| `target` | No | Specific manifest to validate; with `--repo-paths`, a directory in the repository to check (default: current directory) |
+| `target` | No | Service or stack manifest to validate, by name; an unknown name is an error. With `--repo-paths`, a directory in the repository to check (default: current directory) |
 
 **Flags:**
 

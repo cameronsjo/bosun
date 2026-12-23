@@ -58,10 +58,13 @@ var statusCmd = &cobra.Command{
 	Aliases: []string{"bridge"},
 	Short:   "Show yacht health dashboard",
 	Long:    "Display crew status, infrastructure health, resource usage, and recent activity.",
-	Run:     runStatus,
+	RunE:    runStatus,
+
+	// Failures here are runtime conditions, not misuse of the command.
+	SilenceUsage: true,
 }
 
-func runStatus(cmd *cobra.Command, args []string) {
+func runStatus(cmd *cobra.Command, args []string) error {
 	_, _ = ui.Blue.Println("Yacht Status Dashboard")
 	fmt.Println()
 
@@ -71,8 +74,7 @@ func runStatus(cmd *cobra.Command, args []string) {
 	daemonCfg := daemon.ConfigFromEnv()
 	targets, targetsErr := daemonCfg.ReconcileConfig.ResolveTargets()
 	if targetsErr != nil {
-		ui.Error("Failed to resolve deployment targets: %v", targetsErr)
-		return
+		return fmt.Errorf("resolve deployment targets: %w", targetsErr)
 	}
 	showTargetBreakdown := len(targets) > 1 || (len(targets) == 1 && !targets[0].IsDefault())
 	if showTargetBreakdown {
@@ -92,7 +94,7 @@ func runStatus(cmd *cobra.Command, args []string) {
 	// as having no local Docker inspection path.
 	if showTargetBreakdown && allRemote {
 		ui.Warning("All configured targets are remote; local Docker dashboard is unavailable")
-		return
+		return nil
 	}
 
 	// Load config for infrastructure container list
@@ -106,122 +108,121 @@ func runStatus(cmd *cobra.Command, args []string) {
 	}
 
 	err := withDockerClient(func(ctx context.Context, client *docker.Client) error {
-		// Crew Status
-		_, _ = ui.Blue.Println("--- Crew Status ---")
-		running, total, unhealthy, err := client.CountContainers(ctx)
-		if err != nil {
-			ui.Error("Failed to count containers: %v", err)
-		} else {
-			_, _ = ui.Green.Printf("  Containers: ")
-			fmt.Printf("%d running / %d total\n", running, total)
-
-			if unhealthy > 0 {
-				_, _ = ui.Red.Printf("  Health: %d unhealthy\n", unhealthy)
-				// Show unhealthy containers
-				containers, _ := client.ListContainers(ctx, true)
-				for _, ctr := range containers {
-					if ctr.Health == "unhealthy" {
-						fmt.Printf("    %s: %s\n", ctr.Name, ctr.Status)
-					}
-				}
-			} else {
-				_, _ = ui.Green.Println("  Health: All healthy")
-			}
-		}
-
-		// Infrastructure
-		fmt.Println()
-		_, _ = ui.Blue.Println("--- Infrastructure ---")
-		for _, name := range infraContainers {
-			if client.IsContainerRunning(ctx, name) {
-				ctr, _ := client.GetContainerByName(ctx, name)
-				health := ctr.Health
-				if health == "" {
-					health = "running"
-				}
-				if health == "healthy" || health == "running" {
-					_, _ = ui.Green.Printf("  * %s\n", name)
-				} else {
-					_, _ = ui.Yellow.Printf("  * %s (%s)\n", name, health)
-				}
-			} else {
-				_, _ = ui.Red.Printf("  o %s (not running)\n", name)
-			}
-		}
-
-		// Applications (non-infra containers)
-		fmt.Println()
-		_, _ = ui.Blue.Println("--- Applications ---")
-		containers, _ := client.ListContainers(ctx, true)
-		for _, ctr := range containers {
-			// Skip infra containers
-			isInfra := false
-			for _, infra := range infraContainers {
-				if ctr.Name == infra {
-					isInfra = true
-					break
-				}
-			}
-			if isInfra || ctr.Name == "bosun" {
-				continue
-			}
-
-			health := ctr.Health
-			if health == "" {
-				health = "running"
-			}
-
-			if health == "healthy" || health == "running" { //nolint:staticcheck
-				_, _ = ui.Green.Printf("  * %s (%s)\n", ctr.Name, ctr.Status)
-			} else if health == "unhealthy" {
-				_, _ = ui.Red.Printf("  * %s (unhealthy)\n", ctr.Name)
-			} else {
-				_, _ = ui.Yellow.Printf("  * %s (%s)\n", ctr.Name, health)
-			}
-		}
-
-		// Resources
-		fmt.Println()
-		_, _ = ui.Blue.Println("--- Resources ---")
-		stats, err := client.GetAllContainerStats(ctx)
-		if err == nil && len(stats) > 0 {
-			var totalMem, totalCPU float64
-			for _, s := range stats {
-				totalMem += s.MemPercent
-				totalCPU += s.CPUPercent
-			}
-			fmt.Printf("  Memory: %.1f%% used by containers\n", totalMem)
-			// Note: CPU can exceed 100% on multi-core systems (sum of all cores' usage)
-			fmt.Printf("  CPU: %.1f%% used by containers\n", totalCPU)
-		} else {
-			_, _ = ui.Yellow.Println("  No container stats available")
-		}
-
-		// Disk usage
-		diskUsage, err := client.DiskUsage(ctx)
-		if err == nil {
-			fmt.Printf("  Volumes: %s\n", formatBytes(diskUsage.Volumes.TotalSize))
-		}
-
-		// Recent Activity
-		fmt.Println()
-		_, _ = ui.Blue.Println("--- Recent Activity ---")
-		allContainers, _ := client.ListContainers(ctx, false)
-		count := 0
-		for _, ctr := range allContainers {
-			if count >= MaxRecentActivityDisplay {
-				break
-			}
-			fmt.Printf("  %s: %s\n", ctr.Name, ctr.Status)
-			count++
-		}
-		fmt.Println()
-		return nil
+		return printYachtStatus(ctx, client, infraContainers)
 	})
-
 	if err != nil {
-		ui.Error("Docker not available: %v", err)
+		return fmt.Errorf("docker not available: %w", err)
 	}
+	return nil
+}
+
+// containerIsUp reports whether Docker lists a container in this state without
+// the "all" option: a paused or restarting container still counts as up.
+func containerIsUp(state string) bool {
+	return state == "running" || state == "paused" || state == "restarting"
+}
+
+// printYachtStatus prints the local Docker dashboard. Every section except the
+// resource stats reads one container listing, so the sections agree with each
+// other and a container that disappears mid-run cannot break the output.
+func printYachtStatus(ctx context.Context, client *docker.Client, infraContainers []string) error {
+	containers, err := client.ListContainers(ctx, false)
+	if err != nil {
+		return err
+	}
+
+	running := 0
+	var unhealthy []docker.ContainerInfo
+	byName := make(map[string]docker.ContainerInfo, len(containers))
+	for _, ctr := range containers {
+		byName[ctr.Name] = ctr
+		if ctr.State == "running" {
+			running++
+		}
+		if ctr.Health == "unhealthy" {
+			unhealthy = append(unhealthy, ctr)
+		}
+	}
+
+	// Crew Status
+	_, _ = ui.Blue.Println("--- Crew Status ---")
+	_, _ = ui.Green.Printf("  Containers: ")
+	fmt.Printf("%d running / %d total\n", running, len(containers))
+	if len(unhealthy) > 0 {
+		_, _ = ui.Red.Printf("  Health: %d unhealthy\n", len(unhealthy))
+		for _, ctr := range unhealthy {
+			fmt.Printf("    %s: %s\n", ctr.Name, ctr.Status)
+		}
+	} else {
+		_, _ = ui.Green.Println("  Health: All healthy")
+	}
+
+	// Infrastructure
+	fmt.Println()
+	_, _ = ui.Blue.Println("--- Infrastructure ---")
+	infra := make(map[string]bool, len(infraContainers))
+	for _, name := range infraContainers {
+		infra[name] = true
+		ctr, ok := byName[name]
+		if !ok || ctr.State != "running" {
+			_, _ = ui.Red.Printf("  o %s (not running)\n", name)
+			continue
+		}
+		if ctr.Health == "" || ctr.Health == "healthy" {
+			_, _ = ui.Green.Printf("  * %s\n", name)
+		} else {
+			_, _ = ui.Yellow.Printf("  * %s (%s)\n", name, ctr.Health)
+		}
+	}
+
+	// Applications (non-infra containers)
+	fmt.Println()
+	_, _ = ui.Blue.Println("--- Applications ---")
+	for _, ctr := range containers {
+		if !containerIsUp(ctr.State) || infra[ctr.Name] || ctr.Name == "bosun" {
+			continue
+		}
+		switch ctr.Health {
+		case "", "healthy":
+			_, _ = ui.Green.Printf("  * %s (%s)\n", ctr.Name, ctr.Status)
+		case "unhealthy":
+			_, _ = ui.Red.Printf("  * %s (unhealthy)\n", ctr.Name)
+		default:
+			_, _ = ui.Yellow.Printf("  * %s (%s)\n", ctr.Name, ctr.Health)
+		}
+	}
+
+	// Resources
+	fmt.Println()
+	_, _ = ui.Blue.Println("--- Resources ---")
+	stats, err := client.GetAllContainerStats(ctx)
+	if err == nil && len(stats) > 0 {
+		var totalMem, totalCPU float64
+		for _, s := range stats {
+			totalMem += s.MemPercent
+			totalCPU += s.CPUPercent
+		}
+		fmt.Printf("  Memory: %.1f%% used by containers\n", totalMem)
+		// Note: CPU can exceed 100% on multi-core systems (sum of all cores' usage)
+		fmt.Printf("  CPU: %.1f%% used by containers\n", totalCPU)
+	} else {
+		_, _ = ui.Yellow.Println("  No container stats available")
+	}
+
+	// Disk usage
+	diskUsage, err := client.DiskUsage(ctx)
+	if err == nil {
+		fmt.Printf("  Volumes: %s\n", formatBytes(diskUsage.Volumes.TotalSize))
+	}
+
+	// Recent Activity
+	fmt.Println()
+	_, _ = ui.Blue.Println("--- Recent Activity ---")
+	for _, ctr := range containers[:min(len(containers), MaxRecentActivityDisplay)] {
+		fmt.Printf("  %s: %s\n", ctr.Name, ctr.Status)
+	}
+	fmt.Println()
+	return nil
 }
 
 func printDeploymentTargetStatus(cfg *reconcile.Config, targets []reconcile.Target) {
@@ -265,10 +266,13 @@ var logCmd = &cobra.Command{
 	Short:   "Show release history",
 	Long:    "Display recent manifest changes, provisions, and deploy tags.",
 	Args:    cobra.MaximumNArgs(1),
-	Run:     runLog,
+	RunE:    runLog,
+
+	// Failures here are runtime conditions, not misuse of the command.
+	SilenceUsage: true,
 }
 
-func runLog(cmd *cobra.Command, args []string) {
+func runLog(cmd *cobra.Command, args []string) error {
 	count := DefaultLogHistoryCount
 	if len(args) > 0 {
 		if n, err := strconv.Atoi(args[0]); err == nil && n > 0 {
@@ -278,8 +282,7 @@ func runLog(cmd *cobra.Command, args []string) {
 
 	cfg, err := config.Load()
 	if err != nil {
-		ui.Error("Failed to load config: %v", err)
-		return
+		return fmt.Errorf("load config: %w", err)
 	}
 
 	_, _ = ui.Blue.Println("Release History")
@@ -335,6 +338,7 @@ func runLog(cmd *cobra.Command, args []string) {
 	}
 
 	fmt.Println()
+	return nil
 }
 
 // Helper functions
@@ -365,12 +369,24 @@ func showProvisionTimestamps(outputDir, manifestDir string) {
 		if count >= MaxProvisionTimestamps {
 			return nil
 		}
-		info, _ := d.Info()
-		relPath, _ := filepath.Rel(manifestDir, path)
-		fmt.Printf("  %s  (%s)\n", relPath, info.ModTime().Format("2006-01-02 15:04"))
-		count++
+		if printProvisionTimestamp(manifestDir, path, d) {
+			count++
+		}
 		return nil
 	})
+}
+
+// printProvisionTimestamp prints one rendered file and its modification time.
+// It reports false, printing nothing, when the file can no longer be read: a
+// concurrent provision may remove it after the directory was listed.
+func printProvisionTimestamp(manifestDir, path string, d os.DirEntry) bool {
+	info, err := d.Info()
+	if err != nil {
+		return false
+	}
+	relPath, _ := filepath.Rel(manifestDir, path)
+	fmt.Printf("  %s  (%s)\n", relPath, info.ModTime().Format("2006-01-02 15:04"))
+	return true
 }
 
 func init() {
