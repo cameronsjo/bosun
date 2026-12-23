@@ -128,7 +128,7 @@ func containerIsUp(state string) bool {
 func printYachtStatus(ctx context.Context, client *docker.Client, infraContainers []string) error {
 	containers, err := client.ListContainers(ctx, false)
 	if err != nil {
-		return nil
+		return err
 	}
 
 	running := 0

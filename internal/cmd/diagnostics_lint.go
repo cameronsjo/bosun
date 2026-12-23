@@ -220,12 +220,12 @@ func newLintScope(target string, serviceFiles []string) lintScope {
 // A service covers its companions too, such as app-db for app: reporting a
 // neighbor's finding is better than calling a manifest valid while hiding one.
 func (s lintScope) covers(stack string, services ...string) bool {
-	if s.target == "" || len(s.serviceNames) == 0 {
+	if s.target == "" || s.target == stack {
 		return true
 	}
 	return slices.ContainsFunc(services, func(service string) bool {
 		return slices.ContainsFunc(s.serviceNames, func(name string) bool {
-			return name == s.target && service == name
+			return service == name || strings.HasPrefix(service, name+"-")
 		})
 	})
 }
@@ -307,9 +307,6 @@ func checkDependencies(cfg *config.Config, scope lintScope) int {
 		}
 
 		for _, name := range slices.Sorted(maps.Keys(compose.Services)) {
-			if !strings.Contains(string(rendered), "\n    "+name+":") {
-				continue
-			}
 			// Check: services ending with -db should have parent depending on them
 			if parent, isDB := strings.CutSuffix(name, "-db"); isDB && scope.covers(file.stack, name, parent) {
 				if parentService, ok := compose.Services[parent]; ok && parentService.DependsOn == nil {
@@ -322,7 +319,7 @@ func checkDependencies(cfg *config.Config, scope lintScope) int {
 			service := compose.Services[name]
 			if scope.covers(file.stack, name) &&
 				composeKeysContain(service.Labels, "traefik.enable") &&
-				!strings.Contains(string(rendered), "proxynet") {
+				!composeKeysContain(service.Networks, "proxynet") {
 				_, _ = ui.Yellow.Printf("  ! %s: %s has traefik labels but may not be on proxynet\n", file.stack, name)
 				warnings++
 			}
@@ -343,7 +340,7 @@ func composeKeysContain(value any, want string) bool {
 			}
 		}
 	case []any:
-		for _, item := range v[:0] {
+		for _, item := range v {
 			entry, _ := item.(string)
 			key, _, _ := strings.Cut(entry, "=")
 			if strings.Contains(key, want) {
