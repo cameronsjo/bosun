@@ -51,6 +51,7 @@ var comparedFields = []string{
 	"HealthCheckInterval",
 	"ComposeUpTimeout",
 	"BackupTimeout",
+	"DecryptTimeout",
 	"RenderTimeout",
 	"PostSyncHookTimeout",
 	"RestartBreakerEnabled",
@@ -144,6 +145,7 @@ func parityEnv(t *testing.T, override bool) {
 	t.Setenv("BOSUN_HEALTH_CHECK_INTERVAL", "3s")
 	t.Setenv("BOSUN_COMPOSE_UP_TIMEOUT", "19m")
 	t.Setenv("BOSUN_BACKUP_TIMEOUT", "23m")
+	t.Setenv("BOSUN_DECRYPT_TIMEOUT", "43s")
 	t.Setenv("BOSUN_RENDER_TIMEOUT", "37s")
 	t.Setenv("BOSUN_POST_SYNC_HOOK_TIMEOUT", "41")
 	t.Setenv("BOSUN_RESTART_BREAKER", "no")
@@ -306,6 +308,7 @@ func TestReconcileConfigHonorsDaemonEnvSettings(t *testing.T) {
 		require.Equalf(t, 3*time.Second, cfg.HealthCheckInterval, "%s: BOSUN_HEALTH_CHECK_INTERVAL", name)
 		require.Equalf(t, 19*time.Minute, cfg.ComposeUpTimeout, "%s: BOSUN_COMPOSE_UP_TIMEOUT", name)
 		require.Equalf(t, 23*time.Minute, cfg.BackupTimeout, "%s: BOSUN_BACKUP_TIMEOUT", name)
+		require.Equalf(t, 43*time.Second, cfg.DecryptTimeout, "%s: BOSUN_DECRYPT_TIMEOUT", name)
 		require.Equalf(t, 37*time.Second, cfg.RenderTimeout, "%s: BOSUN_RENDER_TIMEOUT", name)
 		require.Equalf(t, 41*time.Second, cfg.PostSyncHookTimeout, "%s: BOSUN_POST_SYNC_HOOK_TIMEOUT", name)
 		require.Falsef(t, cfg.RestartBreakerEnabled, "%s: BOSUN_RESTART_BREAKER", name)

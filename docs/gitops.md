@@ -652,7 +652,7 @@ export SOPS_AGE_KEY_FILE="/path/to/my/key"
 
 Before decryption, the system validates:
 
-1. File exists
+1. File exists and is a regular file (a FIFO or device is refused)
 2. Valid YAML syntax
 3. Contains a `sops` metadata mapping
 4. Contains a non-empty MAC and a valid RFC3339 `lastmodified` timestamp
@@ -864,18 +864,24 @@ After deployment:
 | SSH commands | 30 seconds |
 | File sync | 5 minutes |
 | docker compose up | 10 minutes |
+| Secret decryption, all files (`BOSUN_DECRYPT_TIMEOUT`) | 5 minutes |
 | Template rendering (`BOSUN_RENDER_TIMEOUT`) | 5 minutes |
 | Post-sync hook pass, delays included (`BOSUN_POST_SYNC_HOOK_TIMEOUT`) | 5 minutes |
 
-A render or hook pass that runs past its deadline fails the reconcile; neither
-is skipped. The render deadline is cooperative (checked between staging
+A decryption, render or hook pass that runs past its deadline fails the
+reconcile; none is skipped. The render deadline is cooperative (checked between staging
 entries, between files, and on every template output write), so one blocked
 filesystem call or a template that loops without output is not interrupted.
 Hook passes had no limit before: if settle plus per-hook delays can exceed
 5 minutes, raise `BOSUN_POST_SYNC_HOOK_TIMEOUT`. The daemon warns at startup
-when the configured delays alone reach it. Secret decryption has no step deadline of its own: the go-sops
-library does not accept a context, so it is bounded only by the daemon's cycle
-timeout, which cannot interrupt it either (CAM-2283).
+when the configured delays alone reach it.
+
+At the decryption deadline Bosun kills a running `gpg` and aborts AWS KMS, GCP
+KMS, Azure Key Vault and Vault requests. Some work cannot be cancelled: a read
+from a hung mount, a `SOPS_AGE_KEY_CMD` command, an age plugin, a passphrase
+prompt, or a HuaweiCloud KMS request. Bosun waits 2 more seconds for it, then
+fails the reconcile and releases the target lock while that work runs on in the
+background.
 
 ### Retry Logic
 

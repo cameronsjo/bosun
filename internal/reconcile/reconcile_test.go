@@ -351,7 +351,8 @@ func TestReconciler_DecryptSecrets(t *testing.T) {
 		r.sops = NewSOPSOps()
 
 		_, err := r.decryptSecrets(context.TODO())
-		assert.Error(t, err)
+		require.ErrorContains(t, err, "secrets file not found")
+		assert.ErrorIs(t, err, os.ErrNotExist, "the stat failure's cause must reach the operator")
 	})
 }
 

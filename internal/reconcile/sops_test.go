@@ -19,6 +19,7 @@ import (
 	sopsaes "github.com/getsops/sops/v3/aes"
 	sopsage "github.com/getsops/sops/v3/age"
 	sopsconfig "github.com/getsops/sops/v3/config"
+	"github.com/getsops/sops/v3/keys"
 	sopsyaml "github.com/getsops/sops/v3/stores/yaml"
 	"github.com/getsops/sops/v3/version"
 	"github.com/stretchr/testify/assert"
@@ -127,7 +128,7 @@ version=3.13.3
 			require.NoError(t, os.WriteFile(path, []byte(tt.encrypted), 0o600))
 
 			var gotFormat string
-			sops := &SOPSOps{decryptFile: func(_ string, format string) ([]byte, error) {
+			sops := &SOPSOps{decryptFile: func(_ context.Context, _, format string) ([]byte, error) {
 				gotFormat = format
 				return []byte(tt.plaintext), nil
 			}}
@@ -152,7 +153,7 @@ version=3.13.3
 	t.Run("decrypt errors remain sanitized", func(t *testing.T) {
 		path := filepath.Join(t.TempDir(), "secrets.yaml")
 		require.NoError(t, os.WriteFile(path, []byte(yamlMetadata), 0o600))
-		sops := &SOPSOps{decryptFile: func(string, string) ([]byte, error) {
+		sops := &SOPSOps{decryptFile: func(context.Context, string, string) ([]byte, error) {
 			return nil, errors.New("sensitive implementation detail")
 		}}
 		_, err := sops.Decrypt(context.Background(), path)
@@ -164,7 +165,7 @@ version=3.13.3
 	t.Run("invalid decrypted data names its format", func(t *testing.T) {
 		path := filepath.Join(t.TempDir(), "secrets.json")
 		require.NoError(t, os.WriteFile(path, []byte(jsonMetadata), 0o600))
-		sops := &SOPSOps{decryptFile: func(string, string) ([]byte, error) {
+		sops := &SOPSOps{decryptFile: func(context.Context, string, string) ([]byte, error) {
 			return []byte("{"), nil
 		}}
 		_, err := sops.Decrypt(context.Background(), path)
@@ -175,7 +176,7 @@ version=3.13.3
 	t.Run("invalid decrypted flat data does not leak plaintext", func(t *testing.T) {
 		path := filepath.Join(t.TempDir(), "secrets.env")
 		require.NoError(t, os.WriteFile(path, []byte(dotenvMetadata), 0o600))
-		sops := &SOPSOps{decryptFile: func(string, string) ([]byte, error) {
+		sops := &SOPSOps{decryptFile: func(context.Context, string, string) ([]byte, error) {
 			return []byte("TOP_SECRET_VALUE_WITHOUT_EQUALS"), nil
 		}}
 		_, err := sops.Decrypt(context.Background(), path)
@@ -192,10 +193,10 @@ func TestSOPSOps_DecryptTamperedFileReportsIntegrityWithoutLeaks(t *testing.T) {
 
 	// Prove the fixture reaches the real go-sops MAC verification path rather
 	// than relying on a synthetic error string.
-	_, upstreamErr := NewSOPSOps().decryptFile(path, string(sopsFormatYAML))
+	_, upstreamErr := NewSOPSOps().decryptFile(context.Background(), path, string(sopsFormatYAML))
 	require.Error(t, upstreamErr)
-	assert.Contains(t, strings.ToLower(upstreamErr.Error()), "integrity")
-	assert.Contains(t, strings.ToLower(upstreamErr.Error()), "expected mac")
+	assert.Contains(t, strings.ToLower(upstreamErr.Error()), "mac mismatch")
+	assert.Contains(t, strings.ToLower(upstreamErr.Error()), "computed")
 
 	_, err := NewSOPSOps().Decrypt(context.Background(), path)
 	require.Error(t, err)
@@ -204,8 +205,8 @@ func TestSOPSOps_DecryptTamperedFileReportsIntegrityWithoutLeaks(t *testing.T) {
 
 	for _, sensitive := range []string{
 		"TOP_SECRET_PLAINTEXT",
-		"expected mac",
-		"got ",
+		"MAC mismatch",
+		"computed",
 		testAgeIdentity,
 		testAgeRecipient,
 		firstEncryptedValue(t, encrypted),
@@ -219,7 +220,7 @@ func TestSOPSOps_DecryptDebugLogUsesSanitizedCategory(t *testing.T) {
 	t.Setenv("SOPS_AGE_KEY", testAgeIdentity)
 	t.Setenv("SOPS_AGE_KEY_FILE", "")
 	rawErr := errors.New(`Failed to verify data integrity. expected mac "DECRYPTED_MAC_SECRET", got "COMPUTED_MAC_SECRET" at /private/key/path`)
-	sops := &SOPSOps{decryptFile: func(string, string) ([]byte, error) {
+	sops := &SOPSOps{decryptFile: func(context.Context, string, string) ([]byte, error) {
 		return nil, rawErr
 	}}
 
@@ -273,8 +274,35 @@ func captureSOPSDebugLogs(t *testing.T, fn func()) string {
 func writeTamperedSOPSFixture(t *testing.T) (string, []byte) {
 	t.Helper()
 
+	encrypted := encryptedAgeFixture(t)
+	tampered := bytes.Replace(encrypted, []byte("marker_unencrypted: original"), []byte("marker_unencrypted: tampered"), 1)
+	require.NotEqual(t, encrypted, tampered, "fixture mutation must change authenticated data")
+	return writeSOPSFixture(t, tampered), encrypted
+}
+
+func writeSOPSFixture(t *testing.T, content []byte) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "secrets.sops.yaml")
+	require.NoError(t, os.WriteFile(path, content, 0o600))
+	return path
+}
+
+// testSOPSDataKey is the data key every encryptedSOPSFixture is encrypted with.
+var testSOPSDataKey = bytes.Repeat([]byte{0x42}, 32)
+
+func encryptedAgeFixture(t *testing.T) []byte {
+	t.Helper()
 	masterKey, err := sopsage.MasterKeyFromRecipient(testAgeRecipient)
 	require.NoError(t, err)
+	require.NoError(t, masterKey.Encrypt(testSOPSDataKey))
+	return encryptedSOPSFixture(t, masterKey)
+}
+
+// encryptedSOPSFixture returns a valid SOPS YAML file whose only recipient is
+// masterKey. The caller sets the key's encrypted data key.
+func encryptedSOPSFixture(t *testing.T, masterKey keys.MasterKey) []byte {
+	t.Helper()
+
 	lastModified := time.Date(2026, time.August, 23, 0, 0, 0, 0, time.UTC)
 	tree := sopslib.Tree{
 		Branches: sopslib.TreeBranches{{
@@ -289,24 +317,17 @@ func writeTamperedSOPSFixture(t *testing.T) (string, []byte) {
 		},
 	}
 
-	dataKey := bytes.Repeat([]byte{0x42}, 32)
-	require.NoError(t, masterKey.Encrypt(dataKey))
 	cipher := sopsaes.NewCipher()
-	mac, err := tree.Encrypt(dataKey, cipher)
+	mac, err := tree.Encrypt(testSOPSDataKey, cipher)
 	require.NoError(t, err)
-	tree.Metadata.MessageAuthenticationCode, err = cipher.Encrypt(mac, dataKey, lastModified.Format(time.RFC3339))
+	tree.Metadata.MessageAuthenticationCode, err = cipher.Encrypt(mac, testSOPSDataKey, lastModified.Format(time.RFC3339))
 	require.NoError(t, err)
 
 	storesConfig := sopsconfig.NewStoresConfig()
 	encrypted, err := sopsyaml.NewStore(&storesConfig.YAML).EmitEncryptedFile(tree)
 	require.NoError(t, err)
 	require.NotContains(t, string(encrypted), "TOP_SECRET_PLAINTEXT")
-
-	tampered := bytes.Replace(encrypted, []byte("marker_unencrypted: original"), []byte("marker_unencrypted: tampered"), 1)
-	require.NotEqual(t, encrypted, tampered, "fixture mutation must change authenticated data")
-	path := filepath.Join(t.TempDir(), "secrets.sops.yaml")
-	require.NoError(t, os.WriteFile(path, tampered, 0o600))
-	return path, encrypted
+	return encrypted
 }
 
 func firstEncryptedValue(t *testing.T, encrypted []byte) string {

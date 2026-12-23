@@ -1768,6 +1768,7 @@ func TestConfigFromEnv_StepTimeouts(t *testing.T) {
 		def time.Duration
 		get func(*Config) time.Duration
 	}{
+		{"BOSUN_DECRYPT_TIMEOUT", reconcile.DefaultDecryptTimeout, func(c *Config) time.Duration { return c.ReconcileConfig.DecryptTimeout }},
 		{"BOSUN_RENDER_TIMEOUT", reconcile.DefaultRenderTimeout, func(c *Config) time.Duration { return c.ReconcileConfig.RenderTimeout }},
 		{"BOSUN_POST_SYNC_HOOK_TIMEOUT", reconcile.DefaultPostSyncHookTimeout, func(c *Config) time.Duration { return c.ReconcileConfig.PostSyncHookTimeout }},
 	}

@@ -131,6 +131,12 @@ but Bosun never logs raw SOPS library errors or the decrypted MACs, encrypted
 values, key identifiers, and additional local paths they may contain. The
 requested secrets-file path remains in the surrounding error context.
 
+Decryption of all secrets files runs under `BOSUN_DECRYPT_TIMEOUT` (default
+`5m`). Past it the reconcile fails and releases the target lock: `gpg` is killed
+and KMS and Vault requests are aborted. A hung mount, an age key command or
+plugin, a passphrase prompt, or a HuaweiCloud KMS request cannot be cancelled;
+Bosun abandons it after 2 more seconds. A secrets file must be a regular file.
+
 Age identity resolution checks `SOPS_AGE_KEY`, then `SOPS_AGE_KEY_FILE`, then
 `~/.config/sops/age/keys.txt`. Direct key content takes precedence and is
 checked with SOPS's own rules for that variable (whitespace-separated keys,
