@@ -74,8 +74,7 @@ func runStatus(cmd *cobra.Command, args []string) error {
 	daemonCfg := daemon.ConfigFromEnv()
 	targets, targetsErr := daemonCfg.ReconcileConfig.ResolveTargets()
 	if targetsErr != nil {
-		ui.Error("Failed to resolve deployment targets: %v", targetsErr)
-		return nil
+		return fmt.Errorf("resolve deployment targets: %w", targetsErr)
 	}
 	showTargetBreakdown := len(targets) > 1 || (len(targets) == 1 && !targets[0].IsDefault())
 	if showTargetBreakdown {
@@ -112,8 +111,7 @@ func runStatus(cmd *cobra.Command, args []string) error {
 		return printYachtStatus(ctx, client, infraContainers)
 	})
 	if err != nil {
-		ui.Error("Docker not available: %v", err)
-		return nil
+		return fmt.Errorf("docker not available: %w", err)
 	}
 	return nil
 }
@@ -165,9 +163,8 @@ func printYachtStatus(ctx context.Context, client *docker.Client, infraContainer
 	infra := make(map[string]bool, len(infraContainers))
 	for _, name := range infraContainers {
 		infra[name] = true
-		_, lookupErr := client.GetContainerByName(ctx, name)
 		ctr, ok := byName[name]
-		if lookupErr != nil || !ok || ctr.State != "running" {
+		if !ok || ctr.State != "running" {
 			_, _ = ui.Red.Printf("  o %s (not running)\n", name)
 			continue
 		}
@@ -285,8 +282,7 @@ func runLog(cmd *cobra.Command, args []string) error {
 
 	cfg, err := config.Load()
 	if err != nil {
-		ui.Error("Failed to load config: %v", err)
-		return nil
+		return fmt.Errorf("load config: %w", err)
 	}
 
 	_, _ = ui.Blue.Println("Release History")
@@ -384,10 +380,9 @@ func showProvisionTimestamps(outputDir, manifestDir string) {
 // It reports false, printing nothing, when the file can no longer be read: a
 // concurrent provision may remove it after the directory was listed.
 func printProvisionTimestamp(manifestDir, path string, d os.DirEntry) bool {
-	info, _ := d.Info()
-	if info == nil {
-		fmt.Println("would have panicked")
-		return true
+	info, err := d.Info()
+	if err != nil {
+		return false
 	}
 	relPath, _ := filepath.Rel(manifestDir, path)
 	fmt.Printf("  %s  (%s)\n", relPath, info.ModTime().Format("2006-01-02 15:04"))

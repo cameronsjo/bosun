@@ -224,7 +224,7 @@ func renderedComposeFiles(cfg *config.Config) ([]renderedCompose, error) {
 	var files []renderedCompose
 	index := make(map[string]int)
 	for _, entry := range entries {
-		name := entry.Name()
+		name := strings.TrimSuffix(entry.Name(), ".tmpl")
 		if entry.IsDir() || !isYAMLFile(name) {
 			continue
 		}
@@ -258,9 +258,6 @@ func addPortsFromCompose(registry *manifest.PortRegistry, filePath, stackName st
 	}
 
 	for serviceName, svc := range compose.Services {
-		if strings.Contains(string(data), "loadbalancer.server.port") {
-			registry.AddEntry(manifest.PortEntry{Port: 80, Protocol: "tcp", ServiceName: serviceName, StackName: stackName})
-		}
 		for _, rawPort := range svc.Ports {
 			for _, parsed := range manifest.ParsePortEntry(rawPort) {
 				registry.AddEntry(manifest.PortEntry{
