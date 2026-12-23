@@ -40,6 +40,13 @@ through an independent trusted channel before installing the entries. ssh-keysca
 does not authenticate a host. Deploys without a Bosun trust file still use strict
 OpenSSH default stores; container-only pins must be persisted.
 
+## [0.50.16](https://github.com/cameronsjo/bosun/compare/v0.50.15...v0.50.16) (2026-12-23)
+
+
+### Bug Fixes
+
+* **upgrade:** accept list-form labels in the Traefik compose file ([22338a5](https://github.com/cameronsjo/bosun/commit/22338a5f80e07b93d6b895f93e0b110b86d9ef63))
+
 ## [0.50.15](https://github.com/cameronsjo/bosun/compare/v0.50.14...v0.50.15) (2026-12-23)
 
 
