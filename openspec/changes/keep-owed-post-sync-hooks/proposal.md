@@ -32,6 +32,7 @@ same defect: the retry it promises finds nothing to evaluate.
   they record nothing.
 - Standard copy mode (`BOSUN_CONTENT_HASH_SYNC=false`) does not list the files it
   copies. Its retries keep using the git diff from the last successful deploy.
+  After a failed first deploy there is no such commit, so its retry runs no hooks.
 - Owed paths do not start a deploy by themselves. If the hook pass of a
   successful deploy had no Docker client, its hooks wait for the next deploy.
 - A process killed in the middle of the file sync records nothing for that sync.

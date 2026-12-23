@@ -382,7 +382,8 @@ a health-gate rollback, or a run without a Docker client (one-shot
 retried. A clean first deploy runs no hooks; a first deploy that failed owes its
 hooks to the retry. Owed hooks do not start a deploy; they wait for the next one.
 With `BOSUN_CONTENT_HASH_SYNC=false` bosun does not track the files it copies, and
-a retry uses the git diff from the last successful deploy instead.
+a retry uses the git diff from the last successful deploy instead; after a failed
+first deploy there is no such commit, so that retry runs no hooks.
 
 Two timing controls are available:
 - **`hook_settle_delay`** — global pause after deploy, before any hooks run (filesystem propagation)
