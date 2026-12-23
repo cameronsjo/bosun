@@ -25,7 +25,7 @@ Creates: `bosun/`, `manifest/{provisions,services,stacks}/`, `.sops.yaml`, `.git
 
 ### `bosun doctor`
 
-Pre-flight checks. Validates Docker, Compose v2, Git, SOPS, Age key, project root, manifest directory, SSH deploy key file type and POSIX permissions, webhook status (probes `WEBHOOK_PORT`, then `PORT`; skipped when `BOSUN_DISABLE_HTTP` is true), restart-breaker sampling cadence, and Traefik configuration (HTTPS redirect, exposedByDefault, security headers, Docker socket proxy). Windows validates that the SSH key is a regular, non-empty file and warns that its ACLs require separate inspection. It warns when `BOSUN_DRIFT_INTERVAL` exceeds `BOSUN_RESTART_WINDOW`, because the breaker observes restart growth less frequently than its configured window.
+Pre-flight checks. Validates Docker, Compose v2, Git, SOPS, Age key, project root, manifest directory, SSH deploy key file type and POSIX permissions, webhook status (on the daemon's port, where `WEBHOOK_PORT` overrides `PORT`; skipped when `BOSUN_DISABLE_HTTP` is true), restart-breaker sampling cadence, and Traefik configuration (HTTPS redirect, exposedByDefault, security headers, Docker socket proxy). Windows validates that the SSH key is a regular, non-empty file and warns that its ACLs require separate inspection. It warns when `BOSUN_DRIFT_INTERVAL` exceeds `BOSUN_RESTART_WINDOW`, because the breaker observes restart growth less frequently than its configured window.
 
 ```bash
 bosun doctor

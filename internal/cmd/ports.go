@@ -222,15 +222,24 @@ func renderedComposeFiles(cfg *config.Config) ([]renderedCompose, error) {
 	}
 
 	var files []renderedCompose
+	index := make(map[string]int)
 	for _, entry := range entries {
 		name := strings.TrimSuffix(entry.Name(), ".tmpl")
 		if entry.IsDir() || !isYAMLFile(name) {
 			continue
 		}
-		files = append(files, renderedCompose{
+		file := renderedCompose{
 			path:  filepath.Join(composeDir, entry.Name()),
 			stack: strings.TrimSuffix(name, filepath.Ext(name)),
-		})
+		}
+		// Older versions wrote <stack>.yml. Entries are sorted, so the current
+		// .tmpl file comes second and replaces a stale one of the same name.
+		if i, ok := index[name]; ok {
+			files[i] = file
+			continue
+		}
+		index[name] = len(files)
+		files = append(files, file)
 	}
 	return files, nil
 }

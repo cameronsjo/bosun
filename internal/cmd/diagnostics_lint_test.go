@@ -126,7 +126,7 @@ func TestCheckDependencies(t *testing.T) {
 			ManifestDir: manifestDir,
 		}
 
-		warnings := checkDependencies(cfg, "")
+		warnings := checkDependencies(cfg, lintScope{})
 		assert.Equal(t, 0, warnings)
 	})
 
@@ -152,7 +152,7 @@ func TestCheckDependencies(t *testing.T) {
 			ManifestDir: manifestDir,
 		}
 
-		warnings := checkDependencies(cfg, "")
+		warnings := checkDependencies(cfg, lintScope{})
 		assert.Greater(t, warnings, 0, "should warn about missing depends_on")
 	})
 
@@ -177,7 +177,7 @@ func TestCheckDependencies(t *testing.T) {
 			ManifestDir: manifestDir,
 		}
 
-		warnings := checkDependencies(cfg, "")
+		warnings := checkDependencies(cfg, lintScope{})
 		assert.Equal(t, 0, warnings)
 	})
 
@@ -201,7 +201,7 @@ func TestCheckDependencies(t *testing.T) {
 			ManifestDir: manifestDir,
 		}
 
-		warnings := checkDependencies(cfg, "")
+		warnings := checkDependencies(cfg, lintScope{})
 		assert.Greater(t, warnings, 0, "should warn about missing proxynet")
 	})
 }
@@ -331,7 +331,7 @@ func TestCheckDependencies_ParsesYAML(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			cfg := newTestComposeDir(t, map[string]string{"stack.yml.tmpl": tt.content})
-			assert.Equal(t, tt.want, checkDependencies(cfg, ""))
+			assert.Equal(t, tt.want, checkDependencies(cfg, lintScope{}))
 		})
 	}
 }
@@ -354,11 +354,15 @@ func TestRunLint_Target(t *testing.T) {
 	write("provisions/webapp.yml", "compose: {}\n")
 	write("services/good.yml", "name: good\nprovisions: [webapp]\n")
 	write("services/broken.yml", "name: broken\n")
+	write("services/worker.yml", "name: worker\nprovisions: [webapp]\n")
+	write("services/renamed.yml", "name: api\nprovisions: [webapp]\n")
+	write("services/app.yml", "name: app\nprovisions: [webapp]\n")
 	write("stacks/media.yml", "include: [good.yml]\n")
 	write("stacks/other.yml", "include: [good.yml]\n")
 	write("stacks/quiet.yml", "include: [good.yml]\n")
 	write("output/compose/media.yml.tmpl", "services:\n    good:\n        ports: [\"8080:80\"]\n")
 	write("output/compose/other.yml.tmpl", "services:\n    api:\n        ports: [\"8080:80\"]\n        depends_on: [worker]\n    worker:\n        depends_on: [api]\n")
+	write("output/compose/apps.yml.tmpl", "services:\n    app: {depends_on: [app-db]}\n    app-db:\n        ports: [\"5432:5432\"]\n    pg:\n        ports: [\"5432:5432\"]\n")
 	t.Chdir(root)
 
 	tests := []struct {
@@ -366,12 +370,15 @@ func TestRunLint_Target(t *testing.T) {
 		args    []string
 		wantErr string // empty means success
 	}{
-		{name: "no target reports everything", wantErr: "3 lint error(s)"},
+		{name: "no target reports everything", wantErr: "4 lint error(s)"},
 		{name: "valid stack without findings", args: []string{"quiet"}},
 		{name: "extension is accepted", args: []string{"quiet.yml"}},
 		{name: "stack in a port conflict", args: []string{"media"}, wantErr: "1 lint error(s)"},
 		{name: "stack with a conflict and a cycle", args: []string{"other"}, wantErr: "2 lint error(s)"},
 		{name: "service in a port conflict", args: []string{"good"}, wantErr: "1 lint error(s)"},
+		{name: "service in a cycle", args: []string{"worker"}, wantErr: "1 lint error(s)"},
+		{name: "service rendered under another name", args: []string{"renamed"}, wantErr: "2 lint error(s)"},
+		{name: "companion container in a port conflict", args: []string{"app"}, wantErr: "1 lint error(s)"},
 		{name: "invalid service", args: []string{"broken"}, wantErr: "1 lint error(s)"},
 		{name: "unknown name", args: []string{"typo"}, wantErr: `no service or stack manifest named "typo"`},
 	}

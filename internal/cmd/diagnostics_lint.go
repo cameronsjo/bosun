@@ -40,7 +40,8 @@ var lintCmd = &cobra.Command{
 
 [target] names one service or stack manifest, such as media for
 stacks/media.yml. Only that manifest is validated, and only the dependency and
-port findings that involve it are reported. An unknown name is an error.
+port findings that involve it are reported. A service also covers its companions,
+such as app-db for app. An unknown name is an error.
 
 With --repo-paths, check instead that bosun can check out every path tracked in
 a git repository. [target] is then a directory in that repository (default: the
@@ -80,6 +81,8 @@ func runLint(cmd *cobra.Command, args []string) error {
 	if target != "" && len(serviceFiles)+len(stackFiles) == 0 {
 		return fmt.Errorf("no service or stack manifest named %q in %s", target, cfg.ManifestDir)
 	}
+
+	scope := newLintScope(target, serviceFiles)
 
 	errors := 0
 
@@ -131,7 +134,7 @@ func runLint(cmd *cobra.Command, args []string) error {
 	// Check dependencies
 	fmt.Println()
 	fmt.Println("Validating dependencies:")
-	depWarnings := checkDependencies(cfg, target)
+	depWarnings := checkDependencies(cfg, scope)
 	if depWarnings == 0 {
 		_, _ = ui.Green.Println("  * All dependencies look correct")
 	}
@@ -139,7 +142,7 @@ func runLint(cmd *cobra.Command, args []string) error {
 	// Check port conflicts
 	fmt.Println()
 	fmt.Println("Checking for port conflicts:")
-	portConflicts := checkPortConflicts(cfg, target)
+	portConflicts := checkPortConflicts(cfg, scope)
 	if portConflicts == 0 {
 		_, _ = ui.Green.Println("  * No port conflicts detected")
 	} else {
@@ -149,7 +152,7 @@ func runLint(cmd *cobra.Command, args []string) error {
 	// Check for dependency cycles
 	fmt.Println()
 	fmt.Println("Checking for dependency cycles:")
-	cycles := checkDependencyCycles(cfg, target)
+	cycles := checkDependencyCycles(cfg, scope)
 	if len(cycles) == 0 {
 		_, _ = ui.Green.Println("  * No dependency cycles detected")
 	} else {
@@ -185,10 +188,46 @@ func lintManifestFiles(dir, target string) []string {
 	})
 }
 
-// lintTargetCovers reports whether a finding in stack that involves services
-// belongs to target. An empty target covers everything.
-func lintTargetCovers(target, stack string, services ...string) bool {
-	return target == "" || target == stack || slices.Contains(services, target)
+// lintScope selects the findings a lint run reports. The zero value covers
+// everything.
+type lintScope struct {
+	target string
+	// serviceNames are the names the target's service manifests render under.
+	serviceNames []string
+}
+
+// newLintScope builds the scope for target. A service manifest renders under
+// its name field, which can differ from its file name.
+func newLintScope(target string, serviceFiles []string) lintScope {
+	scope := lintScope{target: target}
+	if target == "" {
+		return scope
+	}
+	for _, file := range serviceFiles {
+		scope.serviceNames = append(scope.serviceNames, target)
+		var doc struct {
+			Name string `yaml:"name"`
+		}
+		content, err := os.ReadFile(file)
+		if err == nil && yaml.Unmarshal(content, &doc) == nil && doc.Name != "" {
+			scope.serviceNames = append(scope.serviceNames, doc.Name)
+		}
+	}
+	return scope
+}
+
+// covers reports whether a finding in stack that involves services is in scope.
+// A service covers its companions too, such as app-db for app: reporting a
+// neighbor's finding is better than calling a manifest valid while hiding one.
+func (s lintScope) covers(stack string, services ...string) bool {
+	if s.target == "" || s.target == stack {
+		return true
+	}
+	return slices.ContainsFunc(services, func(service string) bool {
+		return slices.ContainsFunc(s.serviceNames, func(name string) bool {
+			return service == name || strings.HasPrefix(service, name+"-")
+		})
+	})
 }
 
 // lintTrackedPaths reports every tracked path that would fail a bosun sync.
@@ -251,7 +290,7 @@ func validateStackFile(filename string) bool {
 
 // checkDependencies warns about likely wiring mistakes in the rendered compose
 // files and returns how many warnings it printed.
-func checkDependencies(cfg *config.Config, target string) int {
+func checkDependencies(cfg *config.Config, scope lintScope) int {
 	warnings := 0
 
 	// The port check reports an unreadable output directory as an error.
@@ -269,7 +308,7 @@ func checkDependencies(cfg *config.Config, target string) int {
 
 		for _, name := range slices.Sorted(maps.Keys(compose.Services)) {
 			// Check: services ending with -db should have parent depending on them
-			if parent, isDB := strings.CutSuffix(name, "-db"); isDB && lintTargetCovers(target, file.stack, name, parent) {
+			if parent, isDB := strings.CutSuffix(name, "-db"); isDB && scope.covers(file.stack, name, parent) {
 				if parentService, ok := compose.Services[parent]; ok && parentService.DependsOn == nil {
 					_, _ = ui.Yellow.Printf("  ! %s: %s may be missing depends_on: %s\n", file.stack, parent, name)
 					warnings++
@@ -278,7 +317,7 @@ func checkDependencies(cfg *config.Config, target string) int {
 
 			// Check: services with traefik labels should be on proxynet
 			service := compose.Services[name]
-			if lintTargetCovers(target, file.stack, name) &&
+			if scope.covers(file.stack, name) &&
 				composeKeysContain(service.Labels, "traefik.enable") &&
 				!composeKeysContain(service.Networks, "proxynet") {
 				_, _ = ui.Yellow.Printf("  ! %s: %s has traefik labels but may not be on proxynet\n", file.stack, name)
@@ -316,7 +355,7 @@ func composeKeysContain(value any, want string) bool {
 // files and returns how many it found. It shares the registry behind
 // `bosun ports`, so both commands agree. Traefik's loadbalancer.server.port
 // label names a container port and is never a host-port claim.
-func checkPortConflicts(cfg *config.Config, target string) int {
+func checkPortConflicts(cfg *config.Config, scope lintScope) int {
 	registry, _, err := buildPortRegistry(cfg)
 	if err != nil {
 		ui.Error("Cannot check port conflicts: %v", err)
@@ -325,8 +364,8 @@ func checkPortConflicts(cfg *config.Config, target string) int {
 
 	conflicts := 0
 	for _, c := range registry.Conflicts() {
-		if !lintTargetCovers(target, c.First.StackName, c.First.ServiceName) &&
-			!lintTargetCovers(target, c.Second.StackName, c.Second.ServiceName) {
+		if !scope.covers(c.First.StackName, c.First.ServiceName) &&
+			!scope.covers(c.Second.StackName, c.Second.ServiceName) {
 			continue
 		}
 		_, _ = ui.Yellow.Printf("  ! Port %d claimed by multiple services (%s and %s)\n",
@@ -337,14 +376,14 @@ func checkPortConflicts(cfg *config.Config, target string) int {
 }
 
 // checkDependencyCycles checks rendered compose files for dependency cycles.
-func checkDependencyCycles(cfg *config.Config, target string) []string {
+func checkDependencyCycles(cfg *config.Config, scope lintScope) []string {
 	var allCycles []string
 
 	// The port check reports an unreadable output directory as an error.
 	files, _ := renderedComposeFiles(cfg)
 	for _, file := range files {
 		for _, cycle := range detectCycles(extractDependencyGraph(file.path)) {
-			if lintTargetCovers(target, file.stack, strings.Split(cycle, " -> ")...) {
+			if scope.covers(file.stack, strings.Split(cycle, " -> ")...) {
 				allCycles = append(allCycles, cycle)
 			}
 		}
