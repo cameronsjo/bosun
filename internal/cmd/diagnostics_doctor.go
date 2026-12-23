@@ -476,23 +476,23 @@ func checkSocketDir() CheckResult {
 
 // webhookAddr returns the HTTP webhook host:port to probe.
 //
-// The HTTP webhook server (always-on, serves /health and /webhook) reads its
-// port from PORT first, then WEBHOOK_PORT as a legacy alias. This mirrors the
-// precedence chain in daemon.ConfigFromEnv. BOSUN_TCP_ADDR is unrelated — it
-// configures the opt-in TCP API server, which is a distinct service.
-func webhookAddr() string {
-	if port := os.Getenv("PORT"); port != "" {
-		return "localhost:" + port
-	}
-	if port := os.Getenv("WEBHOOK_PORT"); port != "" {
-		return "localhost:" + port
-	}
-	return "localhost:8080"
+// The port comes from the daemon's own resolved configuration, so doctor probes
+// the port the daemon binds: WEBHOOK_PORT overrides PORT. BOSUN_TCP_ADDR is
+// unrelated — it configures the opt-in TCP API server, which is a distinct
+// service.
+func webhookAddr(cfg *daemon.Config) string {
+	return fmt.Sprintf("localhost:%d", cfg.Port)
 }
 
-// checkWebhook verifies the webhook endpoint is responding.
+// checkWebhook verifies the webhook endpoint is responding. It is skipped when
+// BOSUN_DISABLE_HTTP turns the HTTP server off, because nothing listens then.
 func checkWebhook() CheckResult {
-	addr := webhookAddr()
+	cfg := daemon.ConfigFromEnv()
+	if !cfg.EnableHTTP {
+		_, _ = ui.Blue.Println("  - Webhook check skipped (HTTP server disabled by BOSUN_DISABLE_HTTP)")
+		return CheckResult{}
+	}
+	addr := webhookAddr(cfg)
 	httpClient := &http.Client{Timeout: httpClientTimeout}
 	resp, err := httpClient.Get("http://" + addr + "/health")
 	if err == nil {
@@ -507,7 +507,7 @@ func checkWebhook() CheckResult {
 	_, _ = ui.Blue.Println("      - Start bosun container: docker compose up -d bosun")
 	_, _ = ui.Blue.Println("      - Check logs: docker logs bosun")
 	_, _ = ui.Blue.Printf("      - Verify %s is available and not in use\n", addr)
-	_, _ = ui.Blue.Println("      - Set PORT (or WEBHOOK_PORT) to override the default port")
+	_, _ = ui.Blue.Println("      - Set WEBHOOK_PORT (or PORT) to override the default port")
 	return CheckResult{Warned: 1}
 }
 

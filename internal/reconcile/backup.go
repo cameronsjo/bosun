@@ -2,7 +2,6 @@ package reconcile
 
 import (
 	"archive/tar"
-	"bytes"
 	"compress/gzip"
 	"context"
 	"errors"
@@ -603,10 +602,10 @@ func (d *DeployOps) backupRemoteExcluding(ctx context.Context, host, excludeDir,
 			return fmt.Errorf("failed to create backup file: %w", err)
 		}
 
-		var stderr bytes.Buffer
+		stderr := newStderrTail()
 		cmd := sshExecCommand(ctx, remoteBackupSSHArgs(host, sshCmd)...)
 		cmd.Stdout = outFile
-		cmd.Stderr = &stderr
+		cmd.Stderr = stderr
 		// Hold the channel's stdin open for the life of the command. The
 		// remote wrapper treats stdin EOF as "the client is gone" and kills
 		// tar, so stdin must not be /dev/null (which is EOF at once). Wait
@@ -623,7 +622,7 @@ func (d *DeployOps) backupRemoteExcluding(ctx context.Context, host, excludeDir,
 		// Close before returning so the bytes are flushed regardless of outcome.
 		closeErr := outFile.Close()
 		if runErr != nil {
-			return fmt.Errorf("remote tar failed: %w: %s", runErr, stderr.String())
+			return fmt.Errorf("remote tar failed: %w: %s", runErr, stderr.raw())
 		}
 		if closeErr != nil {
 			return fmt.Errorf("failed to close backup file: %w", closeErr)

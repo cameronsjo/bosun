@@ -351,7 +351,8 @@ func TestReconciler_DecryptSecrets(t *testing.T) {
 		r.sops = NewSOPSOps()
 
 		_, err := r.decryptSecrets(context.TODO())
-		assert.Error(t, err)
+		require.ErrorContains(t, err, "secrets file not found")
+		assert.ErrorIs(t, err, os.ErrNotExist, "the stat failure's cause must reach the operator")
 	})
 }
 
@@ -2025,7 +2026,7 @@ func TestRunPostSyncHooksWithSpan(t *testing.T) {
 		r.dockerClientFn = func() *docker.Client { return client }
 
 		// Should not panic and should exercise the span wrapping.
-		require.NoError(t, r.runPostSyncHooksWithSpan(context.Background(), "aaa", "bbb", nil, true))
+		require.NoError(t, r.runPostSyncHooksWithSpan(context.Background(), &DeployState{LastDeployedCommit: "aaa"}, "bbb", nil, true))
 	})
 
 	t.Run("error path sets span error", func(t *testing.T) {
@@ -2045,7 +2046,7 @@ func TestRunPostSyncHooksWithSpan(t *testing.T) {
 
 		// Should not panic; exercises the SpanError branch. A hook error within
 		// the deadline stays non-fatal (CAM-2283).
-		require.NoError(t, r.runPostSyncHooksWithSpan(context.Background(), "aaa", "bbb", nil, true))
+		require.NoError(t, r.runPostSyncHooksWithSpan(context.Background(), &DeployState{LastDeployedCommit: "aaa"}, "bbb", nil, true))
 	})
 }
 
@@ -2126,7 +2127,7 @@ func TestReconcilerExecutePostSyncHooks(t *testing.T) {
 	t.Run("mixed write and delete fires the deletion's hook", func(t *testing.T) {
 		// #234 regression: a mixed commit (a write to an unrelated service plus
 		// a hook-matched deletion) took the WrittenFiles-only branch and the
-		// deletion's hook never fired, because removeStaleFiles recorded
+		// deletion's hook never fired, because removeStaleFilesUnderRoot recorded
 		// nothing. DeletedFiles must be consulted too.
 		restartCalled := false
 		mockAPI := newReconcileMockDockerAPI()

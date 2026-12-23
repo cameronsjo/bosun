@@ -11,6 +11,7 @@ The Bosun WebUI provides a browser-based dashboard for monitoring and controllin
 - **Manual Trigger**: Trigger reconciliation on demand
 - **Dark Mode**: System-aware theme with manual toggle
 - **Offline Detection**: Banner notification when daemon is unreachable
+- **Authentication Errors**: Banner and `Unauthorized` badge when the API answers 401 or 403
 
 ## Quick Start
 
@@ -121,6 +122,15 @@ docker build -t bosun-webui .
 
 `sh docker-entrypoint.test.sh` smoke-tests the entrypoint's token checks and rendered nginx config without Docker.
 
+### Browser Tests
+
+```bash
+cd webui
+node --test 'tests/*.test.*'
+```
+
+The tests drive the app in Chromium with a mocked API. Playwright is not a dependency of the WebUI: the tests skip unless `playwright` resolves (for example through `NODE_PATH`). CI does not run them.
+
 ## API Endpoints
 
 The WebUI consumes these daemon API endpoints:
@@ -152,11 +162,10 @@ This appears when the WebUI cannot reach the Bosun daemon API. Check:
 1. Is the daemon running? `docker ps | grep bosun`
 2. Is the network correct? The WebUI must be able to reach the daemon
 3. Is the API URL configured correctly? Check `BOSUN_API_URL`
-4. Is authentication required? Set `BOSUN_BEARER_TOKEN`
 
-### 401/403 Errors
+### "Authentication Required" Banner (401/403 Errors)
 
-The daemon requires authentication but the token is missing or invalid:
+The API refused the request, usually because the daemon requires authentication and the token is missing or invalid:
 
 1. Check if the daemon has bearer auth enabled
 2. Verify `BOSUN_BEARER_TOKEN` is set correctly

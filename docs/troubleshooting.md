@@ -34,6 +34,11 @@ encrypted values, or decrypted MACs:
 - **SOPS decryption failed** — validate the file with SOPS and verify the Age
   key when the failure cannot be safely classified further.
 
+"sops decrypt interrupted" or "secret decryption exceeded" means decryption hit
+`BOSUN_DECRYPT_TIMEOUT` (default `5m`) or the run was cancelled. Check that the
+KMS or Vault endpoint is reachable and that `gpg` is not waiting for a
+passphrase.
+
 Set `BOSUN_LOG_LEVEL=debug` for the sanitized failure category and file context.
 Bosun never logs the raw upstream decryption error, even at debug level.
 
@@ -179,6 +184,11 @@ prefix such as `appdata/`. Absolute or traversal paths are redacted. `No deploy
 paths changed; post-sync hooks have nothing to evaluate` is a separate informational
 outcome and does not indicate a pattern problem.
 
+After a failed deploy, hooks wait for the next hook pass. The paths they are owed
+for are listed under `owed_hook_paths` in the deploy state file, and that pass
+logs `Evaluating post-sync hooks owed by an earlier deploy`. With
+`BOSUN_CONTENT_HASH_SYNC=false` copied files are not listed there.
+
 ### Git sync is wedged
 
 Symptom: a reconcile cycle runs far longer than any configured bound, holding
@@ -201,6 +211,10 @@ package bosun cannot import. Setting `ssh.ClientConfig.Timeout` does not help:
 the transport applies it to the dial context and then hands the raw connection
 to `ssh.NewClientConn`, which honors no deadline. Tracked in
 [#655](https://github.com/cameronsjo/bosun/issues/655).
+
+The local hard reset after a fetch, and the checkout at the end of a clone, are
+also unbounded: go-git's reset takes no context, so nothing can stop either one
+once it starts.
 
 **Identifying it.** A bounded timeout logs at error level with the measured
 elapsed time next to the bound that expired:

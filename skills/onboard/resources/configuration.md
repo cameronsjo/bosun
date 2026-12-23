@@ -405,6 +405,7 @@ it disables verification on both channels.
 | `BOSUN_CRITICAL_CONTAINERS` | JSON array of container names that must be healthy after deploy (overrides config file, including `targets:` entries in it; a `BOSUN_TARGETS` list overrides it for that target) |
 | `BOSUN_HEALTH_GATE_TIMEOUT` | Health gate polling timeout (default: `60s`; `0` disables the gate). Accepts Go duration strings or bare seconds |
 | `BOSUN_BACKUP_TIMEOUT` | Timeout applied independently to pre-deploy backup creation + verification and post-success retention verification + cleanup (default: `5m`). Accepts Go duration strings or bare seconds. A pre-deploy timeout may fall back to an older verified rollback anchor; a retention timeout warns, preserves remaining backups, and does not revoke deploy success |
+| `BOSUN_DECRYPT_TIMEOUT` | Timeout for decrypting all secrets files (default: `5m`). Accepts Go duration strings or bare seconds. Decryption past it fails the reconcile: `gpg` is killed, KMS and Vault requests are aborted, and work that cannot be cancelled is abandoned after 2 more seconds |
 | `BOSUN_RENDER_TIMEOUT` | Timeout for template rendering (default: `5m`). Accepts Go duration strings or bare seconds. A render past it fails the reconcile; it is never skipped |
 | `BOSUN_POST_SYNC_HOOK_TIMEOUT` | Timeout for one post-sync hook pass, settle and per-hook delays included (default: `5m`). Accepts Go duration strings or bare seconds. A pass cut off by it fails the reconcile and the hooks retry next cycle; ordinary hook errors stay non-fatal. An `exec` hook's process inside its container is not killed at the deadline (Docker has no exec-kill API) |
 | `BOSUN_DRIFT_INTERVAL` | Drift sampling interval (default: `5m`; `0` disables periodic drift checks). Configuration load and `bosun doctor` warn when this exceeds `BOSUN_RESTART_WINDOW` |
@@ -533,7 +534,8 @@ post_sync_hooks:
 - After a successful local deploy, content-hash results are authoritative even when both path lists are empty; standard-copy results use non-empty created/written or deleted paths directly and fall back to git diff only when both lists are empty. The fallback uses the last successfully deployed commit and normalizes repo-relative paths into the same staging-relative namespace. Remote deploys fire all hooks regardless of either path list
 - Each changed deploy path is matched against hook glob patterns
 - Each container is restarted at most once per deploy, even if multiple patterns match
-- Hooks only run when dry run is disabled and a previous commit exists (skipped on first deploy)
+- Hooks never run on a dry run or a clean first deploy
+- With content-hash sync (the default), a deploy that fails before its hooks finish keeps the changed paths as `owed_hook_paths` in deploy state, a failed first deploy included. The next hook pass evaluates them with its own changes, even when the retry finds the files unchanged. See [gitops.md](gitops.md)
 - Invalid `exec` hooks fail configuration validation before any target deploys; this applies to root and per-target hooks from `bosun.yaml`, `BOSUN_POST_SYNC_HOOKS`, and `BOSUN_TARGETS`. A newly pulled invalid hook also aborts the current reconciliation instead of falling back to stale hook configuration.
 
 ### Environment Variable Override

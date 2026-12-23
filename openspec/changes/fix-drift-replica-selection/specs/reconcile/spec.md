@@ -40,7 +40,7 @@ Wherever Bosun reads a service's container from actual state (drift, skip check,
 
 - **WHEN** a declared service has an older healthy replica and a newer unhealthy replica
 - **THEN** the older replica is observed
-- **AND** the drift report has no `unhealthy` item for the service
+- **AND** the post-deploy health poll counts the service as healthy
 
 #### Scenario: Crash loop keeps one selection
 

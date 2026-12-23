@@ -284,6 +284,7 @@ func DefaultConfig() *Config {
 		InfraSubDir:           ".",
 		BackupsToKeep:         5,
 		BackupTimeout:         DefaultBackupTimeout,
+		DecryptTimeout:        DefaultDecryptTimeout,
 		RenderTimeout:         DefaultRenderTimeout,
 		PostSyncHookTimeout:   DefaultPostSyncHookTimeout,
 		HealthCheckTimeout:    60 * time.Second,

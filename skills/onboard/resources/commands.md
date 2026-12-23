@@ -25,7 +25,7 @@ Creates: `bosun/`, `manifest/{provisions,services,stacks}/`, `.sops.yaml`, `.git
 
 ### `bosun doctor`
 
-Pre-flight checks. Validates Docker, Compose v2, Git, SOPS, Age key, project root, manifest directory, SSH deploy key file type and POSIX permissions, webhook status, restart-breaker sampling cadence, and Traefik configuration (HTTPS redirect, exposedByDefault, security headers, Docker socket proxy). Windows validates that the SSH key is a regular, non-empty file and warns that its ACLs require separate inspection. It warns when `BOSUN_DRIFT_INTERVAL` exceeds `BOSUN_RESTART_WINDOW`, because the breaker observes restart growth less frequently than its configured window.
+Pre-flight checks. Validates Docker, Compose v2, Git, SOPS, Age key, project root, manifest directory, SSH deploy key file type and POSIX permissions, webhook status (on the daemon's port, where `WEBHOOK_PORT` overrides `PORT`; skipped when `BOSUN_DISABLE_HTTP` is true), restart-breaker sampling cadence, and Traefik configuration (HTTPS redirect, exposedByDefault, security headers, Docker socket proxy). Windows validates that the SSH key is a regular, non-empty file and warns that its ACLs require separate inspection. It warns when `BOSUN_DRIFT_INTERVAL` exceeds `BOSUN_RESTART_WINDOW`, because the breaker observes restart growth less frequently than its configured window.
 
 ```bash
 bosun doctor
@@ -181,7 +181,7 @@ Validate manifests before deploying.
 
 ```bash
 bosun lint                     # Validate all manifests
-bosun lint mystack             # Validate specific target
+bosun lint mystack             # Validate one service or stack and the findings that involve it
 bosun lint --repo-paths [dir]  # Check every git-tracked path can be checked out by bosun
 ```
 
@@ -193,6 +193,8 @@ bosun lint --repo-paths [dir]  # Check every git-tracked path can be checked out
 - Stack manifests are well-formed
 - Dependencies are correct
 - No port conflicts
+
+The dependency, port and cycle checks read every rendered file in `output/compose/`. A leftover file from `bosun provision <service>` conflicts with a stack that includes the same service; delete it.
 
 `--repo-paths` replaces those checks and needs no bosun project: it fails when the repository tracks a path go-git refuses, such as `aux.mjs` or `lpt1/` (Windows device names, refused on every platform). Run it in the deployment repository's CI, because one such path fails every sync until it is renamed.
 
@@ -358,14 +360,14 @@ bosun drift --target=nas       # Show drift for a specific target
 | Type | Severity | Meaning |
 |------|----------|---------|
 | `missing` | Critical | Declared service is not running (or exited) |
-| `unhealthy` | Critical | Service is running but health check is failing |
+| `unhealthy` | Critical | A replica of the service is running but its health check is failing, or is stuck restarting |
 | `image_mismatch` | Warning | Running image differs from declared image |
 
 By default reads from the daemon's cached drift state. With one configured named target, drift automatically uses that target's daemon-written state file (for example, `deploy-state-nas.json`). When targets are configured, an unknown `--target` is an error instead of probing an arbitrary state filename. An explicit `--state-file` always reads exactly that path, but does not make an unknown configured target valid. Use `--live` for a fresh Docker check.
 
 **Multi-target behavior:** When no `--target` is specified and the config has multiple targets, drift automatically shows status for all targets. With `--json`, this produces a `{"targets": [...]}` array instead of a single object.
 
-An unknown target and missing or otherwise unknown deployment state exit nonzero without command usage. JSON output reports `"status": "unknown"` with an `"error"` field so scripts cannot interpret unknown state as clean.
+An unknown target and missing or otherwise unknown deployment state exit nonzero without command usage. JSON output reports `"status": "unknown"` with an `"error"` field so scripts cannot interpret unknown state as clean. The error says whether the state file is missing (a first deployment, or lost state if the host has deployed before), corrupt (the recorded deployment is lost), unreadable, or records an attempt that never succeeded.
 
 ---
 
@@ -389,6 +391,8 @@ bosun status
 - Resources (memory, CPU, volumes)
 - Recent activity
 
+Exits nonzero when targets cannot be resolved or Docker is not available.
+
 ### `bosun log [n]`
 
 Show release history. Displays recent manifest changes (git log), last provisions, and deploy tags.
@@ -400,6 +404,8 @@ bosun log 20                   # Last 20 entries
 
 **Alias:** `ledger`
 
+Exits nonzero when the project config cannot be loaded.
+
 ### `bosun daemon-status`
 
 Show daemon health and state.
@@ -409,6 +415,8 @@ bosun daemon-status                    # Human-readable
 bosun daemon-status --json             # Machine-readable
 bosun daemon-status --socket /tmp/bosun.sock  # Custom socket
 ```
+
+If the daemon's `/health` request fails, `--json` still prints one JSON document, with `health` and `ready` null and a `health_error` field.
 
 ### `bosun validate`
 
@@ -544,7 +552,7 @@ A rollback first saves the current output as `pre-rollback-<timestamp>` in the s
 cp -a .bosun/snapshots/pre-rollback-<timestamp>/. output/
 ```
 
-Rollback accepts only a `snapshot-*` name from `--list`; a symlinked snapshot directory is refused.
+Rollback accepts only a `snapshot-*` name from `--list`; a symlinked snapshot directory is refused. The snapshot is read through the directory that was checked, so a symlink swapped in during the rollback cannot bring in files from outside it.
 
 ### `bosun overboard <name>`
 
@@ -616,6 +624,8 @@ Show configured alert providers (Discord, SendGrid, Twilio) with masked credenti
 bosun alert status
 ```
 
+Webhook URLs show only the scheme and host, such as `https://discord.com/(path redacted)`, because the rest of the URL holds the token. A value that is not a URL shows as `(unparseable URL)`.
+
 Without a project config it reads the environment alone, with the daemon's names and defaults: `BOSUN_` variables first, then the legacy ones, including sender and recipient settings, and `Alert on failure` and `Alert on recovery` default to yes.
 
 ### `bosun alert test`
@@ -656,6 +666,8 @@ BACKUP_DIR=/app/backups/unraid bosun restore -l   # A named target's backups
 | `-l`, `--list` | List available backups |
 
 A backup name is required; there is no "restore latest" default. The name must be a `backup-*` directory in the backup directory, and its `configs.tar.gz` must be a regular file inside the backup directory. Symlinked backup directories and archives are refused. `--list` and shell completion show only `backup-YYYYMMDD-HHMMSS` directories, the same names retention keeps, so a named target's directory under a shared backup root (for example `backup-pi`) is not listed as a backup. In a multi-target deployment each named target backs up under `<BACKUP_DIR>/<target>`, so set `BACKUP_DIR` to that directory to list or restore its backups; `restore` has no `--target` flag.
+
+A restore stops with an error if a directory below appdata is a symlink that leaves appdata, or any absolute symlink; the appdata directory itself may be a symlink.
 
 After restoring, automatically runs `docker compose up -d` if a compose file is present.
 
