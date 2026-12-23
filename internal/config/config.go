@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 
@@ -30,6 +31,11 @@ var ErrInvalidPostSyncHooks = reconcile.ErrInvalidPostSyncHooks
 // ErrInvalidPreDeployHooks identifies project configuration rejected because a
 // pre-deploy hook cannot run as declared.
 var ErrInvalidPreDeployHooks = reconcile.ErrInvalidPreDeployHooks
+
+// composeProjectNamePattern is Docker Compose's own project name rule. It is
+// stricter than reconcile.ValidateProjectName, which guards shell commands and
+// also accepts uppercase and dots.
+var composeProjectNamePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]*$`)
 
 // Config holds the bosun project configuration.
 type Config struct {
@@ -463,7 +469,8 @@ func hydrateConfig(root string, loaded configFileSnapshot) *Config {
 
 // resolveProjectName returns the effective compose project name, which falls
 // back to the directory name, and the validated name the config file supplied,
-// which is empty when the file has none or an invalid one.
+// which is empty when the file has none, or one that is unsafe or that Compose
+// refuses.
 func resolveProjectName(root string, fileCfg configFile) (effective, fromFile string) {
 	// Determine project name (defaults to directory name)
 	effective = fileCfg.ProjectName
@@ -478,6 +485,12 @@ func resolveProjectName(root string, fileCfg configFile) (effective, fromFile st
 			log.Warn().Err(err).Str("project_name", effective).
 				Msg("Config: invalid project_name — ignoring it (startup uses the directory name, a reload keeps the current name)")
 			effective = filepath.Base(root)
+			fromFile = ""
+		} else if !composeProjectNamePattern.MatchString(fromFile) {
+			// A reload hands fromFile to `docker compose -p`, so a name Compose
+			// refuses would fail every deploy of a stack that works without it.
+			log.Warn().Str("project_name", fromFile).
+				Msg("Config: Docker Compose refuses this project_name (use lowercase letters, digits, hyphens and underscores) — not applying it to deployments")
 			fromFile = ""
 		}
 	}
@@ -813,8 +826,8 @@ func (c *Config) ProjectName() string {
 }
 
 // ProjectNameFromFile returns the root-level project_name supplied by the
-// configuration file, or an empty string when the effective project name was
-// derived from the project directory. LoadReloadedConfig passes it to the
+// configuration file, or an empty string when the file has none, or one that is
+// unsafe or that Compose refuses. LoadReloadedConfig passes it to the
 // default target's deployment, where it reaches shell commands, so it must stay
 // validated (resolveProjectName). At startup it is only used for restart-breaker
 // posture reporting.
