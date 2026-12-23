@@ -183,9 +183,9 @@ func TestReloadProjectConfig_TargetOverridesReportChangeOnlyWhenChanged(t *testi
 	}
 }
 
-// Adopting a root-level project_name moves the stack to another Compose
+// Adopting a root-level project_name can move the stack to another Compose
 // project, so the default log level has to name both projects.
-func TestReloadProjectConfig_LogsProjectMoveAtInfo(t *testing.T) {
+func TestReloadProjectConfig_LogsProjectNameChangeAtInfo(t *testing.T) {
 	rc := changedFixture()
 	newName := "new-project"
 	rc.ProjectName = &newName
