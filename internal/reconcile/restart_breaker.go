@@ -104,6 +104,7 @@ func evaluateRestartBreaker(
 					Tripped:              true,
 					TrippedAt:            prev.TrippedAt,
 					StabilityPending:     true,
+					RecoveredSinceAlert:  prev.RecoveredSinceAlert,
 				}
 			}
 			continue
@@ -716,7 +717,7 @@ func RunRestartBreaker(
 			Str("container_id", prev.ContainerID).
 			Str("tracking_key", key).
 			Bool("recovered_since_alert", prev.RecoveredSinceAlert).
-			Msg("Restart breaker: tripped container no longer exists and no container replaced it; clearing its entry without a resolved alert")
+			Msg("Restart breaker: tripped container no longer exists and no container replaced it; clearing its entry")
 	}
 
 	// Stop tripped containers (best-effort: attempt all, collect errors). Stop
@@ -786,6 +787,9 @@ func RunRestartBreaker(
 
 	// A service that trips again starts a new alert cycle: a recovery before this
 	// trip alert no longer counts.
+	for _, service := range result.Tripped {
+		setRecoveredSinceAlert(result.Updated, service, false)
+	}
 
 	// The last tripped entry of a service went away without recovering. Report
 	// the service resolved only when a container recovered since its trip alert;

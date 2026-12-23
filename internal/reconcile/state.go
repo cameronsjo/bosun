@@ -191,7 +191,7 @@ type RestartTrackingEntry struct {
 	// another container stayed tripped. When the last tripped entry later goes
 	// away without recovering, this flag is what lets the service be reported
 	// resolved. It is reset when the service trips again.
-	RecoveredSinceAlert bool `json:"-"`
+	RecoveredSinceAlert bool `json:"recovered_since_alert,omitempty"`
 }
 
 // alertThresholds defines the attempt counts at which failure alerts are sent.

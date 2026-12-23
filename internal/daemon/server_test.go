@@ -112,7 +112,8 @@ func newTestDaemon(t *testing.T) (*Daemon, *Server) {
 	// git clone when the test body returns, so cancel it first: this cleanup
 	// runs before the one newDaemonForTest registered (#844).
 	t.Cleanup(func() {
-		waitForServerTasks(t, s, time.Second)
+		d.cancelLifecycle()
+		waitForServerTasks(t, s, daemonTaskDrainTimeout)
 	})
 
 	return d, s
