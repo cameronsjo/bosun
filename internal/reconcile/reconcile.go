@@ -2613,7 +2613,7 @@ func (r *Reconciler) deployLocal(ctx context.Context, prevManaged []string) (*De
 			}
 			result.PrefixLatest(snapshot, filepath.Dir(t.RelPath))
 			result.PrefixLatestDeleted(deletedSnapshot, t.RelPath)
-			// Single-file targets are not walked by removeStaleFiles, but record
+			// Single-file targets are not walked by removeStaleFilesUnderRoot, but record
 			// them in the manifest so the set reflects everything bosun deployed.
 			result.AddManaged(filepath.ToSlash(t.TargetPath))
 		}

@@ -2126,7 +2126,7 @@ func TestReconcilerExecutePostSyncHooks(t *testing.T) {
 	t.Run("mixed write and delete fires the deletion's hook", func(t *testing.T) {
 		// #234 regression: a mixed commit (a write to an unrelated service plus
 		// a hook-matched deletion) took the WrittenFiles-only branch and the
-		// deletion's hook never fired, because removeStaleFiles recorded
+		// deletion's hook never fired, because removeStaleFilesUnderRoot recorded
 		// nothing. DeletedFiles must be consulted too.
 		restartCalled := false
 		mockAPI := newReconcileMockDockerAPI()
