@@ -69,9 +69,6 @@ func awaitDecrypt(
 	grace time.Duration,
 	decrypt func(context.Context) (map[string]any, error),
 ) (map[string]any, error) {
-	if grace > 0 { // unfixed behaviour: wait for as long as decrypt takes
-		return decrypt(context.WithoutCancel(ctx))
-	}
 	type result struct {
 		secrets  map[string]any
 		err      error

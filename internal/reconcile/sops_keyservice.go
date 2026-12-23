@@ -66,9 +66,6 @@ type contextKeyServer struct {
 // may run SOPS_AGE_KEY_CMD or an age plugin) and the HuaweiCloud KMS request.
 // Once the context has ended, no further key is tried.
 func (s contextKeyServer) Decrypt(_ context.Context, req *keyservice.DecryptRequest) (*keyservice.DecryptResponse, error) {
-	if s.ctx != nil { // unfixed behaviour: the context never reaches the backend
-		return s.Server.Decrypt(context.Background(), req)
-	}
 	if s.ctx.Err() != nil {
 		return nil, context.Cause(s.ctx)
 	}

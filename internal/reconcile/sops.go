@@ -314,7 +314,7 @@ func validateSOPSFile(path string, format sopsFileFormat) error {
 	// Check file exists. Reading a FIFO or device could block forever, so only
 	// a regular file (or a link to one) is opened.
 	info, err := os.Stat(path)
-	if err == nil && info == nil {
+	if err == nil && !info.Mode().IsRegular() {
 		return fmt.Errorf("failed to read SOPS file: %s is not a regular file", path)
 	}
 	var data []byte
@@ -503,7 +503,7 @@ func (s *SOPSOps) Decrypt(ctx context.Context, file string) ([]byte, error) {
 	plaintext, err := decryptFile(ctx, file, string(format))
 	if err != nil {
 		safeErr := sanitizeDecryptError(err)
-		if ctx.Err() != nil {
+		if ctx.Err() != nil && !errors.Is(safeErr, ErrSOPSIntegrity) {
 			// The failure is the caller's deadline or cancellation, not a key
 			// problem; the sanitized categories would misdirect. A failed
 			// integrity check is still reported as one.
