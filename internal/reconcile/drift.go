@@ -382,12 +382,14 @@ func serviceContainers(infos []docker.ContainerInfo, selected docker.ContainerIn
 	})
 	out := make([]ServiceContainer, 0, len(sorted))
 	for _, c := range sorted {
+		sameProject := projectName != "" || c.Labels[ComposeProjectLabel] == selected.Labels[ComposeProjectLabel]
+		oneOff := strings.EqualFold(c.Labels[ComposeOneOffLabel], "true")
 		out = append(out, ServiceContainer{
 			Name:    c.Name,
 			ID:      c.ID,
 			State:   c.State,
 			Health:  c.Health,
-			Replica: true,
+			Replica: sameProject && !oneOff,
 		})
 	}
 	return out
