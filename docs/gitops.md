@@ -1013,8 +1013,10 @@ find /app/backups -mindepth 1 -maxdepth 1 -type d -name 'backup-[0-9]*-[0-9]*' -
 A target cannot be named like a backup directory (`backup-YYYYMMDD-HHMMSS`);
 Bosun rejects that name.
 
-`bosun restore` reads `BACKUP_DIR`; for a named target point it at that
-target's directory, for example `BACKUP_DIR=/app/backups/unraid bosun restore --list`.
+To list or restore a named target's backups, pass `--target`, for example
+`bosun restore --target unraid --list`. It reads that target's directory under
+`BACKUP_DIR` and restores into that target's own appdata. A remote target's
+backups can be listed but not restored from this host.
 
 ### Backed Up Paths
 

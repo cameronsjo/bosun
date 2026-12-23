@@ -880,8 +880,9 @@ func (c *Config) ProjectName() string {
 // ProjectNameFromFile returns the root-level project_name supplied by the
 // configuration file, or an empty string when the effective project name was
 // derived from the project directory. This is for startup and doctor posture
-// reporting only; deployment and per-target restart-breaker scope continue to
-// use their existing target-scoped configuration.
+// reporting and for bosun restore --target default; deployment and per-target
+// restart-breaker scope continue to use their existing target-scoped
+// configuration.
 func (c *Config) ProjectNameFromFile() string {
 	if c == nil {
 		return ""

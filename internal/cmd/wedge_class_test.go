@@ -19,7 +19,7 @@ func TestRunComposeUp_HonorsCancelledContext(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel() // already cancelled before the call
 
-	err := runComposeUp(ctx, filepath.Join(t.TempDir(), "core.yml"))
+	err := runComposeUp(ctx, filepath.Join(t.TempDir(), "core.yml"), "", true)
 
 	require.Error(t, err)
 	assert.ErrorIs(t, err, context.Canceled)
@@ -32,7 +32,7 @@ func TestRunComposeUp_HonorsCancelledContext(t *testing.T) {
 func TestRunComposeUp_ReturnsErrorOnMissingComposeFile(t *testing.T) {
 	done := make(chan error, 1)
 	go func() {
-		done <- runComposeUp(context.Background(), filepath.Join(t.TempDir(), "does-not-exist.yml"))
+		done <- runComposeUp(context.Background(), filepath.Join(t.TempDir(), "does-not-exist.yml"), "", true)
 	}()
 
 	select {

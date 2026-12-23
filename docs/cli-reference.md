@@ -1348,6 +1348,8 @@ Restores infrastructure configs from a previous backup created by the reconcile 
 
 The backup name must be a `backup-*` directory in the backup directory, and its `configs.tar.gz` must be a regular file inside the backup directory. Path separators, `..`, unprefixed names, and symlinked backup directories or archives are refused. `--list` and shell completion show only `backup-YYYYMMDD-HHMMSS` directories, the same names retention keeps, so a named target's directory under a shared backup root (for example `backup-pi`) is not listed as a backup.
 
+`--target <name>` selects a target from `bosun.yaml` or `BOSUN_TARGETS`, matched without regard to case. It reads backups from `<BACKUP_DIR>/<name>` (the `default` target uses `<BACKUP_DIR>` itself), restores into that target's `local_appdata_path`, or `LOCAL_APPDATA` (default `/mnt/appdata`) when it sets none, and restarts `core.yml` under its `project_name` without `--remove-orphans`, so the target's other stacks keep running. As in reconcile, a named target's `local_appdata_path` must lie under `LOCAL_APPDATA`. An unknown or empty name is refused, and so is an appdata directory that does not exist. A remote target's backups can be listed but not restored, because restore writes only local files; `BOSUN_DEPLOY_MODE` overrides which targets count as remote, as it does for reconcile.
+
 A restore stops with an error if a directory below appdata is a symlink that leaves appdata, or any absolute symlink; the appdata directory itself may be a symlink.
 
 **Arguments:**
@@ -1361,12 +1363,13 @@ A restore stops with an error if a directory below appdata is a symlink that lea
 | Flag | Default | Description |
 |------|---------|-------------|
 | `--list`, `-l` | `false` | List available backups |
+| `--target`, `-t` | | Use the backups of one named target and restore into it |
 
 **Environment Variables:**
 
 | Variable | Description |
 |----------|-------------|
-| `BACKUP_DIR` | Custom backup directory location. A named target in a multi-target deployment backs up under `<dir>/<target>`, so point this at that directory to list or restore its backups |
+| `BACKUP_DIR` | Custom backup directory location. A named target in a multi-target deployment backs up under `<dir>/<target>`; leave this at the shared root and select the target with `--target` |
 | `LOCAL_APPDATA` | Local appdata path for restore target |
 
 **Examples:**
@@ -1377,6 +1380,10 @@ bosun restore --list
 
 # Restore from specific backup
 bosun restore backup-20240115-120000
+
+# List and restore a named target's backups
+bosun restore --target unraid --list
+bosun restore --target unraid backup-20240115-120000
 ```
 
 **Exit Codes:**
