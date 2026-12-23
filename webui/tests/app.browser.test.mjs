@@ -119,6 +119,13 @@ describe('webui', { skip: chromium ? false : 'playwright is not installed' }, ()
     await header().getByText('Online', { exact: true }).waitFor({ timeout: 5000 });
   });
 
+  it('polls on browsers without AbortSignal.any', async () => {
+    await page.addInitScript(() => { delete AbortSignal.any; });
+    await page.goto(url);
+    await page.getByText('healthy', { exact: true }).waitFor({ timeout: 5000 });
+    assert.equal(await page.getByText('Daemon Offline').count(), 0);
+  });
+
   it('clears the authentication error once a poll succeeds', async () => {
     handlers.status = handlers.containers = () => denied(401);
     await page.goto(url);

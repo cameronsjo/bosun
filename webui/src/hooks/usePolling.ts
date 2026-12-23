@@ -38,19 +38,21 @@ export function usePolling<T>({
 
   const pollRef = useRef<() => Promise<void>>(async () => {});
 
-  const fetchData = useCallback(async (signal: AbortSignal) => {
+  const fetchData = useCallback(async (controller: AbortController, isCancelled: () => boolean) => {
     // The next poll waits for this one, so a request that never settles would
-    // stop polling for good. Unlike an abort of signal, this is an error.
-    const timeout = new AbortController();
-    const timeoutId = setTimeout(() => timeout.abort(new Error('Request timed out')), REQUEST_TIMEOUT_MS);
+    // stop polling for good. Unlike a cancelled request, this is an error.
+    const timeoutId = setTimeout(
+      () => controller.abort(new Error('Request timed out')),
+      REQUEST_TIMEOUT_MS
+    );
     try {
-      const result = await fetcherRef.current(AbortSignal.any([signal, timeout.signal]));
-      if (signal.aborted) return;
+      const result = await fetcherRef.current(controller.signal);
+      if (isCancelled()) return;
       setData(result);
       setError(null);
       setLastUpdated(new Date());
     } catch (err) {
-      if (signal.aborted) return;
+      if (isCancelled()) return;
       if (err instanceof APIError) {
         setError(err);
       } else {
@@ -65,7 +67,8 @@ export function usePolling<T>({
   useEffect(() => {
     if (!enabled) return;
 
-    let controller = new AbortController();
+    // The request in flight. One that is no longer active was cancelled.
+    let active: AbortController | null = null;
     let timeoutId: ReturnType<typeof setTimeout> | undefined;
 
     // Schedule the next poll only after this one finishes, so a slow daemon
@@ -73,12 +76,12 @@ export function usePolling<T>({
     // refetch replaces the request in flight: that one may predate the action
     // the caller wants to see the result of.
     const poll = async (): Promise<void> => {
-      controller.abort();
+      active?.abort();
       clearTimeout(timeoutId);
       const current = new AbortController();
-      controller = current;
-      await fetchData(current.signal);
-      if (!current.signal.aborted) {
+      active = current;
+      await fetchData(current, () => active !== current);
+      if (active === current) {
         timeoutId = setTimeout(poll, interval);
       }
     };
@@ -88,7 +91,8 @@ export function usePolling<T>({
 
     return () => {
       pollRef.current = async () => {};
-      controller.abort();
+      active?.abort();
+      active = null;
       clearTimeout(timeoutId);
     };
   }, [enabled, interval, fetchData]);
