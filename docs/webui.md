@@ -130,7 +130,7 @@ The WebUI consumes these daemon API endpoints:
 | `/api/status` | GET | Daemon health and state |
 | `/api/containers` | GET | List all containers |
 | `/api/containers/{id}/logs` | GET | Get container logs |
-| `/api/containers/{id}/restart` | POST | Restart a container |
+| `/api/containers/{id}/restart` | POST | Restart a container (`409` when the daemon runs in dry run mode) |
 | `/api/trigger` | POST | Trigger reconciliation |
 
 ## Security Considerations
