@@ -566,3 +566,15 @@ This affects container naming (`my-homelab-traefik-1`), network naming, and volu
 A root-level `project_name` in the repository's `bosun.yaml` also applies on hot reload, to the default target only and before that cycle's deploy. `BOSUN_TARGETS` and a lone `default` target's own `project_name` both take precedence. Use lowercase letters, digits, hyphens, and underscores only, starting with a letter or digit: that is Docker Compose's own rule. If the key is absent or its value breaks that rule, the reload keeps the current name; a rejected value also logs a warning. The kept name lives only in the daemon's memory. After a restart without a valid key, the stack moves back to the `compose` project, with the same risks as the upgrade below.
 
 **Upgrade note:** earlier versions ignored a root-level `project_name` on reload, so the default target deployed under Compose's derived project (normally `compose`). If the key is already in your `bosun.yaml`, the first reconcile after upgrading moves the stack to that project without any git change. Changing the name later has the same effect. Take the old project down first (for example `docker compose -p compose down`, without `-v`). Otherwise its containers keep running: they can collide with the new ones on fixed `container_name` values or published ports, or, where nothing collides, two copies of a service run at once against the same bind mounts or external volumes. Named volumes and networks without a fixed `name` are prefixed with the project name, so the new project starts with empty ones unless you migrate the data.
+
+**The bosun container can be removed too.** `bosun yacht up` starts its containers, normally the daemon itself, under the same root-level `project_name`. Once deploys use that project, their `--remove-orphans` pass removes every container in it that the repository's `compose/` files do not declare, so it removes the running daemon. If you use `bosun yacht up`, do one of these before upgrading:
+
+- Keep the stack where it is by naming its current project on a lone `default` target in the repository's `bosun.yaml`. This also avoids the move described above:
+
+  ```yaml
+  targets:
+    - name: default
+      project_name: compose
+  ```
+
+- Set `remove_orphans: false`, or `BOSUN_REMOVE_ORPHANS=false`. Containers of deleted services then stay until you remove them.
