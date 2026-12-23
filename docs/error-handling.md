@@ -294,6 +294,7 @@ func retryWithBackoff(ctx context.Context, maxRetries int, operation func() erro
 | File sync transfers | 5m | `FileSyncTimeout` |
 | Docker compose up (per compose file; remote compose up and remote rollback per call) | 10m (configurable via `BOSUN_COMPOSE_UP_TIMEOUT`) | `DefaultComposeUpTimeout` |
 | Backup creation/verification and post-success retention verification/cleanup (separate deadlines) | 5m each (configurable via `BOSUN_BACKUP_TIMEOUT`) | `DefaultBackupTimeout` |
+| Secret decryption (fails the reconcile) | 5m (configurable via `BOSUN_DECRYPT_TIMEOUT`) | `DefaultDecryptTimeout` |
 | Template rendering (fails the reconcile) | 5m (configurable via `BOSUN_RENDER_TIMEOUT`) | `DefaultRenderTimeout` |
 | Post-sync hook pass, delays included (a cut-off pass fails the reconcile) | 5m (configurable via `BOSUN_POST_SYNC_HOOK_TIMEOUT`) | `DefaultPostSyncHookTimeout` |
 | Post-deploy health check | 60s (configurable via `BOSUN_HEALTH_CHECK_TIMEOUT`) | `HealthCheckTimeout` |

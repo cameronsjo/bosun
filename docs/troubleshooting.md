@@ -34,6 +34,11 @@ encrypted values, or decrypted MACs:
 - **SOPS decryption failed** — validate the file with SOPS and verify the Age
   key when the failure cannot be safely classified further.
 
+"sops decrypt interrupted" or "secret decryption exceeded" means decryption hit
+`BOSUN_DECRYPT_TIMEOUT` (default `5m`) or the run was cancelled. Check that the
+KMS or Vault endpoint is reachable and that `gpg` is not waiting for a
+passphrase.
+
 Set `BOSUN_LOG_LEVEL=debug` for the sanitized failure category and file context.
 Bosun never logs the raw upstream decryption error, even at debug level.
 
