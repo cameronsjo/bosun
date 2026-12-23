@@ -374,6 +374,19 @@ func TestEnvCriticalContainers_ReachHealthGate(t *testing.T) {
 		assert.Contains(t, err.Error(), "authelia")
 	})
 
+	t.Run("the operator's own scope of off is honored (control)", func(t *testing.T) {
+		base := newBase(t, Target{Name: "nas"})
+		base.CriticalContainers = EnvConfigField([]string{"authelia"})
+		base.HealthGateScope = HealthGateScopeOff
+		base.HealthGateScopeFromEnv = true
+
+		r := reloadWith(t, base.ConfigForTarget(base.Targets[0]), &ReloadedConfig{}, dockerOpt)
+		rolledBack, err := r.runHealthGate(context.Background(), &DeployState{}, true, nil)
+
+		require.NoError(t, err)
+		assert.False(t, rolledBack)
+	})
+
 	t.Run("a repo scope of off still applies to a repo critical list (control)", func(t *testing.T) {
 		base := newBase(t, Target{Name: "nas"})
 		base.CriticalContainers = FileConfigField([]string{"authelia"})

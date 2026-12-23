@@ -236,6 +236,11 @@ type Config struct {
 	//   - "off": no health gate at all.
 	HealthGateScope string
 
+	// HealthGateScopeFromEnv is true when BOSUN_HEALTH_GATE_SCOPE supplied
+	// HealthGateScope. A scope from any other source cannot exclude an
+	// environment-owned CriticalContainers list from the gate (#907).
+	HealthGateScopeFromEnv bool
+
 	// OnFailure gates failure alert dispatch. When false, no failure alerts are sent.
 	// Defaults to true via DefaultConfig(). A bare Config{} leaves this false.
 	OnFailure bool
@@ -1788,6 +1793,10 @@ func ResolveHealthGateScope(scope string) (string, error) {
 //     casualty exemption); an empty declared set is a no-op.
 //   - "off": no gate.
 //
+// A critical list the environment owns is polled under every scope that did not
+// come from BOSUN_HEALTH_GATE_SCOPE: "off" becomes "critical", and "declared"
+// polls the list as well (#907).
+//
 // Skipped regardless of scope when: DryRun, remote deploy (Docker API is
 // local-only), or no Docker client. On failure it triggers a full managed-tree
 // rollback (#445 — deployResult.ManagedFiles drives the restore set) and sends
@@ -1808,6 +1817,15 @@ func (r *Reconciler) runHealthGate(ctx context.Context, state *DeployState, loca
 		scope = HealthGateScopeCritical
 	}
 
+	// A critical list the environment owns stays gated under any project-config
+	// scope; only the operator's own scope variable may exclude it (#907).
+	keepEnvCritical := !r.config.HealthGateScopeFromEnv &&
+		r.config.CriticalContainers.FromEnv() && len(r.config.CriticalContainers.Value) > 0
+	ignoredOff := scope == HealthGateScopeOff && keepEnvCritical
+	if ignoredOff {
+		scope = HealthGateScopeCritical
+	}
+
 	if scope == HealthGateScopeOff {
 		logger.Debug().Msg("Health gate skipped. Reason: health_gate_scope=off")
 		return false, nil
@@ -1819,7 +1837,7 @@ func (r *Reconciler) runHealthGate(ctx context.Context, state *DeployState, loca
 	if scope == HealthGateScopeCritical && len(containers) == 0 {
 		return false, nil
 	}
-	if scope == HealthGateScopeDeclared && len(r.declaredServices) == 0 {
+	if scope == HealthGateScopeDeclared && len(r.declaredServices) == 0 && !keepEnvCritical {
 		return false, nil
 	}
 	if r.config.HealthGateTimeout <= 0 {
@@ -1850,10 +1868,19 @@ func (r *Reconciler) runHealthGate(ctx context.Context, state *DeployState, loca
 		return false, nil
 	}
 
+	if ignoredOff {
+		logger.Warn().Msg("Ignoring health_gate_scope=off from the project config. Reason: the environment sets critical containers; set BOSUN_HEALTH_GATE_SCOPE=off to turn the gate off")
+	}
+
 	var gateErr error
 	switch scope {
 	case HealthGateScopeDeclared:
-		gateErr = r.checkDeclaredHealth(ctx, client, r.config.HealthGateTimeout)
+		if len(r.declaredServices) > 0 {
+			gateErr = r.checkDeclaredHealth(ctx, client, r.config.HealthGateTimeout)
+		}
+		if gateErr == nil && keepEnvCritical {
+			gateErr = CheckCriticalContainerHealth(ctx, client, containers, r.config.HealthGateTimeout, r.healthCheckInterval())
+		}
 	default: // HealthGateScopeCritical
 		gateErr = CheckCriticalContainerHealth(ctx, client, containers, r.config.HealthGateTimeout, r.healthCheckInterval())
 	}

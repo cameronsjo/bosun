@@ -241,9 +241,9 @@ func buildReconcileConfigWith(flags reconcileFlagInputs) (*reconcile.Config, err
 	if res.InvalidProjectConfig() {
 		return nil, fmt.Errorf("invalid configuration: %w", res.ProjectErr)
 	}
-	// Unlike the daemon, which warns and ignores a list override that does not
-	// decode, the one-shot refuses to run: a sync blocklist that is set but
-	// silently dropped deploys the paths it was meant to keep out.
+	// Like the daemon, refuse a list override that does not decode: a sync
+	// blocklist that is set but silently dropped deploys the paths it was meant
+	// to keep out.
 	if len(res.ListErrs) > 0 {
 		errs := make([]error, len(res.ListErrs))
 		for i, perr := range res.ListErrs {

@@ -47,6 +47,7 @@ var comparedFields = []string{
 	"DeployMode",
 	"HealthGateTimeout",
 	"HealthGateScope",
+	"HealthGateScopeFromEnv",
 	"HealthCheckTimeout",
 	"HealthCheckInterval",
 	"ComposeUpTimeout",

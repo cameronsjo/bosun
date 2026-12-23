@@ -120,6 +120,11 @@ type Config struct {
 	// no secrets at all.
 	secretsFilesError error
 
+	// listEnvErrors retains the JSON list variables that were set but did not
+	// decode; ValidateConfig fails startup on them rather than letting the
+	// repo's list stand in for one the operator set (#907).
+	listEnvErrors []*reconcile.EnvParseError
+
 	// Timeout settings
 	ReconcileTimeout time.Duration // Cycle budget for a reconcile operation; paused during isolated compose up (default: 10m)
 	// ReconcileMaxTimeout is the hard cap on one reconcile cycle's wall-clock
@@ -2686,9 +2691,10 @@ func ConfigFromEnv() *Config {
 	// Reconcile config: the same builder the one-shot reconcile command calls
 	// (CAM-2198), so every reconcile setting read from the environment or the
 	// project config is honored by both paths. The daemon's policy on what the
-	// builder reports: an empty secrets list and an invalid hook config fail
-	// startup (ValidateConfig); a list override that does not decode is logged
-	// and ignored.
+	// builder reports: an empty secrets list, an invalid hook config and a list
+	// override that does not decode all fail startup (ValidateConfig). The list
+	// errors are also logged, for commands that read this config without
+	// validating it.
 	built := config.BuildReconcileConfigFromEnv(config.ReconcileEnvOptions{})
 	rcfg := built.Config
 	cfg.ReconcileConfig = rcfg
@@ -2698,8 +2704,9 @@ func ConfigFromEnv() *Config {
 		// config, but an invalid exec hook or pre-deploy hook must fail startup.
 		cfg.projectConfigError = built.ProjectErr
 	}
+	cfg.listEnvErrors = built.ListErrs
 	for _, perr := range built.ListErrs {
-		log.Warn().Err(perr.Err).Msg("Failed to parse " + perr.Name + ", ignoring")
+		log.Warn().Err(perr.Err).Msg("Failed to parse " + perr.Name)
 	}
 	cfg.ContentHashSync = rcfg.ContentHashSync
 	cfg.RemoveOrphans = rcfg.RemoveOrphans.Value
@@ -2899,6 +2906,9 @@ func ValidateConfig(cfg *Config) error {
 	}
 	if cfg.secretsFilesError != nil {
 		errs = append(errs, cfg.secretsFilesError.Error())
+	}
+	for _, perr := range cfg.listEnvErrors {
+		errs = append(errs, perr.Error())
 	}
 
 	if cfg.Port < 1 || cfg.Port > 65535 {

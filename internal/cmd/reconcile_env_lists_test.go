@@ -94,9 +94,9 @@ func TestReconcileConfigAppliesListEnvOverrides(t *testing.T) {
 	})
 }
 
-// The daemon warns and ignores a value that does not decode. The one-shot
-// refuses to run instead: a blocklist that is set but dropped deploys the
-// paths it was meant to keep out.
+// The one-shot refuses to run on a value that does not decode, as daemon startup
+// does: a blocklist that is set but dropped deploys the paths it was meant to
+// keep out.
 func TestReconcileConfigRefusesUndecodableListEnv(t *testing.T) {
 	for _, name := range []string{
 		reconcile.EnvDeploySyncPaths, reconcile.EnvDeploySyncExclude,
