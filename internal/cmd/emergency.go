@@ -731,7 +731,7 @@ func extractTarGzFrom(r io.Reader, destDir string) error {
 		}
 
 		// An absolute name lands under destDir, as tar's leading-'/' strip does.
-		rel := strings.TrimLeft(cleanName, "/"+string(os.PathSeparator))
+		rel := strings.TrimLeft(cleanName, string(os.PathSeparator))
 		if !filepath.IsLocal(rel) {
 			return fmt.Errorf("path traversal attempt detected: %s", header.Name)
 		}
