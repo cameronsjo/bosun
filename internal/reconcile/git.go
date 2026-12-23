@@ -795,6 +795,13 @@ func (g *GitOps) RemoteBranchExists(ctx context.Context, branch string) (bool, e
 		return false, fmt.Errorf("failed to open repository: %w", err)
 	}
 
+	// Check context
+	select {
+	case <-ctx.Done():
+		return false, ctx.Err()
+	default:
+	}
+
 	refName := plumbing.NewRemoteReferenceName("origin", branch)
 	_, err = repo.Reference(refName, true)
 	if err != nil {
