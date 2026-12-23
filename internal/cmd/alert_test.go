@@ -154,10 +154,10 @@ func TestDisplayAlertStatus(t *testing.T) {
 }
 
 func TestDisplayAlertStatus_HidesWebhookToken(t *testing.T) {
-	// The URLs have the providers' real shape. The host is reserved and the
-	// tokens are visibly fake, so secret scanners stay quiet.
+	// The URLs have the providers' real shape, with reserved hosts and visibly
+	// fake tokens.
 	const (
-		discordID    = "123456789012345678"
+		webhookPath  = "123456789012345678"
 		discordToken = "FakeDiscordTokenFakeDiscordTokenFakeDiscordTokenFakeDiscordTokenTail"
 		slackPath    = "T00000000/B11111111"
 		slackToken   = "FakeSlackTokenFakeSlTail"
@@ -171,9 +171,9 @@ func TestDisplayAlertStatus_HidesWebhookToken(t *testing.T) {
 	}{
 		{
 			name:    "discord",
-			cfg:     config.AlertConfig{DiscordWebhookURL: "https://discord.invalid/api/webhooks/" + discordID + "/" + discordToken},
+			cfg:     config.AlertConfig{DiscordWebhookURL: "https://discord.invalid/api/webhooks/" + webhookPath + "/" + discordToken},
 			want:    "  Webhook URL: https://discord.invalid/(path redacted)\n",
-			secrets: []string{"api/webhooks", discordID[:4], discordToken[len(discordToken)-4:]},
+			secrets: []string{"api/webhooks", webhookPath[:4], discordToken[len(discordToken)-4:]},
 		},
 		{
 			name:    "slack",
@@ -196,9 +196,9 @@ func TestDisplayAlertStatus_HidesWebhookToken(t *testing.T) {
 		},
 		{
 			name:    "value that is not a url",
-			cfg:     config.AlertConfig{DiscordWebhookURL: "discord.invalid/api/webhooks/" + discordID + "/" + discordToken},
+			cfg:     config.AlertConfig{DiscordWebhookURL: "discord.invalid/api/webhooks/" + webhookPath + "/" + discordToken},
 			want:    "  Webhook URL: (unparseable URL)\n",
-			secrets: []string{"api/webhooks", discordID[:4], discordToken[len(discordToken)-4:]},
+			secrets: []string{"api/webhooks", webhookPath[:4], discordToken[len(discordToken)-4:]},
 		},
 	}
 
