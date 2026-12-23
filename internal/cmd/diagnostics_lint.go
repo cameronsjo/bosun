@@ -169,6 +169,12 @@ func runLint(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("%d lint error(s) found", errors)
 	}
 
+	if scope.renderFailed {
+		// Not an error: the service may need values from an overlay that only
+		// provision receives.
+		_, _ = ui.Yellow.Printf("! No errors found, but %s could not be rendered, so it is not confirmed valid.\n", target)
+		return nil
+	}
 	if target != "" {
 		_, _ = ui.Green.Printf("* %s is valid!\n", target)
 		return nil
@@ -194,6 +200,9 @@ type lintScope struct {
 	target string
 	// serviceNames are the compose services the target's manifest renders.
 	serviceNames []string
+	// renderFailed records that the target could not be rendered, so a clean run
+	// does not prove it valid.
+	renderFailed bool
 }
 
 // newLintScope builds the scope for target. A service manifest is rendered to
@@ -210,7 +219,7 @@ func newLintScope(cfg *config.Config, target string, serviceFiles []string) lint
 		names, err := renderedServiceNames(cfg, file)
 		if err != nil {
 			ui.Warning("Cannot render %s, so findings for all services are reported: %v", filepath.Base(file), err)
-			return lintScope{}
+			return lintScope{renderFailed: true}
 		}
 		scope.serviceNames = append(scope.serviceNames, names...)
 	}

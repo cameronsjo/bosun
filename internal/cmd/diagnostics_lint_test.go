@@ -401,6 +401,45 @@ func TestRunLint_Target(t *testing.T) {
 	}
 }
 
+// TestRunLint_TargetVerdict pins the closing line of a run without errors: a
+// service that cannot be rendered must not be called valid.
+func TestRunLint_TargetVerdict(t *testing.T) {
+	oldRepoPaths := lintRepoPaths
+	lintRepoPaths = false
+	t.Cleanup(func() { lintRepoPaths = oldRepoPaths })
+
+	root := t.TempDir()
+	for path, content := range map[string]string{
+		"bosun.yaml":                      "",
+		"manifest/provisions/webapp.yml":  "compose:\n  services:\n    ${name}: {image: app}\n",
+		"manifest/services/good.yml":      "name: good\nprovisions: [webapp]\n",
+		"manifest/services/no-render.yml": "name: no-render\nprovisions: [missing]\n",
+	} {
+		full := filepath.Join(root, path)
+		require.NoError(t, os.MkdirAll(filepath.Dir(full), 0o755))
+		require.NoError(t, os.WriteFile(full, []byte(content), 0o644))
+	}
+	t.Chdir(root)
+
+	tests := []struct {
+		target  string
+		want    string
+		notWant string
+	}{
+		{target: "good", want: "good is valid!", notWant: "could not be rendered"},
+		{target: "no-render", want: "no-render could not be rendered", notWant: "is valid!"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.target, func(t *testing.T) {
+			output := captureColoredStdout(t, func() {
+				assert.NoError(t, runLint(lintCmd, []string{tt.target}))
+			})
+			assert.Contains(t, output, tt.want)
+			assert.NotContains(t, output, tt.notWant)
+		})
+	}
+}
+
 func TestRunLint_RepoPaths(t *testing.T) {
 	oldRepoPaths := lintRepoPaths
 	t.Cleanup(func() { lintRepoPaths = oldRepoPaths })

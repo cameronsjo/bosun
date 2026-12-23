@@ -456,8 +456,8 @@ Validates:
 `target` names one service or stack manifest, with or without `.yml`. Only that
 manifest is validated, and only the dependency, port and cycle findings that
 involve it are reported. A service covers every container its
-manifest renders; if it cannot be rendered, all findings are reported. An unknown
-name is an error.
+manifest renders; if it cannot be rendered, all findings are reported and the run
+does not call it valid. An unknown name is an error.
 
 The dependency, port and cycle checks read the rendered `<stack>.yml.tmpl` files
 in `output/compose/`, so run `bosun provision` first.
