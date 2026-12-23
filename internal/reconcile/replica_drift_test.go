@@ -3,7 +3,9 @@ package reconcile
 import (
 	"context"
 	"errors"
+	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/moby/moby/api/types/container"
 	"github.com/moby/moby/client"
@@ -161,6 +163,50 @@ func TestReplicaDrift_IgnoresNonReplicas(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			assert.Empty(t, replicaDriftReport(t, tt.project, []container.Summary{selected, tt.other}).Items)
+		})
+	}
+}
+
+// TestVerifyPostDeploy_RecordsBreakerStoppedReplica: both drift refreshes in
+// post-deploy verification (health passed and health failed) keep reporting a
+// sibling the restart breaker stopped.
+func TestVerifyPostDeploy_RecordsBreakerStoppedReplica(t *testing.T) {
+	web := DeclaredService{Name: "web", Image: "nginx:latest"}
+	tests := []struct {
+		name     string
+		declared []DeclaredService
+		wantErr  bool
+	}{
+		{"health passed", []DeclaredService{web}, false},
+		{"health failed", []DeclaredService{web, {Name: "gone", Image: "alpine:latest"}}, true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			mock := dockertest.NewMockDockerAPI()
+			mock.ContainerListFunc = func(_ context.Context, _ client.ContainerListOptions) (client.ContainerListResult, error) {
+				return client.ContainerListResult{Items: []container.Summary{
+					replicaSummary("aaa", "core-web-1", "running", statusHealthy, 1000),
+					replicaSummary("ccc", "core-web-2", "exited", "Exited (1) 2 minutes ago", 2000),
+				}}, nil
+			}
+			r := NewReconciler(&Config{
+				StateFile:           filepath.Join(t.TempDir(), "state.json"),
+				ProjectName:         "core",
+				HealthCheckTimeout:  50 * time.Millisecond,
+				HealthCheckInterval: 10 * time.Millisecond,
+			})
+			r.declaredServices = tt.declared
+			state := &DeployState{RestartTracking: map[string]RestartTrackingEntry{
+				"web": {ContainerID: trippedID, Tripped: true},
+			}}
+
+			err := r.verifyPostDeploy(context.Background(), state, docker.NewClientWithAPI(mock))
+			assert.Equal(t, tt.wantErr, err != nil, "err: %v", err)
+
+			assert.Contains(t, state.DriftItems, DriftItem{
+				Service: "web", Type: DriftUnhealthy,
+				Actual: "state=exited, stopped by restart breaker, container=core-web-2",
+			})
 		})
 	}
 }

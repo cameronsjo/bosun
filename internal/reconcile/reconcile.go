@@ -1274,7 +1274,6 @@ func (r *Reconciler) verifyPostDeploy(ctx context.Context, state *DeployState, c
 		// Also run a drift check to populate state.DriftItems for consistency.
 		actual, collectErr := CollectActualState(ctx, client, r.config.ProjectName)
 		if collectErr == nil {
-			MarkBreakerStopped(actual, state.RestartTracking)
 			report := CompareDrift(r.declaredServices, actual)
 			state.DriftCheckedAt = report.CheckedAt
 			state.DriftItems = report.Items
@@ -1318,7 +1317,6 @@ func (r *Reconciler) verifyPostDeploy(ctx context.Context, state *DeployState, c
 	// Run drift check for state consistency.
 	actual, collectErr := CollectActualState(ctx, client, r.config.ProjectName)
 	if collectErr == nil {
-		MarkBreakerStopped(actual, state.RestartTracking)
 		report := CompareDrift(r.declaredServices, actual)
 		state.DriftCheckedAt = report.CheckedAt
 		state.DriftItems = report.Items
