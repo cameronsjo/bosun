@@ -90,18 +90,22 @@ async function apiFetch<T>(path: string, options: RequestInit = {}): Promise<T> 
 // API client
 export const api = {
   // Get daemon status
-  async getStatus(): Promise<APIStatus> {
-    return apiFetch<APIStatus>('/api/status');
+  async getStatus(signal?: AbortSignal): Promise<APIStatus> {
+    return apiFetch<APIStatus>('/api/status', { signal });
   },
 
   // Get all containers
-  async getContainers(): Promise<ContainersResponse> {
-    return apiFetch<ContainersResponse>('/api/containers');
+  async getContainers(signal?: AbortSignal): Promise<ContainersResponse> {
+    return apiFetch<ContainersResponse>('/api/containers', { signal });
   },
 
   // Get container logs
-  async getContainerLogs(containerId: string, lines: number = 100): Promise<LogsResponse> {
-    return apiFetch<LogsResponse>(`/api/containers/${containerId}/logs?lines=${lines}`);
+  async getContainerLogs(
+    containerId: string,
+    lines: number = 100,
+    signal?: AbortSignal
+  ): Promise<LogsResponse> {
+    return apiFetch<LogsResponse>(`/api/containers/${containerId}/logs?lines=${lines}`, { signal });
   },
 
   // Restart a container
