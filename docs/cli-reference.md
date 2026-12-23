@@ -1350,6 +1350,8 @@ The backup name must be a `backup-*` directory in the backup directory, and its 
 
 A restore stops with an error if a directory below appdata is a symlink that leaves appdata, or any absolute symlink; the appdata directory itself may be a symlink.
 
+The whole archive is read, including its gzip checksum, before anything is written to appdata. A damaged or truncated archive is refused.
+
 **Arguments:**
 
 | Argument | Required | Description |

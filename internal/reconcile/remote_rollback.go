@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/cameronsjo/bosun/internal/deadline"
 	"github.com/cameronsjo/bosun/internal/log"
 )
 
@@ -52,7 +53,7 @@ func (d *DeployOps) RollbackRemoteCompose(ctx context.Context, host, remoteCompo
 	// run the restore on a context that keeps ctx's values but not its
 	// cancellation, bounded by ComposeUpTimeout and the cycle cap plus the
 	// rollback grace (#727, #802).
-	rbCtx, cancel := context.WithCancel(context.WithoutCancel(ctx)) // deliberate break
+	rbCtx, cancel := deadline.CleanupContext(ctx, d.composeUpTimeout())
 	defer cancel()
 
 	// Interim stale-anchor observability (#340): surface the anchor's age before

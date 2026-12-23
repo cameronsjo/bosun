@@ -764,11 +764,26 @@ func extractTarGzFrom(r io.Reader, destDir string) error {
 		}
 	}
 
+	// tar.Reader stops at the end-of-archive blocks, before gzip has checked its
+	// checksum and size trailer.
+	if err := drainArchive(gzr, MaxExtractTotalSize-totalSize); err != nil {
+		return fmt.Errorf("finish archive stream: %w", err)
+	}
 	return nil
 }
 
-// drainArchive is a stub: nothing reads the gzip trailer yet.
-func drainArchive(io.Reader, int64) error { return nil }
+// drainArchive reads r to its end, which makes a gzip reader check its trailer.
+// It fails when more than limit bytes remain.
+func drainArchive(r io.Reader, limit int64) error {
+	n, err := io.Copy(io.Discard, io.LimitReader(r, limit+1))
+	if err != nil {
+		return err
+	}
+	if n > limit {
+		return fmt.Errorf("archive total size exceeds limit (%d bytes)", int64(MaxExtractTotalSize))
+	}
+	return nil
+}
 
 // extractFile extracts a single file from a tar reader into dest with proper
 // resource cleanup.

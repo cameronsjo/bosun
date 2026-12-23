@@ -141,8 +141,10 @@ func TestSourceFilesEqualContext(t *testing.T) {
 		dir, src := writeSourceFixture(t, "source.txt", "same")
 		dst := filepath.Join(dir, "dst.txt")
 		require.NoError(t, os.WriteFile(dst, []byte("same"), 0o644))
+		hashed, err := os.Lstat(src)
+		require.NoError(t, err)
 
-		equal, err := sourceFilesEqualContext(context.Background(), src, dst)
+		equal, err := sourceFilesEqualContext(context.Background(), src, dst, hashed)
 
 		require.NoError(t, err)
 		assert.True(t, equal)
@@ -154,10 +156,13 @@ func TestSourceFilesEqualContext(t *testing.T) {
 		link := filepath.Join(dir, "link")
 		require.NoError(t, os.Symlink(target, link))
 
-		_, err := sourceFilesEqualContext(context.Background(), link, target)
+		hashed, err := os.Lstat(target)
+		require.NoError(t, err)
+
+		_, err = sourceFilesEqualContext(context.Background(), link, target, hashed)
 		require.ErrorIs(t, err, ErrSymlinkSkipped)
 
-		equal, err := sourceFilesEqualContext(context.Background(), target, link)
+		equal, err := sourceFilesEqualContext(context.Background(), target, link, hashed)
 		require.NoError(t, err)
 		assert.True(t, equal)
 	})
@@ -179,7 +184,7 @@ func TestIfChangedSourceSwappedForSymlinkIsSkipped(t *testing.T) {
 		}
 
 		changed, verify, err := copyFileIfChangedDeferredWithOps(context.Background(), src, dst,
-			hashSource, fileHashContext, sourceFilesEqualContext,
+			hashSource, fileHashContext, filesEqualContext,
 			func(context.Context, string, string) error {
 				t.Fatal("a skipped source reached the copy")
 				return nil

@@ -19,6 +19,7 @@ import (
 	"github.com/getsops/sops/v3/config"
 	sopsdotenv "github.com/getsops/sops/v3/stores/dotenv"
 	sopsini "github.com/getsops/sops/v3/stores/ini"
+	"github.com/rs/zerolog"
 	"gopkg.in/yaml.v3"
 )
 
@@ -118,8 +119,16 @@ func inferSOPSFormat(path string) (sopsFileFormat, error) {
 // key file is also configured. A value that holds no identity at all (blank
 // or comments only) falls through to the file sources, as it does in SOPS.
 //
-// Returns nil if a key is found, or an error with setup instructions if not.
+// Returns nil if a key is found, or an error with setup instructions if not. A
+// passphrase-encrypted SOPS_AGE_KEY is accepted with a warning.
 func (s *SOPSOps) CheckAgeKey() error {
+	return s.checkAgeKey(zerolog.WarnLevel)
+}
+
+// checkAgeKey is CheckAgeKey with the level for the passphrase-encrypted
+// notice: a warning at startup, debug for the check before each decrypted file,
+// so the warning is not repeated per file (#928).
+func (s *SOPSOps) checkAgeKey(encryptedLevel zerolog.Level) error {
 	logger := log.Component(log.ComponentSOPS)
 	readIdentityFile := s.identityFileReader
 	if readIdentityFile == nil {
@@ -138,7 +147,7 @@ func (s *SOPSOps) CheckAgeKey() error {
 		if state == InlineAgeKeyEncryptedBinary {
 			format = "age-encryption"
 		}
-		logger.Warn().
+		logger.WithLevel(encryptedLevel).
 			Str("source", "SOPS_AGE_KEY").
 			Str("key_format", format).
 			Msg("SOPS_AGE_KEY holds a passphrase-encrypted Age identity; it cannot be validated without the passphrase, and a headless daemon cannot prompt for it")
@@ -210,8 +219,8 @@ const (
 	// InlineAgeKeyValid means every word parsed as exactly one Age identity.
 	InlineAgeKeyValid
 	// InlineAgeKeyEncryptedArmored means the value is an ASCII-armored,
-	// passphrase-encrypted identity file. It cannot be checked without the
-	// passphrase.
+	// passphrase-encrypted identity file. Only the armor is checked: SOPS reads
+	// the age header, like the passphrase, when it first decrypts.
 	InlineAgeKeyEncryptedArmored
 	// InlineAgeKeyEncryptedBinary means the value is a binary
 	// ("age-encryption.org/v1"), passphrase-encrypted identity file.
@@ -484,7 +493,7 @@ func (s *SOPSOps) Decrypt(ctx context.Context, file string) ([]byte, error) {
 		return nil, err
 	}
 
-	if err := s.CheckAgeKey(); err != nil {
+	if err := s.checkAgeKey(zerolog.DebugLevel); err != nil {
 		return nil, err
 	}
 

@@ -628,9 +628,11 @@ only) is treated as unset, so the file sources below are checked, as SOPS does.
 A passphrase-encrypted identity (a value starting with `age-encryption` or
 `-----BEGIN AGE`) is read the way SOPS reads it before asking for the
 passphrase: armored text through the age armor decoder, at most 16 MiB. A value
-that fails that read, such as malformed armor, fails startup. A well-formed one
-cannot be checked further without its passphrase, so Bosun accepts it and logs
-a warning, because a headless daemon cannot prompt for the passphrase.
+that fails that read, such as malformed armor, fails startup. Bosun checks
+nothing further, as SOPS does not until it first decrypts: a value whose armor
+decodes to something other than an encrypted identity passes startup and fails
+at decryption. An accepted value logs one warning at startup, because a headless
+daemon cannot prompt for the passphrase.
 Neither the value nor the parse error is ever logged or returned.
 
 When Bosun resolves a
@@ -1039,7 +1041,8 @@ After creation, backups are verified:
 3. Bosun reads the archive in one in-process gzip and tar pass, with no `tar`
    subprocess: it must contain at least one entry, and every member must
    decompress and read to EOF under the caller deadline and the total 10 GiB
-   verification bound
+   verification bound, which counts the whole decompressed stream as rollback
+   extraction does
 
 ### Rollback Archive Admission
 
