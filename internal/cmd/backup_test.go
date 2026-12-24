@@ -171,6 +171,7 @@ func TestBackupPrune_RefusesTargetDirAsRoot(t *testing.T) {
 
 	_, err := runPrune(t, "--legacy", "--yes")
 	require.ErrorContains(t, err, "is named like target unraid")
+	require.ErrorContains(t, err, "by hand", "a shared root that really has a target's name needs a way forward")
 	assertLegacyKept(t, root)
 }
 

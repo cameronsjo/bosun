@@ -120,7 +120,8 @@ func checkPruneEnv() error {
 // checkSharedBackupRoot refuses a root named like a target. BACKUP_DIR set to
 // <root>/<target>, as for 'bosun restore', makes that target's live backups look
 // legacy, and a reconcile run with the same setting would even add a newer
-// nested backup that satisfies checkFreshTargetBackup.
+// nested backup that satisfies checkFreshTargetBackup. A shared root that really
+// has a target's name is refused too, since the two cases look alike.
 func checkSharedBackupRoot(backupDir string, targets []reconcile.Target) error {
 	abs, err := filepath.Abs(backupDir)
 	if err != nil {
@@ -128,7 +129,7 @@ func checkSharedBackupRoot(backupDir string, targets []reconcile.Target) error {
 	}
 	for _, target := range targets {
 		if strings.EqualFold(filepath.Base(abs), target.Name) {
-			return fmt.Errorf("backup root %s is named like target %s, so it may hold that target's live backups: set BACKUP_DIR to the shared root", abs, target.Name)
+			return fmt.Errorf("backup root %s is named like target %s, so it may hold that target's live backups: set BACKUP_DIR to the shared root, or if this is the shared root, remove the legacy backups by hand", abs, target.Name)
 		}
 	}
 	return nil

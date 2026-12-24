@@ -1415,6 +1415,8 @@ Named targets back up under `<BACKUP_DIR>/<target>` and never use or prune the b
 
 Run the command with the daemon's environment (`BACKUP_DIR`, `BOSUN_TARGETS`, `bosun.yaml`): it checks only the targets it can see, and prints them. If another bosun still runs without named targets on the same root, its live backups look like legacy ones.
 
+Set `BACKUP_DIR` to the shared root, not to one target's directory. The command refuses a root whose last path element is a target's name; if that really is the shared root (a target named `backups` under `/app/backups`), remove the legacy `backup-YYYYMMDD-HHMMSS` directories by hand.
+
 **Flags:**
 
 | Flag | Default | Description |
