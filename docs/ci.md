@@ -39,7 +39,7 @@ dagger call ci --source .
 For convenience, these Makefile targets wrap Dagger commands:
 
 ```bash
-make all                   # Full CI pipeline (Go + WebUI)
+make dagger-all            # Full CI pipeline (Go + WebUI)
 make ci                    # Go CI pipeline
 make dagger-test           # Run Go tests in container
 make dagger-lint           # Run Go linter in container
