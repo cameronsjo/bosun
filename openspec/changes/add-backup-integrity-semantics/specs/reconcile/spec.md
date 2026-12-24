@@ -4,6 +4,11 @@
 
 The reconciler SHALL create a timestamped tar.gz backup of existing configuration files before deploying new ones, and SHALL fail closed when a required backup cannot be created or verified. Backups SHALL be named `backup-YYYYMMDD-HHMMSS`.
 
+Backup paths SHALL be derived from the discovered deploy targets: each target
+that will be synced generates a corresponding backup path under the appdata
+directory. This ensures backups stay in sync with deploy targets without
+maintaining a separate hardcoded list.
+
 The reconciler SHALL verify backup integrity after creation by deep inspection — the archive SHALL list AND round-trip (extract or file-count parity), not merely be non-empty and listable. A truncated, empty, or corrupted archive SHALL cause the backup to fail. Backup verification SHALL NOT be skipped on any path that produced an archive. Verification SHALL run under the same cancellation context as creation, so a caller deadline or cancellation aborts verification rather than blocking indefinitely.
 
 When the backup spans an active transport (remote tar-over-SSH), the reconciler SHALL propagate the transport error and SHALL NOT suppress the remote command's stderr. A transport-layer failure SHALL fail the backup loudly rather than producing a passing-but-truncated archive.
@@ -20,10 +25,16 @@ Old backups SHALL be pruned to retain only the most recent N backups (configurab
 
 The last backup path SHALL be stored for potential rollback during compose up. An empty last backup path SHALL signal "no backup available" to downstream rollback.
 
+#### Scenario: Backup paths derived from discovered targets
+
+- **WHEN** discovery finds `appdata/traefik/`, `appdata/gatus/config.yaml`, and `compose/`
+- **THEN** the backup includes `<appdata>/traefik/`, `<appdata>/gatus/config.yaml`
+- **AND** includes the deployed compose files under `<appdata>/compose/`, which rollback re-applies
+
 #### Scenario: Local backup created and verified
 
 - **WHEN** a local deployment runs with existing config files
-- **THEN** a timestamped tar.gz is created containing the config paths
+- **THEN** a timestamped tar.gz is created containing the discovered config paths
 - **AND** the archive is verified by deep inspection (lists and round-trips), not merely non-empty
 
 #### Scenario: Remote backup via SSH
@@ -293,33 +304,35 @@ For every valid target, the reconciler SHALL execute stages in this fixed order:
 4. Decrypt secrets (SOPS)
 5. Render templates (Go text/template + Sprig)
 6. Extract declared state from rendered compose
-7. Create configuration backup
-8. Deploy files (local or remote)
-9. Deploy sync invariant check (see Deploy Sync Invariants)
-10. Run `docker compose up`
-11. Configured health gate (if enabled; see Critical Container Health Gate and Health Gate Scope)
-12. Execute post-sync hooks
-13. Post-deploy verification (drift check)
-14. Clean up staging directory
-15. Verify and prune backups to the configured retention count
-16. Record successful deployment in state file
-17. Release lock
+7. Resolve image policies per service
+8. Pull images (`docker compose pull`; only `auto` services when `image_policies` is configured)
+9. Create configuration backup
+10. Deploy files (local or remote)
+11. Deploy sync invariant check (see Deploy Sync Invariants)
+12. Run `docker compose up`
+13. Configured health gate (if enabled; see Critical Container Health Gate and Health Gate Scope)
+14. Execute post-sync hooks
+15. Post-deploy verification (drift check)
+16. Clean up staging directory
+17. Verify and prune backups to the configured retention count
+18. Record successful deployment in state file
+19. Release lock
 
 A fatal failure at any stage SHALL abort the current target's remaining deployment
 stages and release its lock, but while the shared cycle context remains live it
 SHALL NOT prevent a valid sibling target from running. If the shared cycle context
 is canceled or its deadline expires, target iteration SHALL stop as required by
 the canonical `Non-Live Cycle Context Stops Target Iteration` requirement.
-Configuration backup (stage 7) is the sole pre-mutation conditional case: when
+Configuration backup (stage 9) is the sole pre-mutation conditional case: when
 there is genuinely nothing to back up (no existing configuration paths), the empty
 result is recorded and the pipeline proceeds; but when a required backup cannot be
 created or verified — including on timeout — the reconciler SHALL abort before
-mutating target state (stage 8 onward), consistent with the fail-closed
-Configuration Backup requirement. The configured health gate (stage 11) failing
-SHALL trigger rollback before aborting that target. The invariant check (stage 9)
+mutating target state (stage 10 onward), consistent with the fail-closed
+Configuration Backup requirement. The configured health gate (stage 13) failing
+SHALL trigger rollback before aborting that target. The invariant check (stage 11)
 failing SHALL abort that target before compose up runs; no rollback is needed
 because no compose changes have been applied at that point. Post-success backup
-verification or pruning (stage 15) timing out or failing SHALL warn and preserve
+verification or pruning (stage 17) timing out or failing SHALL warn and preserve
 the unprocessed backups without revoking the verified deployment's success. After
 all eligible targets complete, the overall cycle SHALL report failure if any target
 failed, without undoing successful siblings. Failure and success alerts SHALL
@@ -348,7 +361,7 @@ The lock SHALL always be released via defer, even on panic.
 #### Scenario: Pipeline aborts on stage failure
 
 - **WHEN** secret decryption fails
-- **THEN** template rendering, backup, deploy, invariant check, and compose stages are skipped
+- **THEN** template rendering, policy resolution, image pull, backup, deploy, invariant check, and compose stages are skipped
 - **AND** any evidence retained from the preceding attempt is not replaced
 - **AND** a throttled failure alert is sent
 - **AND** the lock is released
@@ -356,13 +369,13 @@ The lock SHALL always be released via defer, even on panic.
 #### Scenario: Required backup failure aborts before deploy
 
 - **WHEN** a required backup (existing config paths present) cannot be created or verified, including on timeout
-- **THEN** stages 8–16 (deploy through state recording) are skipped
+- **THEN** stages 10–18 (deploy through state recording) are skipped
 - **AND** no target file is written and the existing state is left intact
 - **AND** the lock is released
 
 #### Scenario: Invariant check aborts before compose
 
-- **WHEN** stage 9 invariants fail
+- **WHEN** stage 11 invariants fail
 - **THEN** compose up, health gate, hooks, verification, successful cleanup, and backup pruning are skipped
 - **AND** the current rendered staging tree is retained securely
 - **AND** the lock is released
@@ -372,7 +385,7 @@ The lock SHALL always be released via defer, even on panic.
 #### Scenario: Dry run mode
 
 - **WHEN** `DryRun` is true
-- **THEN** backup, deploy, invariant check, compose up, health gate, post-sync hooks, post-deploy verification, and backup retention are skipped
+- **THEN** image pull, backup, deploy, invariant check, compose up, health gate, post-sync hooks, post-deploy verification, and backup retention are skipped
 - **AND** template rendering still executes to validate templates
 - **AND** normal staging cleanup is skipped
 - **AND** Bosun hardens every rendered directory to `0700` and regular file to `0600` before returning
@@ -403,6 +416,19 @@ The lock SHALL always be released via defer, even on panic.
 - **WHEN** deployment verification succeeds but backup verification or pruning times out or fails
 - **THEN** the reconciler warns and preserves every unprocessed backup
 - **AND** the verified deployment is still recorded as successful
+
+#### Scenario: Image pull runs before backup
+
+- **WHEN** a reconciliation triggers with new images to pull
+- **THEN** the image pull stage completes before the backup stage begins
+- **AND** if the pull fails, no backup is created
+- **AND** the rendered staging tree is retained securely
+
+#### Scenario: Image policy resolution runs after declared state extraction
+
+- **WHEN** declared state is extracted from rendered compose files
+- **THEN** image policies are resolved per service before the pull stage
+- **AND** when `image_policies` is configured, only services with `auto` policy are included in the selective pull
 
 ## ADDED Requirements
 
