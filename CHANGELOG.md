@@ -40,6 +40,17 @@ through an independent trusted channel before installing the entries. ssh-keysca
 does not authenticate a host. Deploys without a Bosun trust file still use strict
 OpenSSH default stores; container-only pins must be persisted.
 
+## [0.53.1](https://github.com/cameronsjo/bosun/compare/v0.53.0...v0.53.1) (2026-12-24)
+
+
+### Bug Fixes
+
+* **reconcile:** clear the project name before a rollback's compose up ([fc61708](https://github.com/cameronsjo/bosun/commit/fc6170842d446423c9445525b90b5d53c9b62acd))
+* **reconcile:** clear the recorded project name after a rollback's compose up ([59c71e5](https://github.com/cameronsjo/bosun/commit/59c71e54571aa096c0f89a5f73ed10cdf422a05a))
+* **reconcile:** clear the recorded project name only at compose up ([6003069](https://github.com/cameronsjo/bosun/commit/60030698288d2737bd96f400fff64fb828213403))
+* **restore:** use the daemon's Compose project name ([5d65c00](https://github.com/cameronsjo/bosun/commit/5d65c0032c607c38c7713b3bd985dc418dade186))
+* **restore:** use the daemon's Compose project name ([529a3ed](https://github.com/cameronsjo/bosun/commit/529a3ed809d61aaf2a5fbacc7f6c687c8b329663)), refs [#1033](https://github.com/cameronsjo/bosun/issues/1033)
+
 ## [0.53.0](https://github.com/cameronsjo/bosun/compare/v0.52.2...v0.53.0) (2026-12-24)
 
 
