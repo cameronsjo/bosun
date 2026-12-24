@@ -10,6 +10,8 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/cameronsjo/bosun/internal/reconcile"
 )
 
 const targetTestBackup = "backup-20240101-000000"
@@ -285,6 +287,7 @@ func TestRestoreTarget_NamedProjectNameFromClone(t *testing.T) {
 		name       string
 		repo       string
 		envTargets string
+		state      string // project name in pi's deploy state; "" = no state file
 		want       string
 	}{
 		{name: "clone wins", repo: "targets:\n  - name: pi\n    project_name: homelab\n", want: "homelab"},
@@ -298,6 +301,16 @@ func TestRestoreTarget_NamedProjectNameFromClone(t *testing.T) {
 			envTargets: `[{"name":"pi","project_name":"env"}]`,
 			want:       "env",
 		},
+		{name: "daemon's name stands when the clone drops it", repo: "targets:\n  - name: pi\n", state: "homelab", want: "homelab"},
+		{name: "daemon's name stands when the clone lacks the target", repo: "domain: example.com\n", state: "homelab", want: "homelab"},
+		{name: "clone wins over the daemon's name", repo: "targets:\n  - name: pi\n    project_name: renamed\n", state: "homelab", want: "renamed"},
+		{
+			name:       "BOSUN_TARGETS wins over the daemon's name",
+			repo:       "targets:\n  - name: pi\n",
+			envTargets: `[{"name":"pi","project_name":"env"}]`,
+			state:      "homelab",
+			want:       "env",
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -307,6 +320,12 @@ func TestRestoreTarget_NamedProjectNameFromClone(t *testing.T) {
 			repoDir := os.Getenv("REPO_DIR")
 			require.NoError(t, os.MkdirAll(repoDir, 0755))
 			require.NoError(t, os.WriteFile(filepath.Join(repoDir, "bosun.yaml"), []byte(tt.repo), 0644))
+			if tt.state != "" {
+				stateDir := os.Getenv("BOSUN_STATE_DIR")
+				require.NoError(t, os.MkdirAll(stateDir, 0755))
+				require.NoError(t, reconcile.SaveState(filepath.Join(stateDir, "deploy-state-pi.json"),
+					&reconcile.DeployState{ProjectName: tt.state}))
+			}
 
 			_, err := executeRestoreCLI(t, "--target", "pi", targetTestBackup)
 
