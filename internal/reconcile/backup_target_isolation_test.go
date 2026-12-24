@@ -343,6 +343,26 @@ func TestLegacySharedBackupCount(t *testing.T) {
 	}
 }
 
+func TestLegacySharedBackups(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "backups")
+	names, err := LegacySharedBackups(root)
+	require.NoError(t, err, "a missing root holds no legacy backups")
+	assert.Empty(t, names)
+
+	mkBackupDir(t, root, "backup-20200102-000000", true)
+	mkBackupDir(t, root, "backup-20200101-000000", false)
+	mkBackupDir(t, root, "backup-pi/backup-20200103-000000", true)
+	names, err = LegacySharedBackups(root)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"backup-20200101-000000", "backup-20200102-000000"}, names, "oldest first")
+
+	notADir := filepath.Join(t.TempDir(), "file")
+	require.NoError(t, os.WriteFile(notADir, []byte("x"), 0o644))
+	_, err = LegacySharedBackups(notADir)
+	require.ErrorContains(t, err, "read backup root")
+	assert.Zero(t, legacySharedBackupCount(notADir))
+}
+
 func TestWarnLegacySharedBackups(t *testing.T) {
 	var logs bytes.Buffer
 	logger := zerolog.New(&logs).Level(zerolog.WarnLevel)
@@ -357,4 +377,5 @@ func TestWarnLegacySharedBackups(t *testing.T) {
 	warnLegacySharedBackups(ctx, root)
 	assert.Contains(t, logs.String(), "Legacy shared backups")
 	assert.Contains(t, logs.String(), `"legacy_backups":1`)
+	assert.Contains(t, logs.String(), "bosun backup prune --legacy")
 }

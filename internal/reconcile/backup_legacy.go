@@ -50,3 +50,6 @@ func warnLegacySharedBackups(ctx context.Context, root string) {
 		Int("legacy_backups", count).
 		Msg("Legacy shared backups remain under the backup root and are not used by named targets; remove them once each target has a fresh verified backup")
 }
+
+// LegacySharedBackups is not implemented yet.
+func LegacySharedBackups(string) ([]string, error) { return nil, nil }
