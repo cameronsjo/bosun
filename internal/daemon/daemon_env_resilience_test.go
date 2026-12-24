@@ -167,6 +167,7 @@ func TestConfigFromEnv_WorkDirs(t *testing.T) {
 	t.Run("environment overrides each directory", func(t *testing.T) {
 		t.Setenv("REPO_DIR", "/var/lib/bosun/repo")
 		t.Setenv("STAGING_DIR", "/var/lib/bosun/staging")
+		t.Setenv("BOSUN_BACKUP_DIR", "")
 		t.Setenv("BACKUP_DIR", "/var/lib/bosun/backups")
 		t.Setenv("LOG_DIR", "/var/log/bosun")
 		rcfg := ConfigFromEnv().ReconcileConfig
