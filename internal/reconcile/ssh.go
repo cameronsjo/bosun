@@ -1,7 +1,6 @@
 package reconcile
 
 import (
-	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -14,6 +13,7 @@ import (
 	"os/exec"
 	"path"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -344,15 +344,22 @@ func buildRemoteVerifyScript(stagedDir string, manifest []transferEntry) string 
 func (d *DeployOps) verifyRemoteTransfer(ctx context.Context, host, stagedDir string, manifest []transferEntry) error {
 	cmd := sshExecCommand(ctx, host, shellquote.Join("sh", "-s"))
 	cmd.Stdin = strings.NewReader(buildRemoteVerifyScript(stagedDir, manifest))
-	var stdout, stderr boundedCommandBuffer
+	var stdout, stderr headBuffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {
+		output := joinNonEmpty(stdout.String(), stderr.String())
 		var exitErr *exec.ExitError
 		if errors.As(err, &exitErr) && exitErr.ExitCode() == remoteIntegrityUnavailableExit {
-			return fmt.Errorf("%w: sha256sum is required on %s: %s", ErrRemoteIntegrityUnavailable, host, joinNonEmpty(stdout.String(), stderr.String()))
+			return fmt.Errorf("%w: sha256sum is required on %s: %s", ErrRemoteIntegrityUnavailable, host, output)
 		}
-		return fmt.Errorf("%w: %v: %s", ErrTransferIntegrity, err, joinNonEmpty(stdout.String(), stderr.String()))
+		// A refused host key says nothing about the staged tree, and a retry
+		// only repeats the refusal. Without ErrTransferIntegrity,
+		// retryWithBackoff returns it at once with host-key guidance (#762).
+		if isHostKeyFailure(err, output) {
+			return &sshCommandError{operation: "verify remote transfer", cause: err, stderr: output}
+		}
+		return fmt.Errorf("%w: %v: %s", ErrTransferIntegrity, err, output)
 	}
 	return nil
 }
@@ -390,7 +397,7 @@ func createVerifiedTransferArchive(ctx context.Context, sourceDir string) (archi
 		return "", "", nil, func() {}, fmt.Errorf("close transfer archive: %w", err)
 	}
 	cmd := newLocalArchiveCommand(ctx, sourceDir, archivePath)
-	var stderr boundedCommandBuffer
+	var stderr headBuffer
 	cmd.Stderr = &stderr
 	if err = cmd.Run(); err != nil {
 		cleanup()
@@ -407,7 +414,7 @@ func createVerifiedTransferArchive(ctx context.Context, sourceDir string) (archi
 		_ = os.RemoveAll(scratch)
 	}()
 	extract := exec.CommandContext(ctx, "tar", "-C", scratch, "-xf", archivePath)
-	var extractStderr boundedCommandBuffer
+	var extractStderr headBuffer
 	extract.Stderr = &extractStderr
 	if err = extract.Run(); err != nil {
 		cleanup()
@@ -449,36 +456,6 @@ func joinNonEmpty(parts ...string) string {
 		return string(joined)
 	}
 	return string(joined[:commandDiagnosticMax-1]) + "…"
-}
-
-// boundedCommandBuffer keeps a remote or local tool from making Bosun retain
-// unbounded attacker-controlled diagnostics. Write reports the full input as
-// consumed so os/exec does not interpret truncation as a command I/O failure.
-type boundedCommandBuffer struct {
-	data      []byte
-	truncated bool
-}
-
-func (b *boundedCommandBuffer) Write(p []byte) (int, error) {
-	n := len(p)
-	remaining := commandOutputByteMax - len(b.data)
-	if remaining > 0 {
-		if remaining > len(p) {
-			remaining = len(p)
-		}
-		b.data = append(b.data, p[:remaining]...)
-	}
-	if remaining < len(p) {
-		b.truncated = true
-	}
-	return n, nil
-}
-
-func (b *boundedCommandBuffer) String() string {
-	if b.truncated {
-		return string(b.data) + "…"
-	}
-	return string(b.data)
 }
 
 // newRemoteStageID makes each remote staging namespace unpredictable. It is a
@@ -872,11 +849,11 @@ func (d *DeployOps) CheckSSHConnectivity(ctx context.Context, host string) error
 		"-o", "ConnectTimeout=5",
 		host, "exit", "0",
 	)
-	var stderr bytes.Buffer
-	cmd.Stderr = &stderr
+	stderr := newStderrTail()
+	cmd.Stderr = stderr
 
 	if err := cmd.Run(); err != nil {
-		stderrStr := stderr.String()
+		stderrStr := stderr.raw()
 		return parseSSHError(err, stderrStr, host)
 	}
 	return nil
@@ -885,6 +862,9 @@ func (d *DeployOps) CheckSSHConnectivity(ctx context.Context, host string) error
 // parseSSHError converts SSH errors into actionable error messages.
 func parseSSHError(err error, stderr, host string) error {
 	category := classifySSHError(stderr)
+	if category == "host_key" && !isHostKeyFailure(err, stderr) {
+		category = "unknown"
+	}
 	switch category {
 	case "auth":
 		return fmt.Errorf("SSH authentication failed for %s: permission denied. Check that your SSH key is added to the remote host's authorized_keys", host)
@@ -895,7 +875,7 @@ func parseSSHError(err error, stderr, host string) error {
 		}
 		return fmt.Errorf("SSH connection refused by %s: the SSH service may not be running or the port may be blocked", host)
 	case "host_key":
-		return fmt.Errorf("SSH host key verification failed for %s: %s", host, hostKeyGuidance())
+		return fmt.Errorf("SSH host key verification failed for %s: %s", host, hostKeyGuidanceFor(stderr))
 	case "dns":
 		return fmt.Errorf("cannot resolve hostname %s: check that the hostname is correct and DNS is working", host)
 	case "timeout":
@@ -918,9 +898,54 @@ func resolveKnownHostsFile() (string, bool) {
 	return "", false
 }
 
-// hostKeyGuidanceMarker identifies text produced by hostKeyGuidance so an
+// isHostKeyFailure reports whether ssh itself refused the host's key: its
+// output says so and it exited with OpenSSH's own failure status. The text alone
+// is not enough, because a remote command can print the same words and exit with
+// a status of its own (#762).
+func isHostKeyFailure(err error, output string) bool {
+	var exitErr *exec.ExitError
+	return errors.As(err, &exitErr) &&
+		exitErr.ExitCode() == sshTransportExit &&
+		classifySSHError(output) == "host_key"
+}
+
+// hostKeyGuidanceMarker identifies text produced by hostKeyGuidanceFor so an
 // error is never annotated twice.
 const hostKeyGuidanceMarker = "out of band"
+
+// hostKeyChangedBanner is the warning OpenSSH prints when known_hosts holds a
+// different key of the same type for the host.
+const hostKeyChangedBanner = "remote host identification has changed"
+
+// offendingHostKeyEntry matches the line in which ssh names the known_hosts
+// entry that conflicts, for example
+// "Offending ED25519 key in /etc/ssh/ssh_known_hosts:3".
+var offendingHostKeyEntry = regexp.MustCompile(`Offending \S+ key in (.+?:\d+)`)
+
+// hostKeyGuidanceFor picks the guidance that matches ssh's output: a changed key
+// must never be answered with "add the key".
+func hostKeyGuidanceFor(output string) string {
+	if strings.Contains(strings.ToLower(output), hostKeyChangedBanner) {
+		return hostKeyChangedGuidance(output)
+	}
+	return hostKeyGuidance()
+}
+
+// hostKeyChangedGuidance tells the operator what to do when the host presents a
+// key that differs from the recorded one. OpenSSH accepts a host when any
+// known_hosts entry matches, so adding the new key beside the old one would
+// silently accept the change (#762). The entry ssh names wins over the file
+// bosun pins, because ssh also reads the global /etc/ssh/ssh_known_hosts.
+func hostKeyChangedGuidance(output string) string {
+	file := "the known_hosts file ssh read (~/.ssh/known_hosts or /etc/ssh/ssh_known_hosts, because bosun has none of its own)"
+	if path, ok := resolveKnownHostsFile(); ok {
+		file = path + ", the known_hosts file bosun uses"
+	}
+	if entry := offendingHostKeyEntry.FindStringSubmatch(output); entry != nil {
+		file = entry[1]
+	}
+	return fmt.Sprintf("the host's key changed: it does not match the entry in %s. The host may have been rebuilt, or something may be intercepting the connection, so investigate before you edit that file. Verify the new key's fingerprint %s (run 'ssh-keygen -lf' on the host itself). Only then remove the old entry and record the verified key in its place. Do not leave both: ssh trusts a host when any entry matches. If that file is mounted read-only, edit its source on the host.", file, hostKeyGuidanceMarker)
+}
 
 // hostKeyGuidance tells the operator how to fix a host-key verification
 // failure. It leads with verifying the key, never offers the insecure opt-out,
@@ -937,13 +962,13 @@ func hostKeyGuidance() string {
 	return fmt.Sprintf("no known_hosts file found at %s. Verify the host's key fingerprint %s (run 'ssh-keygen -lf' on the host), then create one containing the key (set BOSUN_SSH_KNOWN_HOSTS to choose the path). %s", candidates, hostKeyGuidanceMarker, changed)
 }
 
-// annotateHostKeyError appends hostKeyGuidance to an error whose text reports a
-// host-key verification failure from ssh. Other errors pass through.
+// annotateHostKeyError appends host-key guidance to an error in which ssh itself
+// refused the host's key (isHostKeyFailure). Other errors pass through.
 func annotateHostKeyError(err error) error {
-	if err == nil || classifySSHError(err.Error()) != "host_key" || strings.Contains(err.Error(), hostKeyGuidanceMarker) {
+	if err == nil || !isHostKeyFailure(err, err.Error()) || strings.Contains(err.Error(), hostKeyGuidanceMarker) {
 		return err
 	}
-	return fmt.Errorf("%w (%s)", err, hostKeyGuidance())
+	return fmt.Errorf("%w (%s)", err, hostKeyGuidanceFor(err.Error()))
 }
 
 // bosunOldSuffix marks the retained previous target tree during a swap
@@ -1114,7 +1139,7 @@ func (d *DeployOps) DeployRemote(ctx context.Context, sourceDir, targetHost, tar
 			Str(log.FieldPath, targetDir).
 			Msg("Preparing to recover any interrupted swap from prior deploy")
 		recoverCmd := sshExecCommand(ctx, targetHost, buildRemoteRecoverCommand(targetDir))
-		var recoverStderr boundedCommandBuffer
+		var recoverStderr headBuffer
 		recoverCmd.Stderr = &recoverStderr
 		if err := recoverCmd.Run(); err != nil {
 			return fmt.Errorf("recover interrupted swap, expected target %s present or a promotable retained copy: %w: %s", targetDir, err, joinNonEmpty(recoverStderr.String()))
@@ -1127,7 +1152,7 @@ func (d *DeployOps) DeployRemote(ctx context.Context, sourceDir, targetHost, tar
 			Str(log.FieldPath, tmpDir).
 			Msg("Preparing to create staging directory on remote")
 		mkdirCmd := sshExecCommand(ctx, targetHost, buildRemoteStageCommand(tmpRoot, tmpDir))
-		var mkdirStderr boundedCommandBuffer
+		var mkdirStderr headBuffer
 		mkdirCmd.Stderr = &mkdirStderr
 		if err := mkdirCmd.Run(); err != nil {
 			return fmt.Errorf("create remote temp dir: %w: %s", err, joinNonEmpty(mkdirStderr.String()))
@@ -1152,7 +1177,7 @@ func (d *DeployOps) DeployRemote(ctx context.Context, sourceDir, targetHost, tar
 		}
 		sshCmd.Stdin = archive
 
-		var sshStderr boundedCommandBuffer
+		var sshStderr headBuffer
 		sshCmd.Stderr = &sshStderr
 
 		if err := sshCmd.Start(); err != nil {
@@ -1194,8 +1219,8 @@ func (d *DeployOps) DeployRemote(ctx context.Context, sourceDir, targetHost, tar
 				Err(verifyErr).
 				Str(log.FieldTarget, targetHost).
 				Str(log.FieldPath, tmpDir).
-				Msg("Staged tree failed integrity verification, discarding before swap")
-			cleanupTmp("integrity_failed")
+				Msg("Staged tree was not verified, discarding before swap")
+			cleanupTmp("verification_failed")
 			return verifyErr
 		}
 		logger.Debug().
@@ -1215,7 +1240,7 @@ func (d *DeployOps) DeployRemote(ctx context.Context, sourceDir, targetHost, tar
 			Bool("under_fuse", underFUSE).
 			Msg("Preparing to swap staged directory into live target (retain-old-until-new pattern)")
 		swapCmd := sshExecCommand(ctx, targetHost, buildRemoteSwapCommand(targetDir, tmpDir, oldDir, underFUSE))
-		var swapStderr boundedCommandBuffer
+		var swapStderr headBuffer
 		swapCmd.Stderr = &swapStderr
 
 		if err := swapCmd.Run(); err != nil {
@@ -1400,7 +1425,7 @@ func (d *DeployOps) DeployRemoteFile(ctx context.Context, sourceFile, targetHost
 			Str(log.FieldPath, stageDir).
 			Msg("Preparing to create private staging directory on remote")
 		mkdirCmd := sshExecCommand(ctx, targetHost, buildRemoteFileStageCommand(stageDir))
-		var mkdirStderr boundedCommandBuffer
+		var mkdirStderr headBuffer
 		mkdirCmd.Stderr = &mkdirStderr
 		if err := mkdirCmd.Run(); err != nil {
 			// Nothing to clean up: this attempt did not create the entry, and
@@ -1421,7 +1446,7 @@ func (d *DeployOps) DeployRemoteFile(ctx context.Context, sourceFile, targetHost
 		}
 		streamCmd := newSSHTransferCommand(ctx, targetHost, buildRemoteFileStreamCommand(stageDir, stagedFile, targetFile, wantSHA, info.Mode(), tolerateModeFailure))
 		streamCmd.Stdin = source
-		var streamStderr boundedCommandBuffer
+		var streamStderr headBuffer
 		streamCmd.Stderr = &streamStderr
 
 		if err := streamCmd.Start(); err != nil {
@@ -1486,14 +1511,14 @@ func (d *DeployOps) EnsureRemoteDir(ctx context.Context, host, dir string) error
 
 	return retryWithBackoff(ctx, DefaultMaxRetries, func() error {
 		cmd := sshExecCommand(ctx, host, shellquote.Join("mkdir", "-p", dir))
-		var stderr bytes.Buffer
-		cmd.Stderr = &stderr
+		stderr := newStderrTail()
+		cmd.Stderr = stderr
 
 		if err := cmd.Run(); err != nil {
 			if ctx.Err() == context.DeadlineExceeded {
 				return fmt.Errorf("ssh timed out after %v", SSHTimeout)
 			}
-			return fmt.Errorf("ssh mkdir failed: %w: %s", err, stderr.String())
+			return fmt.Errorf("ssh mkdir failed: %w: %s", err, stderr.raw())
 		}
 		return nil
 	})

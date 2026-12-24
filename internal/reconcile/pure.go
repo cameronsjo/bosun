@@ -334,7 +334,7 @@ func partialDeployError(summary *ComposeUpSummary, totalFiles int) error {
 // descendant keys are targetDir-relative. Exact target ownership is retained as
 // managedTargetRoot so a prior top-level file can safely transition to a directory.
 // Entries for other targets are dropped. Returns an empty non-nil map when nothing
-// matches, which removeStaleFiles treats as "no prior manifest, prune nothing".
+// matches, which removeStaleFilesUnderRoot treats as "no prior manifest, prune nothing".
 func filterManagedForTarget(manifest []string, targetPath string) map[string]bool {
 	// Manifest entries are slash-normalized (see recordManaged), so normalize the
 	// caller's targetPath the same way and trim any trailing slash before building

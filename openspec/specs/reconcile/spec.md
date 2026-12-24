@@ -1089,7 +1089,7 @@ directory absent), never on a successful reconcile.
 
 ### Requirement: Deploy Sync Invariants
 
-The reconciler SHALL enforce three invariants between deploy sync (stage 8) and `docker compose up` (stage 10) to prevent silent-success failures where rendered templates fail to overwrite the destination paths.
+The reconciler SHALL enforce three invariants between deploy sync and `docker compose up` to prevent silent-success failures where rendered templates fail to overwrite the destination paths.
 
 **Invariant 1 — Declared services present.** When template rendering completes and `ExtractDeclaredState` runs, the reconciler SHALL distinguish two failure modes:
 
@@ -1123,7 +1123,7 @@ Per-file write decisions SHALL be observable: `CopyDirIfChanged` and `CopyFileIf
 
 - **WHEN** `ExtractDeclaredState` returns `ErrNoDeclaredServices`
 - **AND** `BOSUN_ALLOW_EMPTY_DECLARED_STATE` is unset or `false`
-- **THEN** the reconciler fails the pipeline at stage 6
+- **THEN** the reconciler fails the pipeline at declared-state extraction
 - **AND** the error message names the staging compose directory path
 - **AND** compose up does not run
 
@@ -1145,7 +1145,7 @@ Per-file write decisions SHALL be observable: `CopyDirIfChanged` and `CopyFileIf
 
 - **WHEN** deploy sync completes
 - **AND** a destination file or directory recorded in `WrittenFiles` has `mtime < reconcileStartTime`
-- **THEN** the invariant check fails at stage 9
+- **THEN** the invariant check fails
 - **AND** compose up does not run
 - **AND** the error message names the stale destination path
 
@@ -1153,7 +1153,7 @@ Per-file write decisions SHALL be observable: `CopyDirIfChanged` and `CopyFileIf
 
 - **WHEN** deploy sync records a regular file or directory in `WrittenFiles`
 - **AND** the corresponding destination is missing, has the opposite file-or-directory type, or is a symlink
-- **THEN** the invariant check fails at stage 9
+- **THEN** the invariant check fails
 - **AND** compose up does not run
 - **AND** the error message names the affected destination path
 
@@ -1162,7 +1162,7 @@ Per-file write decisions SHALL be observable: `CopyDirIfChanged` and `CopyFileIf
 - **WHEN** a deploy target's source staging directory contains regular files
 - **AND** the target's `WrittenFiles` returned by `CopyDirIfChanged` contains no regular-file writes
 - **AND** every source file already exists at its corresponding destination path and is byte-identical to the source
-- **THEN** the invariant check passes at stage 9 (legitimate no-op — destination already byte-matches)
+- **THEN** the invariant check passes (legitimate no-op — destination already byte-matches)
 - **AND** compose up proceeds normally
 
 #### Scenario: Empty WrittenFiles with a missing destination file blocks compose-up
@@ -1170,7 +1170,7 @@ Per-file write decisions SHALL be observable: `CopyDirIfChanged` and `CopyFileIf
 - **WHEN** a deploy target's source staging directory contains regular files
 - **AND** the target's `WrittenFiles` is empty or contains only newly created directories
 - **AND** at least one source file is absent from the destination
-- **THEN** the invariant check fails at stage 9
+- **THEN** the invariant check fails
 - **AND** compose up does not run
 - **AND** the error message names the first mismatching destination path
 
@@ -1179,7 +1179,7 @@ Per-file write decisions SHALL be observable: `CopyDirIfChanged` and `CopyFileIf
 - **WHEN** a deploy target's source staging directory contains regular files
 - **AND** the target's `WrittenFiles` is empty or contains only newly created directories
 - **AND** a destination file exists at the corresponding path but its content differs from the source (a stale write the content-hash sync failed to replace)
-- **THEN** the invariant check fails at stage 9
+- **THEN** the invariant check fails
 - **AND** compose up does not run
 - **AND** the error message names the first mismatching destination path
 
@@ -1187,7 +1187,7 @@ Per-file write decisions SHALL be observable: `CopyDirIfChanged` and `CopyFileIf
 
 - **WHEN** a deploy target's source staging directory contains only symlinks (no regular files or directories recorded in `WrittenFiles`)
 - **AND** the target's `WrittenFiles` is empty
-- **THEN** the invariant check passes at stage 9 (symlinks are never deployed, so nothing is required at the destination)
+- **THEN** the invariant check passes (symlinks are never deployed, so nothing is required at the destination)
 - **AND** compose up proceeds normally
 
 #### Scenario: Healthy deploy passes invariant check

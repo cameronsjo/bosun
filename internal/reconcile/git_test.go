@@ -1000,3 +1000,57 @@ func TestGitOps_PullErrorPaths(t *testing.T) {
 		assert.False(t, changed)
 	})
 }
+
+// cancelWhenContext cancels itself the first time Done is called after ready
+// reports true.
+type cancelWhenContext struct {
+	context.Context
+	cancel context.CancelFunc
+	ready  func() bool
+}
+
+func (c *cancelWhenContext) Done() <-chan struct{} {
+	if c.ready() {
+		c.cancel()
+	}
+	return c.Context.Done()
+}
+
+// The hard reset cannot be interrupted once it starts, so a context cancelled
+// after the fetch must stop the pull before the reset touches the worktree.
+func TestGitOps_PullCancelledAfterFetchDoesNotReset(t *testing.T) {
+	sourceDir := t.TempDir()
+	_, sourceTree := initializeGitSource(t, sourceDir)
+
+	targetDir := filepath.Join(t.TempDir(), "target")
+	target, err := git.PlainClone(targetDir, false, &git.CloneOptions{URL: sourceDir})
+	require.NoError(t, err)
+	headBefore, err := target.Head()
+	require.NoError(t, err)
+
+	fetched := writeAndCommit(t, sourceTree, sourceDir, "second.txt", "second", "second commit")
+	remoteTip := func() plumbing.Hash {
+		ref, err := target.Reference(plumbing.NewRemoteReferenceName("origin", "master"), true)
+		if err != nil {
+			return plumbing.ZeroHash
+		}
+		return ref.Hash()
+	}
+
+	inner, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	ctx := &cancelWhenContext{
+		Context: inner,
+		cancel:  cancel,
+		ready:   func() bool { return remoteTip() == fetched },
+	}
+
+	_, _, _, err = NewGitOps(sourceDir, "master", targetDir).Pull(ctx)
+	require.ErrorIs(t, err, context.Canceled)
+	require.Equal(t, fetched, remoteTip(), "the fetch must have completed before the cancellation")
+
+	headAfter, err := target.Head()
+	require.NoError(t, err)
+	assert.Equal(t, headBefore.Hash(), headAfter.Hash(), "HEAD must not move")
+	assert.NoFileExists(t, filepath.Join(targetDir, "second.txt"))
+}

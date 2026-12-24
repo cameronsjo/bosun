@@ -12,10 +12,12 @@
     "Dashboard": null,
     "Containers": null,
     "Logs": null,
+    "AuthErrorBanner": "src/components/AuthErrorBanner.tsx",
     "DarkModeToggle": "src/components/DarkModeToggle.tsx",
     "LoadingSpinner": "src/components/LoadingSpinner.tsx",
     "LoadingState": "src/components/LoadingSpinner.tsx",
     "OfflineBanner": "src/components/OfflineBanner.tsx",
-    "ErrorBoundary": "src/components/ErrorBoundary.tsx"
+    "ErrorBoundary": "src/components/ErrorBoundary.tsx",
+    "ErrorNotice": "src/components/ErrorNotice.tsx"
   }
 }

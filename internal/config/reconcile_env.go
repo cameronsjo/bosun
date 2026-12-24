@@ -228,6 +228,7 @@ func applyReconcileTimingsFromEnv(cfg *reconcile.Config) {
 	}{
 		{"BOSUN_COMPOSE_UP_TIMEOUT", &cfg.ComposeUpTimeout, durationPositive},
 		{"BOSUN_BACKUP_TIMEOUT", &cfg.BackupTimeout, durationPositive},
+		{"BOSUN_DECRYPT_TIMEOUT", &cfg.DecryptTimeout, durationPositive},
 		{"BOSUN_RENDER_TIMEOUT", &cfg.RenderTimeout, durationPositive},
 		{"BOSUN_POST_SYNC_HOOK_TIMEOUT", &cfg.PostSyncHookTimeout, durationPositive},
 		{"BOSUN_HEALTH_CHECK_TIMEOUT", &cfg.HealthCheckTimeout, durationNonNegative},

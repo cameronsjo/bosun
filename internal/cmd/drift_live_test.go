@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/moby/moby/api/types/container"
 	"github.com/moby/moby/client"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -221,4 +222,26 @@ func TestRunMultiTargetDrift_LiveWithoutEligibleTargetNeverConnects(t *testing.T
 		require.ErrorIs(t, runErr, errDriftStateUnavailable)
 		assert.Zero(t, *exitCalls, "no Docker connection was attempted")
 	})
+}
+
+// TestLiveDriftSession_ReportsBreakerStoppedReplica: `bosun drift --live` keeps
+// reporting a sibling the restart breaker stopped.
+func TestLiveDriftSession_ReportsBreakerStoppedReplica(t *testing.T) {
+	h := newLiveSessionHarness()
+	h.mock.ContainerListFunc = func(context.Context, client.ContainerListOptions) (client.ContainerListResult, error) {
+		return client.ContainerListResult{Items: []container.Summary{
+			dockertest.MakeTestContainer("aaaaaaaaaaaa", "proj-web-1", "nginx", "running", "proj", "web"),
+			dockertest.MakeTestContainer("bbbbbbbbbbbb", "proj-web-2", "nginx", "exited", "proj", "web"),
+		}}, nil
+	}
+	state := liveDriftState()
+	state.RestartTracking = map[string]reconcile.RestartTrackingEntry{
+		"web": {ContainerID: "bbbbbbbbbbbb", Tripped: true},
+	}
+
+	state, err := h.session.collect(state, filepath.Join(t.TempDir(), "state.json"), "proj")
+	require.NoError(t, err)
+	require.Len(t, state.DriftItems, 1)
+	assert.Equal(t, reconcile.DriftUnhealthy, state.DriftItems[0].Type)
+	assert.Equal(t, "state=exited, stopped by restart breaker, container=proj-web-2", state.DriftItems[0].Actual)
 }

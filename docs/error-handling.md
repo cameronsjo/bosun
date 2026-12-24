@@ -125,7 +125,7 @@ Errors related to Docker, SSH, and Git connectivity.
 |---------------|----------|---------------------|
 | Docker socket | `docker/client.go` | `create docker client: ...` |
 | SSH auth failed | `reconcile/deploy.go` | Check SSH key in authorized_keys |
-| SSH host key | `reconcile/deploy.go` | Run `ssh-keyscan` command |
+| SSH host key | `reconcile/deploy.go` | Verify the fingerprint out of band, then add the key to the known_hosts file the error names. A changed key gets its own message: investigate, then replace the old entry |
 | SSH connection refused | `reconcile/deploy.go` | Check SSH service/port |
 | SSH no route to host | `reconcile/deploy.go` | Check network connectivity |
 | Git clone timeout | `reconcile/git.go` | `clone repository timed out after 5m0s` |
@@ -137,8 +137,8 @@ Errors related to Docker, SSH, and Git connectivity.
 switch {
 case strings.Contains(stderrLower, "permission denied"):
     return fmt.Errorf("SSH authentication failed for %s: permission denied. Check that your SSH key is added to the remote host's authorized_keys", host)
-case strings.Contains(stderrLower, "host key verification failed"):
-    return fmt.Errorf("SSH host key verification failed for %s: %s", host, hostKeyGuidance()) // names the pinned known_hosts file
+case strings.Contains(stderrLower, "host key verification failed"): // and ssh itself exited 255
+    return fmt.Errorf("SSH host key verification failed for %s: %s", host, hostKeyGuidanceFor(stderr)) // names the pinned known_hosts file; a changed key gets its own message
 // ... more cases
 }
 ```
@@ -294,6 +294,7 @@ func retryWithBackoff(ctx context.Context, maxRetries int, operation func() erro
 | File sync transfers | 5m | `FileSyncTimeout` |
 | Docker compose up (per compose file; remote compose up and remote rollback per call) | 10m (configurable via `BOSUN_COMPOSE_UP_TIMEOUT`) | `DefaultComposeUpTimeout` |
 | Backup creation/verification and post-success retention verification/cleanup (separate deadlines) | 5m each (configurable via `BOSUN_BACKUP_TIMEOUT`) | `DefaultBackupTimeout` |
+| Secret decryption (fails the reconcile) | 5m (configurable via `BOSUN_DECRYPT_TIMEOUT`) | `DefaultDecryptTimeout` |
 | Template rendering (fails the reconcile) | 5m (configurable via `BOSUN_RENDER_TIMEOUT`) | `DefaultRenderTimeout` |
 | Post-sync hook pass, delays included (a cut-off pass fails the reconcile) | 5m (configurable via `BOSUN_POST_SYNC_HOOK_TIMEOUT`) | `DefaultPostSyncHookTimeout` |
 | Post-deploy health check | 60s (configurable via `BOSUN_HEALTH_CHECK_TIMEOUT`) | `HealthCheckTimeout` |
@@ -301,7 +302,7 @@ func retryWithBackoff(ctx context.Context, maxRetries int, operation func() erro
 | Restart breaker window | 10m (configurable via `BOSUN_RESTART_WINDOW`) | `RestartWindow` |
 | Git clone | 5m | `GitCloneTimeout` |
 | Git fetch | 2m | `GitFetchTimeout` |
-| Git local ops | 30s | `GitLocalTimeout` |
+| Git local ops, hard reset included | None (go-git's reset takes no context) | — |
 
 ## Error Recovery
 
@@ -324,7 +325,7 @@ func retryWithBackoff(ctx context.Context, maxRetries int, operation func() erro
 
 **Recovery**:
 1. Test SSH manually: `ssh user@host`
-2. Verify the host's key fingerprint out of band (`ssh-keygen -lf` on the host), then add the key to the first of `BOSUN_SSH_KNOWN_HOSTS` or `/config/known_hosts` that exists: `ssh-keyscan hostname >> <known_hosts path>`. If the file is mounted read-only, edit its source on the host. If an entry for the host already exists, the key changed: investigate before replacing it
+2. Verify the host's key fingerprint out of band (`ssh-keygen -lf` on the host), then add the key to the first of `BOSUN_SSH_KNOWN_HOSTS` or `/config/known_hosts` that exists: `ssh-keyscan hostname >> <known_hosts path>`. If the file is mounted read-only, edit its source on the host. If an entry for the host already exists, or the error says the key changed, investigate first; after verifying the new fingerprint, remove the old entry instead of adding the new key beside it, because ssh trusts a host when any entry matches
 3. Check SSH key: `ssh-add -l`
 4. Verify `BOSUN_SSH_KEY` or an existing conventional key candidate is a
    regular, non-empty, parseable private key file

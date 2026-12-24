@@ -18,8 +18,7 @@
   (secret-bearing cleanup stays uninterruptible); spec states the
   cooperative render boundary with a test that pins it; delay-budget warning
   at daemon config validation and before each hook pass; upgrade note in docs.
-- [ ] 8. Follow-up: decryption deadline. Needs a context-aware replacement for
-  go-sops `decrypt.File` (see proposal).
+- [x] 8. Follow-up: decryption deadline. Done in `bound-secret-decryption`.
 
 ## Merge hold
 

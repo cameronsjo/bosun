@@ -3,6 +3,9 @@ package cmd
 import (
 	"bytes"
 	"encoding/json"
+	"net"
+	"net/http"
+	"os"
 	"path/filepath"
 	"testing"
 
@@ -108,7 +111,7 @@ func TestDaemonStatusOutput_UsesStatusForDiagnostics(t *testing.T) {
 	})
 
 	t.Run("JSON", func(t *testing.T) {
-		output := captureStdout(t, func() { printStatusJSON(status, health) })
+		output := captureStdout(t, func() { printStatusJSON(status, health, nil) })
 		var decoded statusJSONOutput
 		require.NoError(t, json.Unmarshal([]byte(output), &decoded))
 		require.NotNil(t, decoded.LastError)
@@ -124,7 +127,7 @@ func TestDaemonStatusOutput_DefaultJSONShapeOmitsTargets(t *testing.T) {
 	status := &daemon.StatusResponse{State: "idle", Uptime: "1s"}
 	health := &daemon.HealthResponse{Status: "healthy", Ready: true}
 
-	output := captureStdout(t, func() { printStatusJSON(status, health) })
+	output := captureStdout(t, func() { printStatusJSON(status, health, nil) })
 	var fields map[string]json.RawMessage
 	require.NoError(t, json.Unmarshal([]byte(output), &fields))
 	assert.Len(t, fields, 6)
@@ -134,6 +137,77 @@ func TestDaemonStatusOutput_DefaultJSONShapeOmitsTargets(t *testing.T) {
 	assert.Equal(t, "null", string(fields["last_reconcile"]))
 	assert.Equal(t, "null", string(fields["last_error"]))
 	assert.NotContains(t, output, "targets")
+}
+
+// TestPrintStatusHuman_HealthColor pins the color and icon of each health
+// state. Unhealthy used to share healthy's green checkmark.
+func TestPrintStatusHuman_HealthColor(t *testing.T) {
+	const red, green, yellow = "\x1b[31m", "\x1b[32m", "\x1b[33m"
+	tests := []struct {
+		health string
+		want   string
+	}{
+		{daemon.StatusHealthy, green + "  ✓ Health: healthy"},
+		{daemon.StatusDegraded, yellow + "  ⚠ Health: degraded"},
+		{daemon.StatusUnhealthy, red + "  ✗ Health: unhealthy"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.health, func(t *testing.T) {
+			var colorOutput bytes.Buffer
+			oldOutput, oldNoColor := color.Output, color.NoColor
+			color.Output, color.NoColor = &colorOutput, false
+			t.Cleanup(func() { color.Output, color.NoColor = oldOutput, oldNoColor })
+
+			captureStdout(t, func() {
+				printStatusHuman(&daemon.StatusResponse{State: "idle"}, &daemon.HealthResponse{Status: tt.health})
+			})
+			assert.Contains(t, colorOutput.String(), tt.want)
+		})
+	}
+}
+
+// TestDaemonStatus_HealthFailure runs the command against a daemon whose
+// /health request fails. With --json, stdout must stay one JSON document.
+func TestDaemonStatus_HealthFailure(t *testing.T) {
+	// A short directory name keeps the socket path under the OS limit.
+	dir, err := os.MkdirTemp("", "bosun")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	socket := filepath.Join(dir, "d.sock")
+	listener, err := net.Listen("unix", socket)
+	require.NoError(t, err)
+	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/status" {
+			http.Error(w, "health is broken", http.StatusInternalServerError)
+			return
+		}
+		_, _ = w.Write([]byte(`{"state":"idle","uptime":"1s"}`))
+	})}
+	go func() { _ = srv.Serve(listener) }()
+	t.Cleanup(func() { _ = srv.Close() })
+
+	oldSocket, oldTimeout, oldJSON := statusSocket, statusTimeout, statusJSON
+	t.Cleanup(func() { statusSocket, statusTimeout, statusJSON = oldSocket, oldTimeout, oldJSON })
+	statusSocket, statusTimeout = socket, 10
+
+	t.Run("json", func(t *testing.T) {
+		statusJSON = true
+		output := captureAllOutput(t, func() { runDaemonStatus(nil, nil) })
+
+		var decoded statusJSONOutput
+		require.NoError(t, json.Unmarshal([]byte(output), &decoded), "output was:\n%s", output)
+		assert.Equal(t, "idle", decoded.State)
+		assert.Nil(t, decoded.Health)
+		require.NotNil(t, decoded.HealthError)
+		assert.NotEmpty(t, *decoded.HealthError)
+	})
+
+	t.Run("human", func(t *testing.T) {
+		statusJSON = false
+		output := captureAllOutput(t, func() { runDaemonStatus(nil, nil) })
+		assert.Contains(t, output, "Could not get health info")
+		assert.Contains(t, output, "State: idle")
+	})
 }
 
 func TestPrintDeploymentTargetStatus(t *testing.T) {
@@ -210,7 +284,7 @@ func TestRunStatus_AllRemoteUsesCachedTargetState(t *testing.T) {
 	require.NoError(t, reconcile.SaveState(cfg.ReconcileConfig.ConfigForTarget(targets[0]).StateFile, &reconcile.DeployState{LastDeployedCommit: "alpha-commit"}))
 	require.NoError(t, reconcile.SaveState(cfg.ReconcileConfig.ConfigForTarget(targets[1]).StateFile, &reconcile.DeployState{LastDeployedCommit: "beta-commit"}))
 
-	output := captureColoredStdout(t, func() { runStatus(nil, nil) })
+	output := captureColoredStdout(t, func() { assert.NoError(t, runStatus(nil, nil)) })
 	assert.Contains(t, output, "--- Deployment Targets ---")
 	assert.Contains(t, output, "alpha: commit alpha-commit")
 	assert.Contains(t, output, "beta: commit beta-commit")
@@ -223,10 +297,11 @@ func TestRunStatus_InvalidTargetLayoutReturnsBeforeDocker(t *testing.T) {
 	t.Setenv("BOSUN_TARGETS", `[{"name":"alpha","project_name":"one"},{"name":"alpha","project_name":"two"}]`)
 	t.Setenv("DOCKER_HOST", "unix://"+filepath.Join(t.TempDir(), "docker.sock"))
 
-	output := captureColoredStdout(t, func() { runStatus(nil, nil) })
-	assert.Contains(t, output, "Failed to resolve deployment targets")
-	assert.Contains(t, output, "duplicate names")
-	assert.NotContains(t, output, "Docker not available")
+	var err error
+	output := captureColoredStdout(t, func() { err = runStatus(nil, nil) })
+	require.ErrorContains(t, err, "resolve deployment targets")
+	assert.ErrorContains(t, err, "duplicate names")
+	assert.NotContains(t, output, "Crew Status")
 }
 
 func TestRunStatus_MixedTargetsReportsDockerUnavailable(t *testing.T) {
@@ -234,11 +309,12 @@ func TestRunStatus_MixedTargetsReportsDockerUnavailable(t *testing.T) {
 	t.Setenv("BOSUN_TARGETS", `[{"name":"local","project_name":"local"},{"name":"remote","target_host":"operator@remote","project_name":"remote","remote_appdata_path":"/srv/remote"}]`)
 	t.Setenv("DOCKER_HOST", "unix://"+filepath.Join(t.TempDir(), "missing-docker.sock"))
 
-	output := captureColoredStdout(t, func() { runStatus(nil, nil) })
+	var err error
+	output := captureColoredStdout(t, func() { err = runStatus(nil, nil) })
 	assert.Contains(t, output, "--- Deployment Targets ---")
 	assert.Contains(t, output, "local:")
 	assert.Contains(t, output, "remote:")
-	assert.Contains(t, output, "Docker not available")
+	assert.ErrorContains(t, err, "docker not available")
 }
 
 func captureColoredStdout(t *testing.T, fn func()) string {

@@ -153,6 +153,14 @@ Long-running GitOps daemon with webhook reception, polling, and health checks.
 - **Features**: deploy state tracking, circuit breaker (3 failures), drift detection, alert throttling
 - **`ConfigFromEnv()`** — builds daemon config from environment variables
 
+`Daemon` is split by responsibility (listeners, metrics and other helpers have their own files):
+
+- **`daemon.go`** — `Config`, `Daemon` struct, `New()`, trigger coalescing, reconcile cycle
+- **`config_env.go`** — `ConfigFromEnv()`, `ValidateConfig()`, env value parsers
+- **`lifecycle.go`** — `Run()`, shutdown, reconcile goroutine reservations, state dir probe, startup posture warnings
+- **`drift_loop.go`** — poll and drift loops, self-heal, restart breaker, drift alerts, daemon config hot-reload
+- **`health.go`** — readiness, `HealthStatus()`, public health response, `WidgetData()`
+
 ### internal/docker
 
 Docker client wrapper. Uses the moby split modules `github.com/moby/moby/client` + `github.com/moby/moby/api` (ported from the end-of-line `github.com/docker/docker` SDK in 2026-07; field report at `~/Documents/The Compendium/Field Reports/bosun/docker-sdk-end-of-line-and-moby-split.md`).
@@ -417,6 +425,7 @@ do not gain legacy aliases.
 | `BOSUN_DEPLOY_SYNC_EXCLUDE` | daemon, reconcile | JSON array of glob patterns for deploy sync target blocklist (overrides config file, including `targets:` entries in it; a `BOSUN_TARGETS` list overrides it for that target) |
 | `BOSUN_COMPOSE_UP_TIMEOUT` | daemon, reconcile | Timeout for `docker compose up`, applied to each compose file separately during isolated compose up (default: `10m`; accepts Go durations or plain seconds). Also bounds remote compose up over SSH, its failure classification, and remote rollback |
 | `BOSUN_BACKUP_TIMEOUT` | daemon, reconcile | Timeout applied independently to pre-deploy backup creation + verification and post-success retention verification + cleanup (default: `5m`; accepts Go durations or plain seconds). A pre-deploy timeout may fall back to an older verified rollback anchor; a retention timeout warns, preserves remaining backups, and does not revoke deploy success |
+| `BOSUN_DECRYPT_TIMEOUT` | daemon, reconcile | Timeout for decrypting all secrets files (default: `5m`; accepts Go durations or plain seconds). Decryption that runs past it fails the reconcile and counts toward the circuit breaker. `gpg` is killed and KMS/Vault requests are aborted; work that cannot be cancelled (hung mount, age key command or plugin, passphrase prompt, HuaweiCloud KMS) is abandoned after 2 more seconds |
 | `BOSUN_RENDER_TIMEOUT` | daemon, reconcile | Timeout for template rendering (staging reset, file copy, template execution; default: `5m`; accepts Go durations or plain seconds). A render that runs past it fails the reconcile and counts toward the circuit breaker |
 | `BOSUN_POST_SYNC_HOOK_TIMEOUT` | daemon, reconcile | Timeout for one post-sync hook pass, settle and per-hook delays included (default: `5m`; accepts Go durations or plain seconds). A pass cut off by it fails the reconcile (success not recorded, hooks retried next cycle); ordinary hook errors stay non-fatal. Bosun stops waiting at the deadline, but Docker has no exec-kill API, so an `exec` hook's process in its container is not killed. Upgrade note: hook passes had no limit before; startup warns when settle plus per-hook delays reach this value, and configs that need longer passes must raise it |
 | `BOSUN_HEALTH_CHECK_TIMEOUT` | daemon, reconcile | Post-deploy health verification timeout (default: `60s`; set to `0` to disable) |

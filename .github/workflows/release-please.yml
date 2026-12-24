@@ -138,7 +138,9 @@ jobs:
       - name: Run GoReleaser via Dagger
         uses: dagger/dagger-for-github@v8.4.1
         with:
-          version: "latest"
+          # Dagger 1.0.0 rejects the env:NAME secret form used below. Move the pin
+          # and that form together.
+          version: "0.21.12"
           call: release --source . --github-token env:GITHUB_TOKEN
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

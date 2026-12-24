@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -19,6 +20,16 @@ import (
 // includes itself into an error instead of a stack overflow, which Go cannot
 // recover from.
 const MaxIncludeDepth = 64
+
+// maxIncludeStackFrames is the deepest call stack, in frames, from which
+// {{ include }} starts another execution. text/template limits {{ template }}
+// recursion per execution, and every include starts a new one on the same
+// goroutine stack, so without this bound the levels of up to MaxIncludeDepth
+// executions add up and overflow it. It does not limit what one execution uses.
+// MaxIncludeDepth plain includes use about a thousand frames. Every include
+// walks the stack up to this limit, so a larger value also makes a runaway
+// template slower to fail.
+const maxIncludeStackFrames = 20_000
 
 // TemplateEngine handles Go template rendering for Helm-aligned charts.
 type TemplateEngine struct {
@@ -83,13 +94,21 @@ func (e *TemplateEngine) funcMap() template.FuncMap {
 }
 
 // includeFunc implements the {{ include "name" . }} function. Nesting deeper
-// than MaxIncludeDepth returns ErrIncludeDepthExceeded.
+// than MaxIncludeDepth, or a call from a stack deeper than
+// maxIncludeStackFrames, returns ErrIncludeDepthExceeded.
 func (e *TemplateEngine) includeFunc(name string, data any) (string, error) {
 	if depth := e.includeDepth.Add(1); depth > MaxIncludeDepth {
 		e.includeDepth.Add(-1)
 		return "", fmt.Errorf("include %s: %w (limit %d)", name, ErrIncludeDepthExceeded, MaxIncludeDepth)
 	}
 	defer e.includeDepth.Add(-1)
+
+	// Callers fills the slot only when the stack is deeper than the skip count.
+	var pc [1]uintptr
+	if runtime.Callers(maxIncludeStackFrames, pc[:]) > 0 {
+		return "", fmt.Errorf("include %s: %w (call stack over %d frames; check for runaway {{ template }} recursion)",
+			name, ErrIncludeDepthExceeded, maxIncludeStackFrames)
+	}
 
 	// First check helpers
 	if e.helpers != nil {

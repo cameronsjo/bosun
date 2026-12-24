@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 
 	"github.com/cameronsjo/bosun/internal/config"
@@ -325,116 +326,6 @@ func TestEnsureStateDirForCLI(t *testing.T) {
 	})
 }
 
-func TestPrepareStateFileForCLIRun(t *testing.T) {
-	t.Run("real run prepares and returns configured state file", func(t *testing.T) {
-		stateFile := filepath.Join(t.TempDir(), "nested", reconcile.DefaultStateFile)
-
-		got, cleanup, err := prepareStateFileForCLIRun(stateFile, false)
-		require.NoError(t, err)
-		cleanup()
-
-		assert.Equal(t, stateFile, got)
-		assert.DirExists(t, filepath.Dir(stateFile))
-	})
-
-	t.Run("real run propagates state directory preparation failure", func(t *testing.T) {
-		parentFile := filepath.Join(t.TempDir(), "not-a-directory")
-		require.NoError(t, os.WriteFile(parentFile, []byte("occupied"), 0o600))
-
-		got, cleanup, err := prepareStateFileForCLIRun(filepath.Join(parentFile, "state.json"), false)
-		cleanup()
-
-		require.Error(t, err)
-		assert.Empty(t, got)
-		assert.Contains(t, err.Error(), "create state directory")
-	})
-
-	t.Run("dry run copies state without touching configured directory", func(t *testing.T) {
-		base := t.TempDir()
-		configured := filepath.Join(base, "production", reconcile.DefaultStateFile)
-		require.NoError(t, os.MkdirAll(filepath.Dir(configured), 0o755))
-		require.NoError(t, reconcile.SaveState(configured, &reconcile.DeployState{LastDeployedCommit: "live-commit"}))
-
-		scratch, cleanup, err := prepareStateFileForCLIRun(configured, true)
-		require.NoError(t, err)
-		scratchDir := filepath.Dir(scratch)
-		t.Cleanup(cleanup)
-
-		assert.NotEqual(t, configured, scratch)
-		assert.Equal(t, "live-commit", reconcile.LoadState(scratch).LastDeployedCommit)
-		require.NoError(t, reconcile.SaveState(scratch, &reconcile.DeployState{LastDeployedCommit: "preview-commit"}))
-		assert.Equal(t, "live-commit", reconcile.LoadState(configured).LastDeployedCommit)
-
-		cleanup()
-		assert.NoDirExists(t, scratchDir)
-	})
-
-	t.Run("dry run leaves a missing configured directory absent", func(t *testing.T) {
-		configured := filepath.Join(t.TempDir(), "production", "nested", reconcile.DefaultStateFile)
-
-		scratch, cleanup, err := prepareStateFileForCLIRun(configured, true)
-		require.NoError(t, err)
-		t.Cleanup(cleanup)
-
-		assert.NotEqual(t, configured, scratch)
-		assert.NoDirExists(t, filepath.Dir(configured))
-	})
-
-	t.Run("dry run reports temporary directory creation failure", func(t *testing.T) {
-		notDir := filepath.Join(t.TempDir(), "not-a-directory")
-		require.NoError(t, os.WriteFile(notDir, []byte("occupied"), 0o600))
-		t.Setenv("TMPDIR", notDir)
-
-		scratch, cleanup, err := prepareStateFileForCLIRun("", true)
-		cleanup()
-
-		require.Error(t, err)
-		assert.Empty(t, scratch)
-		assert.Contains(t, err.Error(), "create temporary dry-run state directory")
-	})
-
-	t.Run("dry run reports state copy failure and cleans scratch", func(t *testing.T) {
-		configured := filepath.Join(t.TempDir(), reconcile.DefaultStateFile)
-		require.NoError(t, reconcile.SaveState(configured, &reconcile.DeployState{LastDeployedCommit: "live-commit"}))
-		var attemptedStateFile string
-		failingSave := func(stateFile string, _ *reconcile.DeployState) error {
-			attemptedStateFile = stateFile
-			return assert.AnError
-		}
-
-		scratch, cleanup, err := prepareStateFileForCLIRunWithSave(configured, true, failingSave)
-		cleanup()
-
-		require.ErrorIs(t, err, assert.AnError)
-		assert.Empty(t, scratch)
-		assert.Contains(t, err.Error(), "copy deploy state for dry run")
-		assert.NoDirExists(t, filepath.Dir(attemptedStateFile))
-	})
-
-	t.Run("dry run fails open from state it cannot inspect", func(t *testing.T) {
-		if runtime.GOOS == "windows" {
-			t.Skip("chmod semantics differ on Windows")
-		}
-
-		lockedDir := filepath.Join(t.TempDir(), "locked")
-		configured := filepath.Join(lockedDir, reconcile.DefaultStateFile)
-		require.NoError(t, os.MkdirAll(lockedDir, 0o755))
-		require.NoError(t, os.WriteFile(configured, []byte("{}"), 0o600))
-		require.NoError(t, os.Chmod(lockedDir, 0o000))
-		t.Cleanup(func() { require.NoError(t, os.Chmod(lockedDir, 0o755)) })
-		if _, err := os.Stat(configured); err == nil {
-			t.Skip("filesystem permissions do not deny state inspection for this user")
-		}
-
-		scratch, cleanup, err := prepareStateFileForCLIRun(configured, true)
-		require.NoError(t, err)
-		t.Cleanup(cleanup)
-
-		assert.NotEqual(t, configured, scratch)
-		assert.NoFileExists(t, scratch, "unreadable production state must degrade to empty scratch state")
-	})
-}
-
 func TestRunReconcile_CreatesConfiguredStateDir(t *testing.T) {
 	old := ui.SetExitFn(func(int) {})
 	t.Cleanup(func() { ui.SetExitFn(old) })
@@ -448,6 +339,27 @@ func TestRunReconcile_CreatesConfiguredStateDir(t *testing.T) {
 	info, err := os.Stat(stateDir)
 	require.NoError(t, err)
 	assert.True(t, info.IsDir())
+}
+
+// TestRunReconcile_StateDirFailureStopsBeforeGit pins that a real run whose
+// state directory cannot be created reports it and never starts the pipeline.
+func TestRunReconcile_StateDirFailureStopsBeforeGit(t *testing.T) {
+	exitCode := 0
+	old := ui.SetExitFn(func(code int) { exitCode = code })
+	t.Cleanup(func() { ui.SetExitFn(old) })
+
+	parentFile := filepath.Join(t.TempDir(), "not-a-directory")
+	require.NoError(t, os.WriteFile(parentFile, []byte("occupied"), 0o600))
+	t.Setenv("REPO_URL", filepath.Join(t.TempDir(), "missing-repo"))
+	t.Setenv("BOSUN_STATE_DIR", parentFile)
+
+	output := captureAllOutput(t, func() { runReconcile(nil, nil) })
+
+	assert.Equal(t, 1, exitCode)
+	assert.Contains(t, output, "Target default failed: create state directory",
+		"the state directory error must be the target's failure, not a later Git error")
+	assert.Equal(t, 1, strings.Count(output, "Target default failed"),
+		"a run that carried on past the state directory would report a second failure")
 }
 
 func TestRunReconcile_PreparesEachTargetStateDir(t *testing.T) {
@@ -483,6 +395,14 @@ func TestRunReconcile_PreparesEachTargetStateDir(t *testing.T) {
 	}
 }
 
+// TestRunReconcile_DryRunDoesNotMutateConfiguredState pins that runReconcile
+// itself neither creates the state directory nor touches the state file on a
+// dry run. It does not pin Reconciler.Run's gate: runReconcile uses the default
+// lock path, and a user who cannot create /var/run/bosun stops at the lock,
+// before any state write. TestRun_DryRun_LeavesDeployStateUntouched
+// (internal/reconcile) pins the gate, and
+// TestRunFullDryRunWithConfig_PreservesConfiguredState covers it from this
+// package with a private lock.
 func TestRunReconcile_DryRunDoesNotMutateConfiguredState(t *testing.T) {
 	old := ui.SetExitFn(func(int) {})
 	t.Cleanup(func() { ui.SetExitFn(old) })

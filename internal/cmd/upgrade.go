@@ -76,12 +76,13 @@ type traefikCheck struct {
 }
 
 // traefikComposeService represents the Traefik service parsed from a compose file.
+// Other service keys, labels included, are ignored: compose allows labels as a
+// map or a list, and nothing here reads them.
 type traefikComposeService struct {
-	Image   string            `yaml:"image"`
-	Command any               `yaml:"command"` // string or []string
-	Volumes []string          `yaml:"volumes"`
-	Labels  map[string]string `yaml:"labels"`
-	Ports   []any             `yaml:"ports"`
+	Image   string   `yaml:"image"`
+	Command any      `yaml:"command"` // string or []string
+	Volumes []string `yaml:"volumes"`
+	Ports   []any    `yaml:"ports"`
 }
 
 // commandList returns the Traefik command flags as a string slice,

@@ -227,7 +227,7 @@ flowchart TD
 | `template render failed` | Template syntax error | Fix template, check error output |
 | `SSH authentication failed` | Invalid SSH key | Add key to remote authorized_keys |
 | `SSH connection refused` | SSH service not running | Start SSH service on remote |
-| `SSH host key verification failed` | Unknown host | Verify the fingerprint out of band (`ssh-keygen -lf` on the host), then add the key to the first of `BOSUN_SSH_KNOWN_HOSTS` or `/config/known_hosts` that exists. If an entry already exists, the key changed: investigate first |
+| `SSH host key verification failed` | Unknown host | Verify the fingerprint out of band (`ssh-keygen -lf` on the host), then add the key to the first of `BOSUN_SSH_KNOWN_HOSTS` or `/config/known_hosts` that exists. If an entry already exists, or the error says the key changed, investigate first, then replace the old entry; never keep the old key beside the new one |
 | `file sync timed out after 5m` | Large files or slow network | Retry, reduce file sizes |
 | `docker compose up failed` | Container startup error | Check container logs, compose file |
 
@@ -470,7 +470,7 @@ flowchart TD
 |-----------|---------|--------|
 | Git clone | 5 minutes | `GitCloneTimeout` |
 | Git fetch | 2 minutes | `GitFetchTimeout` |
-| Git local ops | 30 seconds | `GitLocalTimeout` |
+| Git local ops, hard reset included | None (go-git's reset takes no context) | — |
 | SSH connect | 5 seconds | `SSHConnectTimeout` |
 | SSH operations | 30 seconds | `SSHTimeout` |
 | File sync | 5 minutes | `FileSyncTimeout` |
@@ -479,6 +479,7 @@ flowchart TD
 | Reconcile cycle hard cap (daemon; compose up included) | 30 minutes (configurable via `BOSUN_RECONCILE_MAX_TIMEOUT`) | `DefaultReconcileMaxTimeout` |
 | Rollback grace: extraction and rollbacks end by the cap's deadline plus this (daemon) | 5 minutes (configurable via `BOSUN_RECONCILE_ROLLBACK_GRACE`) | `DefaultReconcileRollbackGrace` |
 | Backup creation/verification and post-success retention verification/cleanup (separate deadlines) | 5 minutes each (configurable via `BOSUN_BACKUP_TIMEOUT`) | `DefaultBackupTimeout` |
+| Secret decryption (fails the reconcile) | 5 minutes (configurable via `BOSUN_DECRYPT_TIMEOUT`) | `DefaultDecryptTimeout` |
 | Template rendering (fails the reconcile) | 5 minutes (configurable via `BOSUN_RENDER_TIMEOUT`) | `DefaultRenderTimeout` |
 | Post-sync hook pass, delays included (a cut-off pass fails the reconcile) | 5 minutes (configurable via `BOSUN_POST_SYNC_HOOK_TIMEOUT`) | `DefaultPostSyncHookTimeout` |
 | Post-deploy health check | 60 seconds (configurable via `BOSUN_HEALTH_CHECK_TIMEOUT`) | `HealthCheckTimeout` |

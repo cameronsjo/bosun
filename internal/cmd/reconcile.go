@@ -121,54 +121,6 @@ func ensureStateDirForCLI(stateFile string) error {
 	return nil
 }
 
-// prepareStateFileForCLIRun returns the state file a one-shot CLI
-// reconciliation should use. Real runs use the configured file after verifying
-// its parent. Dry runs use a temporary copy so skip and breaker decisions still
-// see current state, while simulated attempt/success writes cannot mutate
-// production state. This is a second barrier: Reconciler.Run already persists
-// nothing on a dry run (persistState), so the copy only matters if a future
-// writer bypasses it.
-func prepareStateFileForCLIRun(stateFile string, dryRun bool) (string, func(), error) {
-	return prepareStateFileForCLIRunWithSave(stateFile, dryRun, reconcile.SaveState)
-}
-
-// prepareStateFileForCLIRunWithSave exposes the scratch-state write as an
-// explicit dependency for fault-injection tests without mutable package state.
-func prepareStateFileForCLIRunWithSave(stateFile string, dryRun bool, saveState func(string, *reconcile.DeployState) error) (string, func(), error) {
-	if !dryRun {
-		if err := ensureStateDirForCLI(stateFile); err != nil {
-			return "", func() {}, err
-		}
-		return stateFile, func() {}, nil
-	}
-
-	scratchDir, err := os.MkdirTemp("", "bosun-reconcile-dry-run-state-*")
-	if err != nil {
-		return "", func() {}, fmt.Errorf("create temporary dry-run state directory: %w", err)
-	}
-	cleanup := func() {
-		if err := os.RemoveAll(scratchDir); err != nil {
-			log.Warn().Err(err).Str(log.FieldPath, scratchDir).Msg("Failed to remove temporary dry-run state directory")
-		}
-	}
-	scratchFile := filepath.Join(scratchDir, reconcile.DefaultStateFile)
-
-	if stateFile != "" {
-		if _, statErr := os.Stat(stateFile); statErr == nil {
-			if err := saveState(scratchFile, reconcile.LoadState(stateFile)); err != nil {
-				cleanup()
-				return "", func() {}, fmt.Errorf("copy deploy state for dry run: %w", err)
-			}
-		} else if !os.IsNotExist(statErr) {
-			// Match LoadState's fail-open behavior for an unreadable or malformed
-			// source: the dry run proceeds from empty scratch state.
-			log.Warn().Err(statErr).Str(log.FieldPath, stateFile).Msg("Could not inspect deploy state for dry run, using empty temporary state")
-		}
-	}
-
-	return scratchFile, cleanup, nil
-}
-
 // envBoolOrWarn reads one unprefixed boolean variable. A value that is set but
 // not a boolean is reported: silently taking the default is how "why did a dry
 // run deploy?" ends up with no evidence.
@@ -355,22 +307,22 @@ func runReconcile(cmd *cobra.Command, args []string) {
 	var hadError bool
 	for _, target := range targets {
 		targetCfg := cfg.ConfigForTarget(target)
-		stateFile, cleanupState, err := prepareStateFileForCLIRun(targetCfg.StateFile, targetCfg.DryRun)
-		if err != nil {
-			ui.Error("Target %s failed: %v", target.Name, err)
-			hadError = true
-			continue
+		// A dry run writes no state (Reconciler.persistState), so it must not
+		// create the state directory either.
+		if !targetCfg.DryRun {
+			if err := ensureStateDirForCLI(targetCfg.StateFile); err != nil {
+				ui.Error("Target %s failed: %v", target.Name, err)
+				hadError = true
+				continue
+			}
 		}
-		targetCfg.StateFile = stateFile
 		r := reconcile.NewReconciler(targetCfg, opts...)
 
 		if !target.IsDefault() {
 			ui.Info("Reconciling target: %s", target.Name)
 		}
 
-		err = r.Run(ctx)
-		cleanupState()
-		if err != nil {
+		if err := r.Run(ctx); err != nil {
 			ui.Error("Target %s failed: %v", target.Name, err)
 			hadError = true
 			continue

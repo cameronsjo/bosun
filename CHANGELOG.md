@@ -40,6 +40,112 @@ through an independent trusted channel before installing the entries. ssh-keysca
 does not authenticate a host. Deploys without a Bosun trust file still use strict
 OpenSSH default stores; container-only pins must be persisted.
 
+## [0.52.0](https://github.com/cameronsjo/bosun/compare/v0.51.3...v0.52.0) (2026-12-24)
+
+
+### Features
+
+* **backup:** add bosun backup prune --legacy ([b52e711](https://github.com/cameronsjo/bosun/commit/b52e711e9473515d833911acc1e2b03afd5c864c))
+
+## [0.51.3](https://github.com/cameronsjo/bosun/compare/v0.51.2...v0.51.3) (2026-12-24)
+
+
+### Bug Fixes
+
+* **reconcile:** give a changed host key its own guidance and gate it on ssh exit 255 ([14d1e7a](https://github.com/cameronsjo/bosun/commit/14d1e7a9e2dab5e8c88e75ee5cf05e072c12e193))
+
+## [0.51.2](https://github.com/cameronsjo/bosun/compare/v0.51.1...v0.51.2) (2026-12-24)
+
+
+### Bug Fixes
+
+* **manifest:** stop template recursion through include from overflowing the stack ([a47c53f](https://github.com/cameronsjo/bosun/commit/a47c53f6eb51dafb4bf7fef38bb9f34280c2da21))
+* **reconcile:** exclude an aliased backup root and fail on unexaminable paths ([1efad3c](https://github.com/cameronsjo/bosun/commit/1efad3cedd9f4a878ee0413d7339692af5f1d008))
+* **restore:** put backed-up files back at their live paths ([e7a29fe](https://github.com/cameronsjo/bosun/commit/e7a29fe568d6f7461386899c943314667f9e5ca8))
+
+## [0.51.1](https://github.com/cameronsjo/bosun/compare/v0.51.0...v0.51.1) (2026-12-24)
+
+
+### Bug Fixes
+
+* **daemon:** refuse API container restarts under dry run ([f4e6ff4](https://github.com/cameronsjo/bosun/commit/f4e6ff42e239515215d5a68b0eb79b0a8558f614))
+
+## [0.51.0](https://github.com/cameronsjo/bosun/compare/v0.50.19...v0.51.0) (2026-12-24)
+
+
+### ⚠ BREAKING CHANGES
+
+* **config:** a root-level project_name in bosun.yaml now applies to the default target on the first reconcile after upgrading, which moves its containers to that Compose project without a git change. Before upgrading, take the old project down (normally docker compose -p compose down, without -v). Otherwise old containers collide on container names or ports, or run twice against the same volumes. If bosun itself was started with bosun yacht up, the first deploy would also remove the bosun container as an orphan. To prevent that, set remove_orphans to false, or keep the stack in its current project by giving a lone default target the project_name compose.
+* **config:** a root-level project_name in bosun.yaml now applies to the default target on the first reconcile after upgrading, which moves its containers to that Compose project without a git change. Before upgrading, take the old project down (normally docker compose -p compose down, without -v). Otherwise old containers collide on container names or ports, or run twice against the same volumes. If bosun itself was started with bosun yacht up, the first deploy would also remove the bosun container as an orphan. To prevent that, set remove_orphans to false, or keep the stack in its current project by giving a lone default target the project_name compose.
+* **config:** a root-level project_name in bosun.yaml now applies to the default target on the first reconcile after upgrading, which moves its containers to that Compose project without a git change. Before upgrading, take the old project down (normally docker compose -p compose down, without -v). Otherwise old containers collide on container names or ports, or run twice against the same volumes. If bosun itself was started with bosun yacht up, the first deploy would also remove the bosun container as an orphan. To prevent that, set remove_orphans to false, or keep the stack in its current project by giving a lone default target the project_name compose.
+* **config:** a root-level project_name in bosun.yaml now applies to the default target on the first reconcile after upgrading, which moves its containers to that Compose project without a git change. Before upgrading, take the old project down (normally docker compose -p compose down, without -v). Otherwise old containers collide on container names or ports, or run twice against the same volumes. If bosun itself was started with bosun yacht up, the first deploy would also remove the bosun container as an orphan. To prevent that, set remove_orphans to false, or keep the stack in its current project by giving a lone default target the project_name compose.
+* **config:** a root-level project_name in bosun.yaml now applies to the default target on the first reconcile after upgrading, which moves its containers to that Compose project without a git change. Before upgrading, take the old project down (normally docker compose -p compose down, without -v). Otherwise old containers collide on container names or ports, or run twice against the same volumes. If bosun itself was started with bosun yacht up, the first deploy would also remove the bosun container as an orphan. To prevent that, set remove_orphans to false, or keep the stack in its current project by giving a lone default target the project_name compose.
+* **config:** a root-level project_name in bosun.yaml now applies to the default target on the first reconcile after upgrading, which moves its containers to that Compose project without a git change. Before upgrading, take the old project down (normally docker compose -p compose down, without -v). Otherwise old containers collide on container names or ports, or run twice against the same volumes. If bosun itself was started with bosun yacht up, the first deploy would also remove the bosun container as an orphan. To prevent that, set remove_orphans to false, or keep the stack in its current project by giving a lone default target the project_name compose.
+* **config:** a root-level project_name in bosun.yaml now applies to the default target on the first reconcile after upgrading, which moves its containers to that Compose project without a git change. Before upgrading, take the old project down (normally docker compose -p compose down, without -v). Otherwise old containers collide on container names or ports, or run twice against the same volumes. If bosun itself was started with bosun yacht up, the first deploy would also remove the bosun container as an orphan. To prevent that, set remove_orphans to false, or keep the stack in its current project by giving a lone default target the project_name compose.
+* **config:** a root-level project_name in bosun.yaml now applies to the default target on the first reconcile after upgrading, which moves its containers to that Compose project without a git change. Before upgrading, take the old project down (normally docker compose -p compose down, without -v). Otherwise old containers collide on container names or ports, or run twice against the same volumes. If bosun itself was started with bosun yacht up, the first deploy would also remove the bosun container as an orphan. To prevent that, set remove_orphans to false, or keep the stack in its current project by giving a lone default target the project_name compose.
+
+### Bug Fixes
+
+* **config:** apply root-level project_name on hot reload ([f68c1d1](https://github.com/cameronsjo/bosun/commit/f68c1d16708b532346cc314d7111e271b11952cc))
+* **config:** apply root-level project_name on hot reload ([9e906e3](https://github.com/cameronsjo/bosun/commit/9e906e390bf32f9a8abba970a7719ce7b8ccb200))
+* **config:** apply root-level project_name on hot reload ([63215ee](https://github.com/cameronsjo/bosun/commit/63215ee57cf12435cfceda05034190b418172cdd))
+* **config:** apply root-level project_name on hot reload ([e77b55f](https://github.com/cameronsjo/bosun/commit/e77b55f219e52a03409f1feebf4b21801557a9c4))
+* **config:** apply root-level project_name on hot reload ([c230c9f](https://github.com/cameronsjo/bosun/commit/c230c9fdc030fc490f3a7682ee070efd8395f705))
+* **config:** apply root-level project_name on hot reload ([c656133](https://github.com/cameronsjo/bosun/commit/c656133e3e64b137ed13b5a63493dd6c33802515))
+* **config:** apply root-level project_name on hot reload ([122b925](https://github.com/cameronsjo/bosun/commit/122b9250cbeecbed49b800e226ae969a87b2b81e))
+* **config:** apply root-level project_name on hot reload ([b1793be](https://github.com/cameronsjo/bosun/commit/b1793be6650c0b38938692c09079300808d44522))
+
+## [0.50.19](https://github.com/cameronsjo/bosun/compare/v0.50.18...v0.50.19) (2026-12-23)
+
+
+### Bug Fixes
+
+* **reconcile:** run post-sync hooks owed by a failed deploy ([68850a3](https://github.com/cameronsjo/bosun/commit/68850a3240cce7bb5a19e77c7bcf7edfb10b9727))
+
+## [0.50.18](https://github.com/cameronsjo/bosun/compare/v0.50.17...v0.50.18) (2026-12-23)
+
+
+### Bug Fixes
+
+* **daemon:** tell a first deployment from lost deploy state in drift checks ([7475ded](https://github.com/cameronsjo/bosun/commit/7475ded6657ad552f98e09617e4b0a74757a7c12))
+* **reconcile:** bound secret decryption with a deadline that kills key-service work ([16c677a](https://github.com/cameronsjo/bosun/commit/16c677a55e6a55ffa37bd87cc142d7bdcfaa3313))
+* **reconcile:** report a failing replica beside a healthy one in drift ([2ae9ae4](https://github.com/cameronsjo/bosun/commit/2ae9ae4eb975114a24e9d6f0800617e6efe218dd))
+
+## [0.50.17](https://github.com/cameronsjo/bosun/compare/v0.50.16...v0.50.17) (2026-12-23)
+
+
+### Bug Fixes
+
+* **reconcile:** bound command stderr and keep its last 16 KiB ([1436c46](https://github.com/cameronsjo/bosun/commit/1436c46eca13aac85c876681a916c66fb2b337a0))
+
+## [0.50.16](https://github.com/cameronsjo/bosun/compare/v0.50.15...v0.50.16) (2026-12-23)
+
+
+### Bug Fixes
+
+* **upgrade:** accept list-form labels in the Traefik compose file ([22338a5](https://github.com/cameronsjo/bosun/commit/22338a5f80e07b93d6b895f93e0b110b86d9ef63))
+
+## [0.50.15](https://github.com/cameronsjo/bosun/compare/v0.50.14...v0.50.15) (2026-12-23)
+
+
+### Bug Fixes
+
+* **cmd:** repair status, log, lint, doctor, daemon-status and crew logs ([fbbec53](https://github.com/cameronsjo/bosun/commit/fbbec53a178a64bb0d2bf9f93ab525627754b178))
+
+## [0.50.14](https://github.com/cameronsjo/bosun/compare/v0.50.13...v0.50.14) (2026-12-23)
+
+
+### Bug Fixes
+
+* **alert:** hide webhook tokens in alert status ([3550343](https://github.com/cameronsjo/bosun/commit/3550343e20cbe1eff399216a424ecce4b746fc18))
+
+## [0.50.13](https://github.com/cameronsjo/bosun/compare/v0.50.12...v0.50.13) (2026-12-23)
+
+
+### Bug Fixes
+
+* **cmd:** return after exit when rollback has no project root ([fe4873f](https://github.com/cameronsjo/bosun/commit/fe4873faebbdf39f307db4e00308662135c5cabf))
+
 ## [0.50.12](https://github.com/cameronsjo/bosun/compare/v0.50.11...v0.50.12) (2026-12-20)
 
 

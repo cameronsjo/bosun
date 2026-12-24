@@ -58,8 +58,7 @@ type destination interface {
 type destinationSync func(dest destination, dir string) error
 
 // pathDestination resolves every name as an ordinary filesystem path. This is
-// the historic behaviour of CopyFile, CopyDir and their rollback, snapshot and
-// emergency callers.
+// the historic behaviour of CopyFile and CopyDir.
 type pathDestination struct{}
 
 func (pathDestination) mkdirAll(name string, mode fs.FileMode) error { return os.MkdirAll(name, mode) }
@@ -167,6 +166,16 @@ func randomTempToken() (string, error) {
 	return hex.EncodeToString(token[:]), nil
 }
 
+// RelWithinRoot reports whether rel, a path already cleaned and relative to some
+// root, stays under that root: it is neither absolute nor climbing out through
+// "..". The root itself (".") counts as within. Pinned copies and rollback
+// extraction both decide containment here, so the rule cannot drift between
+// them. The test is lexical: it cannot see a symlink, so callers must still
+// resolve the path through a pinned handle.
+func RelWithinRoot(rel string) bool {
+	return !filepath.IsAbs(rel) && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+}
+
 // destinationName converts a full destination path into the name a root pinned
 // at root accepts. The comparison is lexical on cleaned paths, which is exactly
 // how callers build the path in the first place (filepath.Join(root, rel)).
@@ -175,7 +184,7 @@ func destinationName(root, path string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("%w: %s under %s: %w", errDestinationEscapesRoot, path, root, err)
 	}
-	if filepath.IsAbs(rel) || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+	if !RelWithinRoot(rel) {
 		return "", fmt.Errorf("%w: %s under %s", errDestinationEscapesRoot, path, root)
 	}
 	return rel, nil
@@ -406,9 +415,10 @@ func (p *pinnedDir) copyFileIfChangedDeferredWithSource(
 
 // copyFileIfChangedDeferredAtRoot performs the complete skip decision through
 // one pinned destination namespace. The destination descriptor used for the
-// hash is rewound for the byte comparison, and post-write verification opens
-// the destination through the same root. A pathname-based compare here would
-// allow a swapped ancestor to make an attacker-controlled file look unchanged.
+// hash also supplies the size check and is rewound for the byte comparison, and
+// post-write verification opens the destination through the same root. A
+// pathname-based compare here would allow a swapped ancestor to make an
+// attacker-controlled file look unchanged.
 func copyFileIfChangedDeferredAtRoot(
 	ctx context.Context,
 	src, dst string,
@@ -462,18 +472,20 @@ func copyFileIfChangedDeferredAtRootWithSource(
 				_ = srcFile.Close()
 				return false, nil, fmt.Errorf("source changed while comparing %s", src)
 			}
-			contentsEqual, compareErr := readersEqualContext(ctx, srcFile, dstFile)
-			_ = srcFile.Close()
-			if compareErr != nil {
-				return false, nil, fmt.Errorf("compare destination bytes: %w", compareErr)
+			// Both sizes come from the open descriptors. Resolving dst by path
+			// here would reopen the swapped-ancestor window that pinning closes.
+			dstInfo, statErr := dstFile.Stat()
+			sizeMismatch := statErr == nil && dstInfo.Size() != opened.Size()
+			var contentsEqual bool
+			var compareErr error
+			if !sizeMismatch {
+				contentsEqual, compareErr = readersEqualContext(ctx, srcFile, dstFile)
 			}
-			if contentsEqual {
-				logger := log.Component(log.ComponentReconcile)
-				logger.Debug().
-					Str("src", src).
-					Str("dst", dst).
-					Str("reason", "hash_match").
-					Msg("skipped")
+			_ = srcFile.Close()
+			if ctxErr := ctx.Err(); ctxErr != nil {
+				return false, nil, ctxErr
+			}
+			if skipAfterHashMatch(src, dst, sizeMismatch, contentsEqual, compareErr) {
 				return false, nil, nil
 			}
 		}

@@ -3020,6 +3020,16 @@ func TestDeployOps_DryRun_Remote(t *testing.T) {
 	})
 }
 
+// pruneStaleFiles runs the production pruner with the deploy root pinned at
+// tgtDir itself.
+func pruneStaleFiles(t *testing.T, ctx context.Context, srcDir, tgtDir string, result *DeployResult, prevManaged map[string]bool) error {
+	t.Helper()
+	root, err := fileutil.OpenPinnedRoot(tgtDir, false)
+	require.NoError(t, err)
+	defer func() { _ = root.Close() }()
+	return removeStaleFilesUnderRoot(ctx, srcDir, tgtDir, tgtDir, root, result, prevManaged)
+}
+
 func TestRemoveStaleFiles(t *testing.T) {
 	ctx := context.Background()
 
@@ -3028,7 +3038,7 @@ func TestRemoveStaleFiles(t *testing.T) {
 		tgtDir := evalSymlinks(t, t.TempDir())
 		cancelCtx := &cancelOnErrCheckContext{Context: context.Background(), cancelOn: 1}
 
-		err := removeStaleFiles(cancelCtx, srcDir, tgtDir, nil, map[string]bool{"stale.txt": true})
+		err := pruneStaleFiles(t, cancelCtx, srcDir, tgtDir, nil, map[string]bool{"stale.txt": true})
 
 		require.ErrorIs(t, err, context.Canceled)
 	})
@@ -3039,9 +3049,10 @@ func TestRemoveStaleFiles(t *testing.T) {
 		stale := filepath.Join(tgtDir, "stale.txt")
 		require.NoError(t, os.WriteFile(filepath.Join(srcDir, "present.txt"), []byte("present"), 0o644))
 		require.NoError(t, os.WriteFile(stale, []byte("preserve"), 0o644))
+		// Checks 1-4 cover source inspection and the target dir; 5 is stale.txt.
 		cancelCtx := &cancelOnErrCheckContext{Context: context.Background(), cancelOn: 5}
 
-		err := removeStaleFiles(cancelCtx, srcDir, tgtDir, nil, map[string]bool{"stale.txt": true})
+		err := pruneStaleFiles(t, cancelCtx, srcDir, tgtDir, nil, map[string]bool{"stale.txt": true})
 
 		require.ErrorIs(t, err, context.Canceled)
 		assert.FileExists(t, stale)
@@ -3059,7 +3070,7 @@ func TestRemoveStaleFiles(t *testing.T) {
 
 		prevManaged := map[string]bool{"file-a.txt": true, "file-b.txt": true}
 		result := &DeployResult{}
-		require.NoError(t, removeStaleFiles(ctx, srcDir, tgtDir, result, prevManaged))
+		require.NoError(t, pruneStaleFiles(t, ctx, srcDir, tgtDir, result, prevManaged))
 
 		assert.FileExists(t, filepath.Join(tgtDir, "file-a.txt"))
 		assert.NoFileExists(t, filepath.Join(tgtDir, "file-b.txt"))
@@ -3080,7 +3091,7 @@ func TestRemoveStaleFiles(t *testing.T) {
 		// Manifest contains only the config file; db.sqlite3 is unmanaged.
 		prevManaged := map[string]bool{"configuration.yml": true}
 		result := &DeployResult{}
-		require.NoError(t, removeStaleFiles(ctx, srcDir, tgtDir, result, prevManaged))
+		require.NoError(t, pruneStaleFiles(t, ctx, srcDir, tgtDir, result, prevManaged))
 
 		assert.FileExists(t, filepath.Join(tgtDir, "configuration.yml"))
 		assert.FileExists(t, filepath.Join(tgtDir, "db.sqlite3"), "unmanaged runtime data must not be pruned")
@@ -3100,7 +3111,7 @@ func TestRemoveStaleFiles(t *testing.T) {
 
 		prevManaged := map[string]bool{"sub/old.yml": true, "keep.txt": true}
 		result := &DeployResult{}
-		require.NoError(t, removeStaleFiles(ctx, srcDir, tgtDir, result, prevManaged))
+		require.NoError(t, pruneStaleFiles(t, ctx, srcDir, tgtDir, result, prevManaged))
 
 		assert.NoFileExists(t, filepath.Join(tgtDir, "sub", "old.yml"))
 		assert.FileExists(t, filepath.Join(tgtDir, "sub", "runtime.log"), "unmanaged file must survive")
@@ -3116,7 +3127,7 @@ func TestRemoveStaleFiles(t *testing.T) {
 		require.NoError(t, os.WriteFile(filepath.Join(srcDir, "file-a.txt"), []byte("a"), 0644))
 		require.NoError(t, os.WriteFile(filepath.Join(tgtDir, "leftover.txt"), []byte("x"), 0644))
 
-		require.NoError(t, removeStaleFiles(ctx, srcDir, tgtDir, nil, nil))
+		require.NoError(t, pruneStaleFiles(t, ctx, srcDir, tgtDir, nil, nil))
 
 		assert.FileExists(t, filepath.Join(tgtDir, "leftover.txt"))
 	})
@@ -3131,7 +3142,7 @@ func TestRemoveStaleFiles(t *testing.T) {
 		require.NoError(t, os.WriteFile(filepath.Join(tgtDir, "b.txt"), []byte("b"), 0644))
 
 		prevManaged := map[string]bool{"a.txt": true, "b.txt": true}
-		require.NoError(t, removeStaleFiles(ctx, srcDir, tgtDir, nil, prevManaged))
+		require.NoError(t, pruneStaleFiles(t, ctx, srcDir, tgtDir, nil, prevManaged))
 
 		assert.FileExists(t, filepath.Join(tgtDir, "a.txt"))
 		assert.FileExists(t, filepath.Join(tgtDir, "b.txt"))
@@ -3147,7 +3158,7 @@ func TestRemoveStaleFiles(t *testing.T) {
 		require.NoError(t, os.WriteFile(filepath.Join(tgtDir, "sub", "keep.txt"), []byte("keep"), 0644))
 
 		prevManaged := map[string]bool{"sub/keep.txt": true}
-		require.NoError(t, removeStaleFiles(ctx, srcDir, tgtDir, nil, prevManaged))
+		require.NoError(t, pruneStaleFiles(t, ctx, srcDir, tgtDir, nil, prevManaged))
 
 		assert.FileExists(t, filepath.Join(tgtDir, "sub", "keep.txt"))
 	})
@@ -3159,27 +3170,13 @@ func TestRemoveStaleFiles(t *testing.T) {
 		require.NoError(t, os.WriteFile(filepath.Join(srcDir, "present.txt"), []byte("present"), 0644))
 		require.NoError(t, os.WriteFile(staleFile, []byte("preserve"), 0644))
 
-		cancelCtx, cancel := context.WithCancel(context.Background())
-		removeCalled := false
+		// Context checks: source inspection (1-3: entry, source dir, present.txt),
+		// target walk (4-5: target dir, stale.txt), then the pre-removal check (6).
+		cancelCtx := &cancelOnErrCheckContext{Context: context.Background(), cancelOn: 6}
 		result := &DeployResult{}
-		err := removeStaleFilesWithOps(
-			cancelCtx,
-			srcDir,
-			tgtDir,
-			result,
-			map[string]bool{"stale.txt": true},
-			func(path string) (os.FileInfo, error) {
-				cancel()
-				return nil, os.ErrNotExist
-			},
-			func(path string) error {
-				removeCalled = true
-				return os.Remove(path)
-			},
-		)
+		err := pruneStaleFiles(t, cancelCtx, srcDir, tgtDir, result, map[string]bool{"stale.txt": true})
 
 		require.ErrorIs(t, err, context.Canceled)
-		assert.False(t, removeCalled)
 		assert.FileExists(t, staleFile)
 		assert.Empty(t, result.DeletedFiles)
 	})
@@ -3189,8 +3186,13 @@ func TestRemoveStaleFiles(t *testing.T) {
 		// Source must have a regular file to pass the empty-source guard so the
 		// walk of the (missing) target is reached.
 		require.NoError(t, os.WriteFile(filepath.Join(srcDir, "x.txt"), []byte("x"), 0644))
-		err := removeStaleFiles(ctx, srcDir, "/nonexistent/target", nil, map[string]bool{"gone.txt": true})
-		assert.Error(t, err)
+		deployRoot := evalSymlinks(t, t.TempDir())
+		root, err := fileutil.OpenPinnedRoot(deployRoot, false)
+		require.NoError(t, err)
+		defer func() { _ = root.Close() }()
+
+		err = removeStaleFilesUnderRoot(ctx, srcDir, filepath.Join(deployRoot, "missing"), deployRoot, root, nil, map[string]bool{"gone.txt": true})
+		require.ErrorIs(t, err, os.ErrNotExist)
 	})
 
 	t.Run("returns error when file removal fails", func(t *testing.T) {
@@ -3219,14 +3221,22 @@ func TestRemoveStaleFiles(t *testing.T) {
 			_ = os.Chmod(lockedDir, 0755)
 		})
 
-		prevManaged := map[string]bool{"locked/stale.txt": true, "present.txt": true}
-		err := removeStaleFiles(ctx, srcDir, tgtDir, nil, prevManaged)
+		// A second stale file outside the locked dir is still removable; it sorts
+		// after "locked", so its removal proves the walk continued past the failure.
+		removable := filepath.Join(tgtDir, "removable.txt")
+		require.NoError(t, os.WriteFile(removable, []byte("stale"), 0644))
+
+		prevManaged := map[string]bool{"locked/stale.txt": true, "removable.txt": true, "present.txt": true}
+		result := &DeployResult{}
+		err := pruneStaleFiles(t, ctx, srcDir, tgtDir, result, prevManaged)
 		require.Error(t, err)
-		assert.Contains(t, err.Error(), "stale file(s) could not be removed")
-		assert.Contains(t, err.Error(), "stale.txt")
+		assert.Contains(t, err.Error(), "1 stale file(s) could not be removed")
+		assert.Contains(t, err.Error(), "locked/stale.txt")
 
 		// The file should still exist since removal failed.
 		assert.FileExists(t, staleFile)
+		assert.NoFileExists(t, removable)
+		assert.Equal(t, []string{"removable.txt"}, result.DeletedFiles)
 	})
 }
 

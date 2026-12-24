@@ -11,6 +11,7 @@ Web dashboard for the Bosun GitOps daemon.
 - Manual reconciliation trigger
 - Dark mode with system preference detection
 - Offline detection banner
+- Authentication error banner (401/403)
 
 ## Development
 
@@ -32,6 +33,9 @@ npm run typecheck
 
 # Lint
 npm run lint
+
+# Browser tests (skipped unless playwright resolves)
+node --test 'tests/*.test.*'
 ```
 
 ## Docker

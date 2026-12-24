@@ -16,30 +16,40 @@ For every valid target, the reconciler SHALL execute stages in this fixed order:
 4. Decrypt secrets (SOPS)
 5. Render templates (Go text/template + Sprig)
 6. Extract declared state from rendered compose
-7. Pull images (`docker compose pull`)
-8. Create configuration backup
-9. Deploy files (local or remote)
-10. Deploy sync invariant check (see Deploy Sync Invariants)
-11. Run `docker compose up`
-12. Configured health gate (if enabled; see Critical Container Health Gate and Health Gate Scope)
-13. Execute post-sync hooks
-14. Post-deploy verification (drift check)
-15. Clean up staging directory
-16. Record successful deployment in state file
-17. Release lock
+7. Resolve image policies per service
+8. Pull images (`docker compose pull`; only `auto` services when `image_policies` is configured)
+9. Create configuration backup
+10. Deploy files (local or remote)
+11. Deploy sync invariant check (see Deploy Sync Invariants)
+12. Run `docker compose up`
+13. Configured health gate (if enabled; see Critical Container Health Gate and Health Gate Scope)
+14. Execute post-sync hooks
+15. Post-deploy verification (drift check)
+16. Clean up staging directory
+17. Verify and prune backups to the configured retention count
+18. Record successful deployment in state file
+19. Release lock
 
 A fatal failure at any stage SHALL abort the current target's remaining deployment
 stages and release its lock, but while the shared cycle context remains live it
 SHALL NOT prevent a valid sibling target from running. If the shared cycle context
 is canceled or its deadline expires, target iteration SHALL stop as required by
-the canonical `Non-Live Cycle Context Stops Target Iteration` requirement. The
-configured health gate (stage 12) failing SHALL trigger rollback before aborting
-that target. The invariant check (stage 10) failing SHALL abort that target before
-compose up runs; no rollback is needed because no compose changes have been applied
-at that point. After all eligible targets complete, the overall cycle SHALL report
-failure if any target failed, without undoing successful siblings. Failure and
-success alerts SHALL identify the applicable target, and the process-wide cycle
-lock SHALL be released only after the target loop completes.
+the canonical `Non-Live Cycle Context Stops Target Iteration` requirement.
+Configuration backup (stage 9) is the sole pre-mutation conditional case: when
+there is genuinely nothing to back up (no existing configuration paths), the empty
+result is recorded and the pipeline proceeds; but when a required backup cannot be
+created or verified — including on timeout — the reconciler SHALL abort before
+mutating target state (stage 10 onward), consistent with the fail-closed
+Configuration Backup requirement. The configured health gate (stage 13) failing
+SHALL trigger rollback before aborting that target. The invariant check (stage 11)
+failing SHALL abort that target before compose up runs; no rollback is needed
+because no compose changes have been applied at that point. Post-success backup
+verification or pruning (stage 17) timing out or failing SHALL warn and preserve
+the unprocessed backups without revoking the verified deployment's success. After
+all eligible targets complete, the overall cycle SHALL report failure if any target
+failed, without undoing successful siblings. Failure and success alerts SHALL
+identify the applicable target, and the process-wide cycle lock SHALL be released
+only after the target loop completes.
 
 Before writing decrypted render output, Bosun SHALL prepare the current target's
 private staging slot according to the Failed Staging Evidence Lifecycle
@@ -56,21 +66,29 @@ The lock SHALL always be released via defer, even on panic.
 - **WHEN** a reconciliation is triggered and a new commit is available
 - **THEN** all stages execute in order
 - **AND** staging is removed after health checks and verification succeed and hook execution completes
+- **AND** verified backups are pruned to the configured retention count
 - **AND** the deploy state file records the deployed commit
 - **AND** a success alert is sent
 
 #### Scenario: Pipeline aborts on stage failure
 
 - **WHEN** secret decryption fails
-- **THEN** template rendering, image pull, backup, deploy, invariant check, and compose stages are skipped
+- **THEN** template rendering, policy resolution, image pull, backup, deploy, invariant check, and compose stages are skipped
 - **AND** any evidence retained from the preceding attempt is not replaced
 - **AND** a throttled failure alert is sent
 - **AND** the lock is released
 
+#### Scenario: Required backup failure aborts before deploy
+
+- **WHEN** a required backup (existing config paths present) cannot be created or verified, including on timeout
+- **THEN** stages 10–18 (deploy through state recording) are skipped
+- **AND** no target file is written and the existing state is left intact
+- **AND** the lock is released
+
 #### Scenario: Invariant check aborts before compose
 
-- **WHEN** stage 10 invariants fail
-- **THEN** compose up, health gate, hooks, verification, and successful cleanup are skipped
+- **WHEN** stage 11 invariants fail
+- **THEN** compose up, health gate, hooks, verification, successful cleanup, and backup pruning are skipped
 - **AND** the current rendered staging tree is retained securely
 - **AND** the lock is released
 - **AND** a failure alert is sent
@@ -79,7 +97,7 @@ The lock SHALL always be released via defer, even on panic.
 #### Scenario: Dry run mode
 
 - **WHEN** `DryRun` is true
-- **THEN** image pull, backup, deploy, invariant check, compose up, health gate, post-sync hooks, and post-deploy verification are skipped
+- **THEN** image pull, backup, deploy, invariant check, compose up, health gate, post-sync hooks, post-deploy verification, and backup retention are skipped
 - **AND** template rendering still executes to validate templates
 - **AND** normal staging cleanup is skipped
 - **AND** Bosun hardens every rendered directory to `0700` and regular file to `0600` before returning
@@ -105,12 +123,24 @@ The lock SHALL always be released via defer, even on panic.
 - **AND** a failure alert is sent
 - **AND** the lock is released
 
+#### Scenario: Post-success backup pruning failure preserves recovery evidence
+
+- **WHEN** deployment verification succeeds but backup verification or pruning times out or fails
+- **THEN** the reconciler warns and preserves every unprocessed backup
+- **AND** the verified deployment is still recorded as successful
+
 #### Scenario: Image pull runs before backup
 
 - **WHEN** a reconciliation triggers with new images to pull
 - **THEN** the image pull stage completes before the backup stage begins
 - **AND** if the pull fails, no backup is created
 - **AND** the rendered staging tree is retained securely
+
+#### Scenario: Image policy resolution runs after declared state extraction
+
+- **WHEN** declared state is extracted from rendered compose files
+- **THEN** image policies are resolved per service before the pull stage
+- **AND** when `image_policies` is configured, only services with `auto` policy are included in the selective pull
 
 ## ADDED Requirements
 

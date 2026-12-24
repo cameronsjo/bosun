@@ -4,8 +4,20 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"runtime/debug"
 	"time"
+
+	"github.com/cameronsjo/bosun/internal/log"
 )
+
+// DefaultDecryptTimeout bounds decryption of all configured secrets files when
+// no DecryptTimeout is configured (#974).
+const DefaultDecryptTimeout = 5 * time.Minute
+
+// decryptAbandonGrace is how long a decryption whose context has ended may take
+// to stop on its own (kill gpg, abort a request) before the reconcile fails
+// without it.
+const decryptAbandonGrace = 2 * time.Second
 
 // DefaultRenderTimeout bounds template rendering (staging reset, non-template
 // copy, and template execution) when no RenderTimeout is configured (CAM-2283).
@@ -45,6 +57,64 @@ func stepInterrupted(stepCtx context.Context, err error) error {
 		return err
 	}
 	return errors.Join(cause, err)
+}
+
+// awaitDecrypt runs decrypt and returns its result. Once ctx has ended it waits
+// at most grace longer and then returns the context's cause, leaving decrypt's
+// goroutine behind: a read from a hung mount, a passphrase prompt, or an age key
+// command cannot be cancelled, and must not hold the target lock. A panic in
+// decrypt is re-raised here so Run's recovery still handles it.
+func awaitDecrypt(
+	ctx context.Context,
+	grace time.Duration,
+	decrypt func(context.Context) (map[string]any, error),
+) (map[string]any, error) {
+	type result struct {
+		secrets  map[string]any
+		err      error
+		panicked any
+	}
+	done := make(chan result, 1)
+	go func() {
+		// Kept if decrypt neither returns nor panics (runtime.Goexit).
+		res := result{err: errors.New("secret decryption exited without a result")}
+		defer func() {
+			if res.panicked = recover(); res.panicked != nil {
+				// Re-raising loses this stack, so record it here.
+				logger := log.Component(log.ComponentSOPS)
+				logger.Error().Str("stack", string(debug.Stack())).Msg("Secret decryption panicked")
+			}
+			done <- res
+		}()
+		res.secrets, res.err = decrypt(ctx)
+	}()
+
+	var res result
+	select {
+	case res = <-done:
+	case <-ctx.Done():
+		timer := time.NewTimer(grace)
+		defer timer.Stop()
+		select {
+		case res = <-done:
+		case <-timer.C:
+			return nil, fmt.Errorf("secret decryption did not stop within %s and was abandoned: %w", grace, context.Cause(ctx))
+		}
+		if res.panicked == nil && res.err == nil {
+			return nil, fmt.Errorf("secret decryption finished too late: %w", context.Cause(ctx))
+		}
+	}
+	if res.panicked != nil {
+		panic(res.panicked)
+	}
+	return res.secrets, res.err
+}
+
+func (r *Reconciler) decryptTimeout() time.Duration {
+	if r.config.DecryptTimeout > 0 {
+		return r.config.DecryptTimeout
+	}
+	return DefaultDecryptTimeout
 }
 
 func (r *Reconciler) renderTimeout() time.Duration {

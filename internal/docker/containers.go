@@ -40,6 +40,7 @@ type ContainerDetails struct {
 	RestartCount        int
 	Platform            string
 	Driver              string
+	Tty                 bool // Log output is a raw stream, not multiplexed frames.
 }
 
 // PortBinding represents a container port binding.
@@ -118,6 +119,7 @@ func (c *Client) Inspect(ctx context.Context, name string) (*ContainerDetails, e
 		Labels:       info.Config.Labels,
 		Environment:  info.Config.Env,
 		Driver:       info.Driver,
+		Tty:          info.Config.Tty,
 	}
 
 	// Parse created time
