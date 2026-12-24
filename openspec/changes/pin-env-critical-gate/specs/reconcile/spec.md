@@ -5,7 +5,8 @@
 When the effective critical container list is not empty and comes from
 `BOSUN_CRITICAL_CONTAINERS` or `BOSUN_TARGETS`, a project-config
 `health_gate_scope` SHALL NOT exclude it from the gate: `off` SHALL resolve to
-`critical` with a warning, and `declared` SHALL poll the list as well. A scope
+`critical` with a warning, and `declared` SHALL poll the list as well,
+within one health gate timeout and with no pre-existing casualty exemption. A scope
 from `BOSUN_HEALTH_GATE_SCOPE` SHALL apply unchanged. This narrows Health Gate Scope.
 
 #### Scenario: Project config cannot switch off an environment list
@@ -18,6 +19,12 @@ from `BOSUN_HEALTH_GATE_SCOPE` SHALL apply unchanged. This narrows Health Gate S
 
 - **GIVEN** `BOSUN_CRITICAL_CONTAINERS` is `["authelia"]` and no declared service is named `authelia`
 - **WHEN** the project config sets `health_gate_scope: declared` and `authelia` is unhealthy after compose up
+- **THEN** the health gate fails
+
+#### Scenario: Listed container already unhealthy before the deploy
+
+- **GIVEN** `BOSUN_CRITICAL_CONTAINERS` is `["authelia"]` and `authelia` is a declared service that was unhealthy before the deploy
+- **WHEN** the project config sets `health_gate_scope: declared` and `authelia` is still unhealthy after compose up
 - **THEN** the health gate fails
 
 #### Scenario: Target list from the environment

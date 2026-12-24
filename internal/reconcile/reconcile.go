@@ -1795,7 +1795,7 @@ func ResolveHealthGateScope(scope string) (string, error) {
 //
 // A critical list the environment owns is polled under every scope that did not
 // come from BOSUN_HEALTH_GATE_SCOPE: "off" becomes "critical", and "declared"
-// polls the list as well (#907).
+// polls the list as well, with no pre-existing casualty exemption (#907).
 //
 // Skipped regardless of scope when: DryRun, remote deploy (Docker API is
 // local-only), or no Docker client. On failure it triggers a full managed-tree
@@ -1875,11 +1875,16 @@ func (r *Reconciler) runHealthGate(ctx context.Context, state *DeployState, loca
 	var gateErr error
 	switch scope {
 	case HealthGateScopeDeclared:
+		// Both checks share one HealthGateTimeout. The floor matters: a zero
+		// timeout means "disabled" to the critical check, so a declared check
+		// that used the whole budget must still leave it one look.
+		start := time.Now()
 		if len(r.declaredServices) > 0 {
 			gateErr = r.checkDeclaredHealth(ctx, client, r.config.HealthGateTimeout)
 		}
 		if gateErr == nil && keepEnvCritical {
-			gateErr = CheckCriticalContainerHealth(ctx, client, containers, r.config.HealthGateTimeout, r.healthCheckInterval())
+			remaining := max(r.config.HealthGateTimeout-time.Since(start), time.Nanosecond)
+			gateErr = CheckCriticalContainerHealth(ctx, client, containers, remaining, r.healthCheckInterval())
 		}
 	default: // HealthGateScopeCritical
 		gateErr = CheckCriticalContainerHealth(ctx, client, containers, r.config.HealthGateTimeout, r.healthCheckInterval())

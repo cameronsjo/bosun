@@ -22,7 +22,9 @@ does not reach the file.
 - A project-config scope of `off` resolves to `critical`, with a warning, when
   the effective critical list comes from the environment and is not empty.
   `BOSUN_HEALTH_GATE_SCOPE=off` still turns the gate off.
-- A project-config scope of `declared` also polls such a list.
+- A project-config scope of `declared` also polls such a list, within the same
+  `BOSUN_HEALTH_GATE_TIMEOUT`. A listed container gets no exemption for being
+  unhealthy before the deploy, so one that was exempt now fails the gate.
 - **BREAKING** for a daemon that runs today with a broken value: startup fails
   when `BOSUN_CRITICAL_CONTAINERS`, `BOSUN_DEPLOY_SYNC_PATHS`,
   `BOSUN_DEPLOY_SYNC_EXCLUDE` or `BOSUN_DRIFT_IGNORE` is set but does not decode, or
