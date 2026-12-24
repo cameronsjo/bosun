@@ -173,6 +173,9 @@ func parityEnv(t *testing.T, override bool) {
 	set("BOSUN_DRIFT_IGNORE", `[{"service":"from-env","type":"missing"}]`)
 	set("BOSUN_HEALTH_GATE_SCOPE", "off")
 	set("BOSUN_REMOVE_ORPHANS", "true")
+	set("BOSUN_ALERT_ON_SUCCESS", "false")
+	set("BOSUN_ALERT_ON_FAILURE", "true")
+	set("BOSUN_ALERT_ON_RECOVERY", "true")
 	set("BOSUN_TARGETS", `[{"name":"unraid","project_name":"homelab-from-env"}]`)
 }
 
@@ -305,6 +308,9 @@ func TestReconcileConfigParityPrecedence(t *testing.T) {
 				cfg.DriftIgnore, "%s: drift ignore", name)
 			require.Equalf(t, "off", cfg.HealthGateScope, "%s: health gate scope", name)
 			require.Equalf(t, reconcile.EnvConfigField(true), cfg.RemoveOrphans, "%s: remove orphans", name)
+			require.Falsef(t, cfg.OnSuccess, "%s: BOSUN_ALERT_ON_SUCCESS", name)
+			require.Truef(t, cfg.OnFailure, "%s: BOSUN_ALERT_ON_FAILURE", name)
+			require.Truef(t, cfg.OnRecovery, "%s: BOSUN_ALERT_ON_RECOVERY", name)
 		}
 	})
 
@@ -442,6 +448,46 @@ func TestReconcileConfigRejectsUnparseableBooleans(t *testing.T) {
 			require.False(t, cfg.Force, "an unparseable value is not a force")
 		})
 	}
+}
+
+// An alert gate that is set but unparseable must not fall back to its default:
+// the operator would run with a gate nobody chose (#657). Both paths refuse it,
+// and one error names every bad variable.
+func TestReconcileConfigRefusesUnparseableAlertGates(t *testing.T) {
+	gates := []string{"BOSUN_ALERT_ON_SUCCESS", "BOSUN_ALERT_ON_FAILURE", "BOSUN_ALERT_ON_RECOVERY"}
+	setup := func(t *testing.T) {
+		resetReconcileFlags(t)
+		t.Chdir(t.TempDir())
+		t.Setenv("BOSUN_REPO_URL", "https://example.invalid/repo.git")
+		for _, name := range gates {
+			t.Setenv(name, "")
+		}
+	}
+
+	for _, name := range gates {
+		t.Run(name, func(t *testing.T) {
+			setup(t)
+			t.Setenv(name, "ture")
+
+			_, err := buildReconcileConfigFromEnv()
+			require.ErrorContains(t, err, name)
+			require.ErrorContains(t, err, "ture")
+			require.ErrorContains(t, daemon.ValidateConfig(daemon.ConfigFromEnv()), name)
+		})
+	}
+
+	t.Run("all at once", func(t *testing.T) {
+		setup(t)
+		for _, name := range gates {
+			t.Setenv(name, "maybe")
+		}
+		_, cliErr := buildReconcileConfigFromEnv()
+		daemonErr := daemon.ValidateConfig(daemon.ConfigFromEnv())
+		for _, name := range gates {
+			require.ErrorContains(t, cliErr, name)
+			require.ErrorContains(t, daemonErr, name)
+		}
+	})
 }
 
 // The two parsers the CLI used to get wrong on its own.

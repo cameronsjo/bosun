@@ -1278,6 +1278,34 @@ func extractAlertConfig(cfg configFile) AlertConfig {
 	return extractAlertConfigWith(cfg, os.Getenv)
 }
 
+// applyAlertGatesFromEnv sets each alert gate whose variable is set, leaving
+// the others as they are. An empty variable counts as unset. A value that is
+// not a boolean leaves its gate alone and is part of the returned error, which
+// names every bad variable (#657).
+func applyAlertGatesFromEnv(cfg *AlertConfig, getenv envLookup) error {
+	var errs []error
+	for _, gate := range []struct {
+		name string
+		dst  *bool
+	}{
+		{"BOSUN_ALERT_ON_SUCCESS", &cfg.OnSuccess},
+		{"BOSUN_ALERT_ON_FAILURE", &cfg.OnFailure},
+		{"BOSUN_ALERT_ON_RECOVERY", &cfg.OnRecovery},
+	} {
+		raw := getenv(gate.name)
+		if raw == "" {
+			continue
+		}
+		value, ok := ParseBoolStrict(raw)
+		if !ok {
+			errs = append(errs, fmt.Errorf("%s: %q is not a boolean (use true or false)", gate.name, raw))
+			continue
+		}
+		*gate.dst = value
+	}
+	return errors.Join(errs...)
+}
+
 // extractAlertConfigWith is the one resolver for alert settings, used by the
 // daemon, `bosun reconcile`, `bosun alert` and the hot reload. For every field
 // the order is the BOSUN_ variable, then the legacy variable, then bosun.yaml.
@@ -1320,6 +1348,12 @@ func extractAlertConfigWith(cfg configFile, getenv envLookup) AlertConfig {
 		alertCfg.OnRecovery = *raw.OnRecovery
 	} else {
 		alertCfg.OnRecovery = true
+	}
+	// This function has no error to return, and the CLI commands that only read
+	// the config must keep working, so an invalid gate is logged here.
+	// BuildReconcileConfigFromEnv reports it to the callers that must refuse it.
+	if err := applyAlertGatesFromEnv(&alertCfg, getenv); err != nil {
+		log.Warn().Err(err).Msg("Ignoring invalid alert gate from the environment")
 	}
 
 	// Environment variable overrides for sensitive values.
