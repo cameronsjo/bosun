@@ -193,7 +193,8 @@ GitOps engine. Pipeline:
 
 Split into focused modules:
 
-- **`reconcile.go`** — `Reconciler` struct, `Run()` pipeline, state tracking, circuit breaker
+- **`reconcile.go`** — `Reconciler` struct, `Run()` pipeline order and its deferred finalizers, state tracking, circuit breaker
+- **`stages.go`** — the stage methods `Run()` calls (`stageSync` through `recordSuccess`), and `maybeRunPostSyncHooks()`, the one guard for every post-sync hook call site. Stages register no recovery, lock release, or staging protection: those `defer` blocks stay in `Run()`, whose LIFO order secures staging first and releases the lock last
 - **`target.go`** — `Target` type, `ConfigForTarget()`, `ResolveTargets()`, `ValidateTargetName()`, path derivation
 - **`alerts.go`** — alert dispatch (success, failure, recovery, unhealthy), throttling
 - **`config_reload.go`** — hot-reload of `bosun.yaml` during reconciliation
