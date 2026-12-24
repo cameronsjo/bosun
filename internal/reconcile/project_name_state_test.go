@@ -132,8 +132,19 @@ func TestRun_WithoutProjectNameKeepsRecordedNameUntilComposeUp(t *testing.T) {
 
 	t.Run("health-gate rollback runs compose up", func(t *testing.T) {
 		h, atComposeUp := newHarness(t)
+		// The rollback runs the docker binary, not composeUpFn, so its stand-in
+		// saves the state as it is while compose up runs.
+		binDir := t.TempDir()
+		during := filepath.Join(binDir, "state-during-up.json")
+		require.NoError(t, os.WriteFile(filepath.Join(binDir, "docker"),
+			[]byte("#!/bin/sh\ncase \"$*\" in *' up '*) cp \"$BOSUN_TEST_STATE\" \"$BOSUN_TEST_STATE_COPY\" ;; esac\n"), 0o755))
+		t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+		t.Setenv("BOSUN_TEST_STATE", h.stateFile)
+		t.Setenv("BOSUN_TEST_STATE_COPY", during)
 
 		assert.Empty(t, gateFailureAfterSkip(t, h, atComposeUp).ProjectName)
+		require.FileExists(t, during, "the rollback never ran compose up")
+		assert.Empty(t, LoadState(during).ProjectName, "a crash during the rollback's compose up must not leave the old name")
 	})
 
 	t.Run("health-gate rollback cannot start", func(t *testing.T) {
