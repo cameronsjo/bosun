@@ -671,6 +671,22 @@ A restore stops with an error if a directory below appdata is a symlink that lea
 
 After restoring, automatically runs `docker compose up -d` if `compose/core.yml` is present, under the Compose project the default target deploys to. The name comes from `BOSUN_TARGETS` when it is set, else from `bosun.yaml` in the repository clone (`REPO_DIR`), else from a local target named `default`. A root-level name in the local `bosun.yaml` counts only when there is no clone. Restore starts only `core.yml` and leaves other containers in the project alone. With named targets, restore cannot tell which project applies: it warns and lets Compose use the directory name (`compose`), which can start a second copy of a stack that has its own `project_name`.
 
+### `bosun backup prune`
+
+Remove backups that an earlier release wrote directly under the backup root. Named targets back up under `<BACKUP_DIR>/<target>` and never use or prune those.
+
+```bash
+bosun backup prune --legacy        # List legacy backups; deletes nothing
+bosun backup prune --legacy --yes  # Delete them
+```
+
+| Flag | Description |
+|------|-------------|
+| `--legacy` | Select the legacy backups (required) |
+| `-y`, `--yes` | Delete the listed backups instead of only listing them |
+
+A legacy backup is a `backup-YYYYMMDD-HHMMSS` directory directly under `BACKUP_DIR` (default `/app/backups`) that holds `configs.tar.gz`. Target directories and other names are never touched. `--yes` deletes nothing unless every configured target has a verified backup newer than the newest legacy one, and only lists when `DRY_RUN` is true. The command refuses to run when no named target is configured, because the root then holds the default target's live backups. Set `BACKUP_DIR` to the shared root, not to one target's directory. Run the command with the daemon's environment (`BACKUP_DIR`, `BOSUN_TARGETS`, `bosun.yaml`): it checks only the targets it can see, and prints them. If another bosun still runs without named targets on the same root, its live backups look like legacy ones.
+
 ---
 
 ## Shell Completion

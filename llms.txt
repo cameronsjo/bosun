@@ -46,6 +46,10 @@ Everything uses nautical/Below Deck terminology:
 - `bosun yacht up/down/restart/status` - Manage Docker Compose services
 - `bosun crew list/logs/inspect/restart` - Manage individual containers
 
+### Backups
+- `bosun restore --list` / `bosun restore <name>` - List or restore reconcile backups
+- `bosun backup prune --legacy` - List backups an earlier release left at the shared backup root; `--yes` deletes them once every named target has a newer verified backup
+
 ### Manifest & Provisioning
 - `bosun provision [stack]` - Render manifest to compose/traefik/gatus configs
 - `bosun provisions` - List available provisions
