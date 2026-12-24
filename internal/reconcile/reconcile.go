@@ -656,6 +656,7 @@ func (r *Reconciler) Run(ctx context.Context) (runErr error) {
 	if err := r.reloadProjectConfig(); err != nil {
 		return fmt.Errorf("invalid reloaded project configuration: %w", err)
 	}
+	r.recordProjectName(ctx, state)
 
 	// State-based skip logic: compare last *deployed* commit, not last *fetched* commit.
 	// Also re-run if NeedsRedeploy is set from a previous partial failure.
@@ -978,6 +979,9 @@ func (r *Reconciler) Run(ctx context.Context) (runErr error) {
 	// Mark NeedsRedeploy before deploy starts so partial failures
 	// (configs synced but compose up failed) trigger a retry next cycle.
 	state.NeedsRedeploy = true
+	// Unlike recordProjectName this may clear the name: compose is about to run
+	// without one.
+	state.ProjectName = r.config.ProjectName
 	if err := r.persistState(state); err != nil {
 		logger.Error().Err(err).Str(log.FieldPath, r.config.StateFile).Msg("Failed to save pre-deploy state")
 		return fmt.Errorf("failed to persist pre-deploy redeploy marker: %w", err)
@@ -1202,6 +1206,22 @@ func (r *Reconciler) persistState(state *DeployState) error {
 		return nil
 	}
 	return SaveState(r.config.StateFile, state)
+}
+
+// recordProjectName saves the compose project name in effect after a config
+// reload, also for a cycle that then deploys nothing, so bosun restore starts
+// the stack under the daemon's name (#1033). An empty name is not recorded here:
+// a restarted daemon has lost a name it adopted, and the containers stay in that
+// project until the next deploy, which records what it uses.
+func (r *Reconciler) recordProjectName(ctx context.Context, state *DeployState) {
+	if state.ProjectName == r.config.ProjectName {
+		return
+	}
+	state.ProjectName = r.config.ProjectName
+	if err := r.persistState(state); err != nil {
+		logger := log.ComponentCtx(ctx, log.ComponentReconcile)
+		logger.Error().Err(err).Str(log.FieldPath, r.config.StateFile).Msg("Failed to save the compose project name")
+	}
 }
 
 // recordSyncFailureAttempt tracks a consecutive-failure attempt for a
