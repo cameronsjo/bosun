@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 
 	"github.com/cameronsjo/bosun/internal/config"
@@ -448,6 +449,27 @@ func TestRunReconcile_CreatesConfiguredStateDir(t *testing.T) {
 	info, err := os.Stat(stateDir)
 	require.NoError(t, err)
 	assert.True(t, info.IsDir())
+}
+
+// TestRunReconcile_StateDirFailureStopsBeforeGit pins that a real run whose
+// state directory cannot be created reports it and never starts the pipeline.
+func TestRunReconcile_StateDirFailureStopsBeforeGit(t *testing.T) {
+	exitCode := 0
+	old := ui.SetExitFn(func(code int) { exitCode = code })
+	t.Cleanup(func() { ui.SetExitFn(old) })
+
+	parentFile := filepath.Join(t.TempDir(), "not-a-directory")
+	require.NoError(t, os.WriteFile(parentFile, []byte("occupied"), 0o600))
+	t.Setenv("REPO_URL", filepath.Join(t.TempDir(), "missing-repo"))
+	t.Setenv("BOSUN_STATE_DIR", parentFile)
+
+	output := captureAllOutput(t, func() { runReconcile(nil, nil) })
+
+	assert.Equal(t, 1, exitCode)
+	assert.Contains(t, output, "Target default failed: create state directory",
+		"the state directory error must be the target's failure, not a later Git error")
+	assert.Equal(t, 1, strings.Count(output, "Target default failed"),
+		"a run that carried on past the state directory would report a second failure")
 }
 
 func TestRunReconcile_PreparesEachTargetStateDir(t *testing.T) {
