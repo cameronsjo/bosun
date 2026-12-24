@@ -2,7 +2,7 @@
 
 ### Requirement: Recorded Compose Project Name
 
-The reconciler SHALL record a target's effective, non-empty Compose project name in its deploy state after each config reload, including in cycles that deploy nothing. When the reconciler has no name, it SHALL clear the record when `docker compose up` runs, for a deploy or a health-gate rollback, and not earlier. A dry run SHALL NOT record a name.
+The reconciler SHALL record a target's effective, non-empty Compose project name in its deploy state after each config reload, including in cycles that deploy nothing. When the reconciler has no name, it SHALL clear the record just before `docker compose up` runs, for a deploy or a health-gate rollback. A dry run SHALL NOT record a name.
 
 #### Scenario: Key removed after adoption
 
@@ -15,6 +15,16 @@ The reconciler SHALL record a target's effective, non-empty Compose project name
 - **WHEN** the state records `homelab` and the reconciler has no project name
 - **THEN** a cycle that deploys nothing, fails before `docker compose up` or skips it keeps the record
 - **AND** a deploy or a health-gate rollback that reaches `docker compose up` clears it
+
+#### Scenario: Compose up fails without a name
+
+- **WHEN** the reconciler has no project name and every compose file fails in `docker compose up`
+- **THEN** the record stays cleared, because that run may have created containers in the derived project
+
+#### Scenario: Restarted daemon has another startup name
+
+- **WHEN** the state records `homelab`, the clone sets no name and a restarted daemon has the startup name `startup`
+- **THEN** the next cycle records `startup`, even if it deploys nothing
 
 ### Requirement: Restore Uses The Recorded Project Name
 
