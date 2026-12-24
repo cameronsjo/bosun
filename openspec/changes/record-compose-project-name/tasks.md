@@ -1,7 +1,7 @@
 ## 1. Reconciler
 
 - [x] 1.1 Add `project_name` to the deploy state
-- [x] 1.2 Record a non-empty name after each config reload, and the name in use before each deploy
+- [x] 1.2 Record a non-empty name after each config reload, and clear the record just before compose up runs without a name
 
 ## 2. Restore
 
