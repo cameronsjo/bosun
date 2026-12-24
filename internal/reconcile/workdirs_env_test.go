@@ -31,6 +31,17 @@ func TestApplyWorkDirsFromEnv(t *testing.T) {
 		assert.Equal(t, "/var/log/bosun", cfg.LogDir)
 	})
 
+	t.Run("BOSUN_BACKUP_DIR wins over BACKUP_DIR", func(t *testing.T) {
+		env := map[string]string{
+			"BOSUN_BACKUP_DIR": "/prefixed/backups",
+			"BACKUP_DIR":       "/legacy/backups",
+		}
+		cfg := DefaultConfig()
+		ApplyWorkDirsFromEnv(cfg, func(k string) string { return env[k] })
+		assert.Equal(t, "/prefixed/backups", cfg.BackupDir)
+		assert.Equal(t, "/app/repo", cfg.RepoDir)
+	})
+
 	t.Run("partial override leaves the rest", func(t *testing.T) {
 		cfg := DefaultConfig()
 		ApplyWorkDirsFromEnv(cfg, func(k string) string {

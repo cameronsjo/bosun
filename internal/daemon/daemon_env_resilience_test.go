@@ -154,7 +154,7 @@ func TestConfigFromEnv_TargetsFromEnvField(t *testing.T) {
 // like the one-shot reconcile command; unset keeps the container defaults.
 func TestConfigFromEnv_WorkDirs(t *testing.T) {
 	t.Run("unset keeps container defaults", func(t *testing.T) {
-		for _, k := range []string{"REPO_DIR", "STAGING_DIR", "BACKUP_DIR", "LOG_DIR"} {
+		for _, k := range []string{"REPO_DIR", "STAGING_DIR", "BOSUN_BACKUP_DIR", "BACKUP_DIR", "LOG_DIR"} {
 			t.Setenv(k, "")
 		}
 		rcfg := ConfigFromEnv().ReconcileConfig
@@ -167,6 +167,7 @@ func TestConfigFromEnv_WorkDirs(t *testing.T) {
 	t.Run("environment overrides each directory", func(t *testing.T) {
 		t.Setenv("REPO_DIR", "/var/lib/bosun/repo")
 		t.Setenv("STAGING_DIR", "/var/lib/bosun/staging")
+		t.Setenv("BOSUN_BACKUP_DIR", "")
 		t.Setenv("BACKUP_DIR", "/var/lib/bosun/backups")
 		t.Setenv("LOG_DIR", "/var/log/bosun")
 		rcfg := ConfigFromEnv().ReconcileConfig

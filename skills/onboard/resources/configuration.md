@@ -360,9 +360,9 @@ Used by `bosun daemon` and `bosun reconcile`:
 | `BOSUN_SSH_INSECURE_HOST_KEY` | `false` | Explicit bootstrap opt-out from SSH host-key verification; strict matching is otherwise fail closed |
 | `REPO_DIR` | `/app/repo` | Local clone directory |
 | `STAGING_DIR` | `/app/staging` | Secret-bearing rendered staging and single-slot failure evidence directory; target-effective paths must be disjoint |
-| `BACKUP_DIR` | `/app/backups` | Backup directory; named targets back up under `<dir>/<target>` |
+| `BOSUN_BACKUP_DIR` | `/app/backups` | Backup directory; named targets back up under `<dir>/<target>` (legacy: `BACKUP_DIR`) |
 | `LOG_DIR` | `/app/logs` | Log directory |
-| `LOCAL_APPDATA` | `/mnt/appdata` | Local appdata path |
+| `BOSUN_LOCAL_APPDATA` | `/mnt/appdata` | Local appdata path for `bosun reconcile`; the daemon does not read it (legacy: `LOCAL_APPDATA`) |
 | `REMOTE_APPDATA` | `/mnt/user/appdata` | Remote appdata path |
 | `DEPLOY_TARGET` | *(local)* | Target host (user@host for SSH) |
 | `SECRETS_FILES` | | Comma-separated SOPS files to decrypt |

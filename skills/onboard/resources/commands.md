@@ -657,14 +657,14 @@ Restore infrastructure configs from a backup created during reconciliation.
 ```bash
 bosun restore -l                        # List available backups
 bosun restore backup-20240115-143022    # Restore a specific backup
-BACKUP_DIR=/app/backups/unraid bosun restore -l   # A named target's backups
+BOSUN_BACKUP_DIR=/app/backups/unraid bosun restore -l   # A named target's backups
 ```
 
 | Flag | Description |
 |------|-------------|
 | `-l`, `--list` | List available backups |
 
-A backup name is required; there is no "restore latest" default. The name must be a `backup-*` directory in the backup directory, and its `configs.tar.gz` must be a regular file inside the backup directory. Symlinked backup directories and archives are refused. `--list` and shell completion show only `backup-YYYYMMDD-HHMMSS` directories, the same names retention keeps, so a named target's directory under a shared backup root (for example `backup-pi`) is not listed as a backup. In a multi-target deployment each named target backs up under `<BACKUP_DIR>/<target>`, so set `BACKUP_DIR` to that directory to list or restore its backups; `restore` has no `--target` flag. Files go back to the paths they were backed up from; a backup taken under an appdata path other than `LOCAL_APPDATA` is refused before any live file changes.
+A backup name is required; there is no "restore latest" default. The name must be a `backup-*` directory in the backup directory, and its `configs.tar.gz` must be a regular file inside the backup directory. Symlinked backup directories and archives are refused. `--list` and shell completion show only `backup-YYYYMMDD-HHMMSS` directories, the same names retention keeps, so a named target's directory under a shared backup root (for example `backup-pi`) is not listed as a backup. In a multi-target deployment each named target backs up under `<BOSUN_BACKUP_DIR>/<target>`, so set `BOSUN_BACKUP_DIR` (legacy: `BACKUP_DIR`) to that directory to list or restore its backups; `restore` has no `--target` flag. Files go back to the paths they were backed up from; a backup taken under an appdata path other than `BOSUN_LOCAL_APPDATA` (legacy: `LOCAL_APPDATA`) is refused before any live file changes.
 
 A restore stops with an error if a directory below appdata is a symlink that leaves appdata, or any absolute symlink; the appdata directory itself may be a symlink.
 
@@ -672,7 +672,7 @@ After restoring, automatically runs `docker compose up -d` if `compose/core.yml`
 
 ### `bosun backup prune`
 
-Remove backups that an earlier release wrote directly under the backup root. Named targets back up under `<BACKUP_DIR>/<target>` and never use or prune those.
+Remove backups that an earlier release wrote directly under the backup root. Named targets back up under `<BOSUN_BACKUP_DIR>/<target>` and never use or prune those.
 
 ```bash
 bosun backup prune --legacy        # List legacy backups; deletes nothing
@@ -684,7 +684,7 @@ bosun backup prune --legacy --yes  # Delete them
 | `--legacy` | Select the legacy backups (required) |
 | `-y`, `--yes` | Delete the listed backups instead of only listing them |
 
-A legacy backup is a `backup-YYYYMMDD-HHMMSS` directory directly under `BACKUP_DIR` (default `/app/backups`) that holds `configs.tar.gz`. Target directories and other names are never touched. `--yes` deletes nothing unless every configured target has a verified backup newer than the newest legacy one, and only lists when `DRY_RUN` is true. The command refuses to run when no named target is configured, because the root then holds the default target's live backups. Set `BACKUP_DIR` to the shared root, not to one target's directory. The command refuses a root whose last path element is a target's name; if that really is the shared root (a target named `backups` under `/app/backups`), remove the legacy `backup-YYYYMMDD-HHMMSS` directories by hand. Run the command with the daemon's environment (`BACKUP_DIR`, `BOSUN_TARGETS`, `bosun.yaml`): it checks only the targets it can see, and prints them. If another bosun still runs without named targets on the same root, its live backups look like legacy ones.
+A legacy backup is a `backup-YYYYMMDD-HHMMSS` directory directly under `BOSUN_BACKUP_DIR` (default `/app/backups`; legacy: `BACKUP_DIR`) that holds `configs.tar.gz`. Target directories and other names are never touched. `--yes` deletes nothing unless every configured target has a verified backup newer than the newest legacy one, and only lists when `DRY_RUN` is true. Target paths must be under `BOSUN_LOCAL_APPDATA` (default `/mnt/appdata`; legacy: `LOCAL_APPDATA`), as in `bosun reconcile`. The command refuses to run when no named target is configured, because the root then holds the default target's live backups. Set `BOSUN_BACKUP_DIR` to the shared root, not to one target's directory. The command refuses a root whose last path element is a target's name; if that really is the shared root (a target named `backups` under `/app/backups`), remove the legacy `backup-YYYYMMDD-HHMMSS` directories by hand. Run the command with the daemon's environment (`BOSUN_BACKUP_DIR`, `BOSUN_TARGETS`, `bosun.yaml`): it checks only the targets it can see, and prints them. If another bosun still runs without named targets on the same root, its live backups look like legacy ones.
 
 ---
 

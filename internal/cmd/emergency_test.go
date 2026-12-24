@@ -600,6 +600,7 @@ func newRestoreFixture(t *testing.T) restoreFixture {
 	// The payload never carries compose/core.yml, so doRestore never runs
 	// docker compose in these tests.
 	writeTestTarGz(t, filepath.Join(f.outside, "configs.tar.gz"), backupOf(f.appdata))
+	t.Setenv("BOSUN_LOCAL_APPDATA", "")
 	t.Setenv("LOCAL_APPDATA", f.appdata)
 	return f
 }
@@ -745,6 +746,7 @@ func TestDoRestore_SymlinkedAppdataRoot(t *testing.T) {
 	link := filepath.Join(filepath.Dir(f.appdata), "appdata-link")
 	writeTestTarGz(t, filepath.Join(f.backupDir, "backup-20240101-000000", "configs.tar.gz"), backupOf(link))
 	require.NoError(t, os.Symlink(f.appdata, link))
+	t.Setenv("BOSUN_LOCAL_APPDATA", "")
 	t.Setenv("LOCAL_APPDATA", link)
 
 	require.NoError(t, doRestore(context.Background(), f.backupDir, "backup-20240101-000000"))

@@ -241,7 +241,7 @@ reconcile (GH#319, bosun-5qx):
   backup newer than the newest legacy one, and refuses when no named target is
   configured. A
   target name shaped like `backup-YYYYMMDD-HHMMSS` is rejected. Restore a named
-  target's backup with `BACKUP_DIR=<BackupDir>/<target> bosun restore --list`.
+  target's backup with `BOSUN_BACKUP_DIR=<BackupDir>/<target> bosun restore --list`.
 - **Bounded deadlines.** `BackupTimeout` (default 5m, overridable via
   `BOSUN_BACKUP_TIMEOUT` — accepts a Go duration or plain seconds) applies
   independently to pre-deploy creation + verification and post-success
@@ -1013,7 +1013,7 @@ beside the new one makes ssh trust either. Set
 
 These configure the reconciliation pipeline (used by daemon and one-shot modes):
 
-The daemon and `bosun reconcile` build the pipeline configuration with one shared builder, so every reconciliation setting below, and the deploy mode, health gate and health check, compose-up and backup timeouts, restart breaker, content-hash sync, remove-orphans and safety-override variables, means the same on both. Only `LOCAL_APPDATA`, `REMOTE_APPDATA`, `FORCE` and the command's flags are the one-shot's own. `--local` wins over `BOSUN_DEPLOY_MODE`. `--remote` overrides `BOSUN_DEPLOY_MODE=local` with a warning, so the named host is used; `--local --remote` still forces local.
+The daemon and `bosun reconcile` build the pipeline configuration with one shared builder, so every reconciliation setting below, and the deploy mode, health gate and health check, compose-up and backup timeouts, restart breaker, content-hash sync, remove-orphans and safety-override variables, means the same on both. Only `BOSUN_LOCAL_APPDATA`, `REMOTE_APPDATA`, `FORCE` and the command's flags are the one-shot's own. `--local` wins over `BOSUN_DEPLOY_MODE`. `--remote` overrides `BOSUN_DEPLOY_MODE=local` with a warning, so the named host is used; `--local --remote` still forces local.
 
 | Variable | Default | Description |
 |----------|---------|-------------|
@@ -1024,9 +1024,9 @@ The daemon and `bosun reconcile` build the pipeline configuration with one share
 | `BOSUN_SSH_KEY` | conventional SSH paths | Private key fallback for SSH Git URLs; `SSH_AUTH_SOCK` takes precedence |
 | `REPO_DIR` | `/app/repo` | Local clone directory |
 | `STAGING_DIR` | `/app/staging` | Secret-bearing rendered staging and single-slot failure evidence directory |
-| `BACKUP_DIR` | `/app/backups` | Backup directory; named targets use `<dir>/<target>` |
+| `BOSUN_BACKUP_DIR` | `/app/backups` | Backup directory; named targets use `<dir>/<target>` (legacy: `BACKUP_DIR`) |
 | `LOG_DIR` | `/app/logs` | Log directory |
-| `LOCAL_APPDATA` | `/mnt/appdata` | Local appdata path |
+| `BOSUN_LOCAL_APPDATA` | `/mnt/appdata` | Local appdata path (legacy: `LOCAL_APPDATA`) |
 | `REMOTE_APPDATA` | `/mnt/user/appdata` | Remote appdata path |
 | `DEPLOY_TARGET` | *(local)* | Target host for remote deployment |
 | `SECRETS_FILES` | | Comma-separated SOPS encrypted files |
