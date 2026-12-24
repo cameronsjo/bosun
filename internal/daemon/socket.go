@@ -15,7 +15,6 @@ import (
 	"time"
 
 	"github.com/cameronsjo/bosun/internal/log"
-	"github.com/cameronsjo/bosun/internal/reconcile"
 	"github.com/cameronsjo/bosun/internal/ui"
 )
 
@@ -223,7 +222,7 @@ func decodeTriggerRequest(w http.ResponseWriter, r *http.Request) (TriggerReques
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil && !errors.Is(err, io.EOF) {
 		var maxErr *http.MaxBytesError
 		if errors.As(err, &maxErr) {
-			http.Error(w, "Request body too large", http.StatusRequestEntityTooLarge)
+			http.Error(w, "Request body too large", http.StatusBadRequest)
 			return req, false
 		}
 		http.Error(w, "Invalid JSON", http.StatusBadRequest)
@@ -271,49 +270,17 @@ func (s *SocketServer) handleTrigger(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-	if !s.authorizeMutation(w, r) {
-		return
-	}
-
-	// Parse request (optional body) under a size cap. Do not gate on
-	// ContentLength — it may be -1 (unknown) when the client omits it.
-	req, ok := decodeTriggerRequest(w, r)
-	if !ok {
-		return
-	}
-
-	// Default source. The caller-supplied attribution becomes a zerolog field,
-	// a span attribute, and a persisted state.json value, so it gets the same
-	// control-strip-and-cap boundary as webhook pusher names here rather than
-	// relying on every client (the standalone webhook receiver included) to
-	// apply it before forwarding.
-	source := SanitizeWebhookPusherName(req.Source)
-	if source == "" {
-		source = "socket"
-	}
-
-	// Add peer info if available
-	if peerInfo := getPeerInfo(r); peerInfo != "" {
-		source = fmt.Sprintf("%s (pid:%s)", source, peerInfo)
-	}
-
-	// Trigger reconcile under the daemon lifecycle rather than the request
-	// context, which ends as soon as this 202 response is written.
-	if !s.daemon.startReconcileGoroutine(r.Context(), func(ctx context.Context) {
-		if err := s.daemon.runTriggerReconcile(ctx, source, req.Force); err != nil {
-			ui.Error("Socket-triggered reconciliation failed: %v", err)
-		}
-	}) {
-		http.Error(w, "Daemon is shutting down", http.StatusServiceUnavailable)
-		return
-	}
-
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(http.StatusAccepted)
-	_ = json.NewEncoder(w).Encode(TriggerResponse{
-		Status:  "accepted",
-		Message: "Reconciliation triggered",
+	acceptTrigger(w, r, s.daemon, triggerSpec{
+		defaultSource: "socket",
+		suffix: func(r *http.Request) string {
+			if peerInfo := getPeerInfo(r); peerInfo != "" {
+				return fmt.Sprintf(" (pid:%s)", peerInfo)
+			}
+			return ""
+		},
+		failurePrefix: "Socket-triggered",
 	})
+	s.authorizeMutation(w, r)
 }
 
 // authorizeMutation enforces the socket's peer-credential trust boundary.
@@ -367,29 +334,7 @@ func (s *SocketServer) handleStatus(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	lastReconcile, lastErr := s.daemon.LastReconcile()
-
-	// Determine state
-	s.daemon.reconcileMu.Lock()
-	reconciling := s.daemon.reconciling
-	s.daemon.reconcileMu.Unlock()
-
-	resp := StatusResponse{
-		State:  reconcileStateString(reconciling),
-		Uptime: time.Since(startTime).Round(time.Second).String(),
-	}
-	resp.Targets = s.daemon.detailedTargetStatuses()
-
-	if !lastReconcile.IsZero() {
-		resp.LastReconcile = &lastReconcile
-	}
-
-	if lastErr != nil {
-		resp.LastError = reconcile.SanitizeGitText(lastErr.Error())
-	}
-
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(resp)
+	writeStatus(w, s.daemon)
 }
 
 // handleHealth handles GET /health requests.
@@ -399,15 +344,7 @@ func (s *SocketServer) handleHealth(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	status := s.daemon.HealthStatus()
-	response := publicHealthResponse(status)
-
-	w.Header().Set("Content-Type", "application/json")
-	if status.Status != "healthy" {
-		w.WriteHeader(http.StatusServiceUnavailable)
-	}
-
-	_ = json.NewEncoder(w).Encode(response)
+	writeHealth(w, s.daemon)
 }
 
 // handleConfig handles GET /config requests.

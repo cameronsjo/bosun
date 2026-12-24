@@ -363,39 +363,16 @@ func (d *Daemon) handleAPITrigger(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Parse request under a size cap. Do not gate on ContentLength — it may be
-	// -1 (unknown) when the client does not set it explicitly.
-	req, ok := decodeTriggerRequest(w, r)
-	if !ok {
+	req, outcome := acceptTrigger(w, r, d, triggerSpec{defaultSource: "webui"})
+	switch outcome {
+	case triggerRejected:
 		logger.Warn().Msg("Rejected trigger request: oversized or invalid JSON body")
-		return
+	case triggerAccepted:
+		logger.Info().
+			Str(log.FieldSource, req.Source).
+			Bool("force", req.Force).
+			Msg("Reconciliation trigger accepted via API")
 	}
-
-	source := SanitizeWebhookPusherName(req.Source)
-	if source == "" {
-		source = "webui"
-	}
-
-	// Trigger reconcile under the daemon lifecycle while retaining request log
-	// fields. The request context itself ends with this response.
-	if !d.startReconcileGoroutine(r.Context(), func(ctx context.Context) {
-		_ = d.runTriggerReconcile(ctx, source, req.Force)
-	}) {
-		http.Error(w, "Daemon is shutting down", http.StatusServiceUnavailable)
-		return
-	}
-
-	logger.Info().
-		Str(log.FieldSource, source).
-		Bool("force", req.Force).
-		Msg("Reconciliation trigger accepted via API")
-
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(http.StatusAccepted)
-	_ = json.NewEncoder(w).Encode(TriggerResponse{
-		Status:  "accepted",
-		Message: "Reconciliation triggered",
-	})
 }
 
 // handleAPIDrift handles GET /api/drift.

@@ -4,7 +4,6 @@ package daemon
 import (
 	"context"
 	"crypto/subtle"
-	"encoding/json"
 	"net"
 	"net/http"
 	"strings"
@@ -12,7 +11,6 @@ import (
 	"time"
 
 	"github.com/cameronsjo/bosun/internal/log"
-	"github.com/cameronsjo/bosun/internal/reconcile"
 	"github.com/cameronsjo/bosun/internal/ui"
 )
 
@@ -207,40 +205,11 @@ func (s *TCPServer) handleTrigger(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Parse request under a size cap.
-	req, ok := decodeTriggerRequest(w, r)
-	if !ok {
-		return
-	}
-
-	// Default source with TCP identifier. The caller-supplied attribution
-	// reaches the same sinks as the Unix socket's — a zerolog field, a span
-	// attribute, a persisted state.json value, and console output that does not
-	// quote the message — so it gets the same control-strip-and-cap boundary.
-	// Bearer-token gating narrows who can reach this, it does not make the
-	// string trustworthy.
-	source := SanitizeWebhookPusherName(req.Source)
-	if source == "" {
-		source = "tcp"
-	}
-	source = source + " (tcp:" + r.RemoteAddr + ")"
-
-	// Trigger reconcile under the daemon lifecycle rather than the request
-	// context, which ends as soon as this 202 response is written.
-	if !s.daemon.startReconcileGoroutine(r.Context(), func(ctx context.Context) {
-		if err := s.daemon.runTriggerReconcile(ctx, source, req.Force); err != nil {
-			ui.Error("TCP-triggered reconciliation failed: %v", err)
-		}
-	}) {
-		http.Error(w, "Daemon is shutting down", http.StatusServiceUnavailable)
-		return
-	}
-
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(http.StatusAccepted)
-	_ = json.NewEncoder(w).Encode(TriggerResponse{
-		Status:  "accepted",
-		Message: "Reconciliation triggered",
+	// authMiddleware has already checked the bearer token.
+	acceptTrigger(w, r, s.daemon, triggerSpec{
+		defaultSource: "tcp",
+		suffix:        func(r *http.Request) string { return " (tcp:" + r.RemoteAddr + ")" },
+		failurePrefix: "TCP-triggered",
 	})
 }
 
@@ -251,28 +220,7 @@ func (s *TCPServer) handleStatus(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	lastReconcile, lastErr := s.daemon.LastReconcile()
-
-	s.daemon.reconcileMu.Lock()
-	reconciling := s.daemon.reconciling
-	s.daemon.reconcileMu.Unlock()
-
-	resp := StatusResponse{
-		State:  reconcileStateString(reconciling),
-		Uptime: time.Since(startTime).Round(time.Second).String(),
-	}
-	resp.Targets = s.daemon.detailedTargetStatuses()
-
-	if !lastReconcile.IsZero() {
-		resp.LastReconcile = &lastReconcile
-	}
-
-	if lastErr != nil {
-		resp.LastError = reconcile.SanitizeGitText(lastErr.Error())
-	}
-
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(resp)
+	writeStatus(w, s.daemon)
 }
 
 // handleHealth handles GET /health requests.
@@ -282,13 +230,5 @@ func (s *TCPServer) handleHealth(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	status := s.daemon.HealthStatus()
-	response := publicHealthResponse(status)
-
-	w.Header().Set("Content-Type", "application/json")
-	if status.Status != "healthy" {
-		w.WriteHeader(http.StatusServiceUnavailable)
-	}
-
-	_ = json.NewEncoder(w).Encode(response)
+	writeHealth(w, s.daemon)
 }
