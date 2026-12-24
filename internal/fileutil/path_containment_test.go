@@ -317,3 +317,54 @@ func TestDirectoryCopiesUseComponentAwareContainment(t *testing.T) {
 		})
 	}
 }
+
+func TestPathContains(t *testing.T) {
+	t.Parallel()
+
+	base := t.TempDir()
+	root := filepath.Join(base, "app")
+	require.NoError(t, os.MkdirAll(filepath.Join(root, "nested"), 0o755))
+	blocker := filepath.Join(base, "blocker")
+	require.NoError(t, os.WriteFile(blocker, []byte("not a directory"), 0o644))
+
+	tests := []struct {
+		name string
+		root string
+		path string
+		want bool
+	}{
+		{name: "equal", root: root, path: root, want: true},
+		{name: "existing descendant", root: root, path: filepath.Join(root, "nested"), want: true},
+		{name: "missing descendant", root: root, path: filepath.Join(root, "missing", "child"), want: true},
+		{name: "missing root", root: filepath.Join(base, "missing"), path: filepath.Join(base, "missing", "child"), want: true},
+		{name: "ancestor", root: root, path: base, want: false},
+		{name: "sibling with shared prefix", root: root, path: filepath.Join(base, "application"), want: false},
+		{name: "child whose name starts with dots", root: root, path: filepath.Join(root, "..data"), want: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			got, err := PathContains(tt.root, tt.path)
+
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, got)
+		})
+	}
+
+	if runtime.GOOS == "windows" {
+		return // Windows reports a non-directory ancestor as path-not-found.
+	}
+	t.Run("unresolvable root", func(t *testing.T) {
+		t.Parallel()
+		contains, err := PathContains(filepath.Join(blocker, "child"), root)
+		require.ErrorContains(t, err, "resolve containing path")
+		assert.False(t, contains)
+	})
+	t.Run("unresolvable path", func(t *testing.T) {
+		t.Parallel()
+		contains, err := PathContains(root, filepath.Join(blocker, "child"))
+		require.ErrorContains(t, err, "resolve contained path")
+		assert.False(t, contains)
+	})
+}

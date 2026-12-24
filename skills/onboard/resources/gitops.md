@@ -116,6 +116,12 @@ Verified real deployments remove staging only after the health gate, hooks, and
 post-deploy verification. A cleanup failure is warning-only when the remaining
 tree is proven owner-only; otherwise it prevents deployment success.
 
+Keep `STAGING_DIR`, and the host path mounted there, outside the directories
+bosun deploys to. With
+`BOSUN_CONTENT_HASH_SYNC=false` a deploy whose staging source is the target or
+lies inside it fails before that target changes, because the swap deletes the old
+target. An overlap that exists only through a bind mount is not detected.
+
 Before stage 4 looks up the Age key, Bosun rejects malformed SOPS files. The
 file must be valid YAML with a `sops` metadata mapping, a non-empty MAC, a valid
 RFC3339 `lastmodified` timestamp, and at least one key recipient containing a

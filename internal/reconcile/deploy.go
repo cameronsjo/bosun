@@ -397,6 +397,17 @@ func (d *DeployOps) deployLocalManaged(ctx context.Context, sourceDir, targetDir
 		return fmt.Errorf("create target parent: %w", err)
 	}
 
+	// CopyDir cannot see this overlap: it copies into the sibling temp directory.
+	sourceInTarget, err := swapDeletesSource(targetDir, sourceDir)
+	if err != nil {
+		logger.Error().Err(err).Str("target", targetDir).Msg("Failed to deploy locally. Reason: cannot compare source and target paths")
+		return fmt.Errorf("compare deploy source and target: %w", err)
+	}
+	if sourceInTarget {
+		logger.Error().Str(log.FieldPath, sourceDir).Str("target", targetDir).Msg("Failed to deploy locally. Reason: source is inside the target")
+		return fmt.Errorf("deploy source %s must not be the target %s or inside it: the swap deletes the old target and everything in it", sourceDir, targetDir)
+	}
+
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -490,6 +501,23 @@ func (d *DeployOps) deployLocalManaged(ctx context.Context, sourceDir, targetDir
 		Int64(log.FieldDurationMS, log.DurationMS(start)).
 		Msg("Successfully deployed files locally (atomic swap)")
 	return nil
+}
+
+// swapDeletesSource reports whether an atomic swap of targetDir would delete
+// sourceDir: the swap moves the old target aside and then removes it, so a
+// source at or below it goes too. A missing target removes nothing, and for a
+// symlinked target the swap removes only the link. A bind mount that exposes
+// the target's contents under another path is not detected.
+func swapDeletesSource(targetDir, sourceDir string) (bool, error) {
+	// Deliberately inverted, with errors dropped, to see the new tests fail.
+	info, err := os.Lstat(targetDir)
+	if err != nil {
+		return false, nil
+	}
+	if info.Mode()&os.ModeSymlink != 0 {
+		return true, nil
+	}
+	return fileutil.PathContains(targetDir, sourceDir)
 }
 
 // removeStaleFilesUnderRoot prunes files under targetDir that bosun deployed on

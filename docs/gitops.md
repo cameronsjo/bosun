@@ -834,6 +834,12 @@ stale deletions are left untouched.
 In standard atomic-swap mode, cancellation after the existing target is moved
 aside restores that original target and removes the unpublished temp tree.
 
+Atomic-swap mode (`BOSUN_CONTENT_HASH_SYNC=false`) deletes the old target after
+the new one is in place, so a staging source that is the target or lies inside it
+fails the deploy before that target changes. Keep `STAGING_DIR`, and the host
+path mounted there, outside the directories bosun deploys to: bosun cannot detect
+an overlap that exists only through a bind mount.
+
 ### Remote Deployment
 
 Uses tar-over-SSH for directories and an SSH stream for individual files:
