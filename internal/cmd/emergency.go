@@ -635,6 +635,9 @@ func doRestore(ctx context.Context, backupDir, backupName string) error {
 	if err := deployRestoredConfigs(ctx, payloadDir, targetDir); err != nil {
 		return fmt.Errorf("failed to deploy restored configs: %w", err)
 	}
+	// Modes are kept but owners are not, so a private file can become unreadable
+	// to the service that owned it.
+	ui.Warning("Restored files belong to the user running bosun. Use chown if a service needs another owner")
 
 	// Run compose up if compose file exists
 	composeFile := filepath.Join(targetDir, "compose", "core.yml")
