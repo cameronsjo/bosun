@@ -87,8 +87,7 @@ func runRender(cmd *cobra.Command, args []string) {
 	}
 
 	// Decrypt secrets
-	sops := reconcile.NewSOPSOps()
-	secrets, err := sops.DecryptToMap(ctx, secretsFile)
+	secrets, err := decryptRenderSecrets(ctx, secretsFile)
 	if err != nil {
 		ui.Error("Failed to decrypt secrets: %v", err)
 		os.Exit(1)
@@ -125,6 +124,15 @@ func runRender(cmd *cobra.Command, args []string) {
 		os.Exit(1)
 	}
 	_, _ = ui.Green.Printf("\n✓ All templates rendered successfully\n")
+}
+
+// decryptRenderSecrets checks the Age identity first, as the daemon and
+// reconcile do at startup, then decrypts secretsFile.
+func decryptRenderSecrets(ctx context.Context, secretsFile string) (map[string]any, error) {
+	if err := reconcile.ValidateAgeIdentityForSecrets([]string{secretsFile}); err != nil {
+		return nil, err
+	}
+	return reconcile.NewSOPSOps().DecryptToMap(ctx, secretsFile)
 }
 
 func renderTemplate(ctx context.Context, tmplPath string, secrets map[string]any, outputDir, includeDir string) error {

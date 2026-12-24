@@ -149,7 +149,7 @@ checked with SOPS's own rules for that variable (whitespace-separated keys,
 `#` comment lines): a value SOPS would reject fails with an error naming
 `SOPS_AGE_KEY`, even beside a valid key file; a blank or comment-only value
 counts as unset and falls through; a passphrase-encrypted value is accepted with
-a warning. The value is never logged or echoed. A resolved
+one warning at startup, and a bad header or passphrase fails at decryption. The value is never logged or echoed. A resolved
 file must be regular, non-empty, and contain at least one parseable Age
 identity; Bosun rejects missing, directory, empty, and malformed mounts before
 decryption. Pre-create container file-bind sources because Docker can create a
@@ -184,7 +184,7 @@ Before deploying new configs, bosun tars the **deployed config footprint** —
 the files it renders into staging, mapped onto their appdata destinations — into
 a timestamped `backup-YYYYMMDD-HHMMSS/configs.tar.gz` under `BackupDir`, verifies
 that the archive lists and that every member reads to EOF under the caller
-deadline and total 10 GiB decompression bound. After the deploy clears its
+deadline and total 10 GiB decompressed-stream bound. After the deploy clears its
 health checks, post-sync hooks, and post-deploy verification gates, bosun prunes
 to the most recent `BackupsToKeep` **valid** backups (default 5). With
 `BackupsToKeep: 1`, the prior known-good remains alongside the fresh snapshot

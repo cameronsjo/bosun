@@ -218,6 +218,8 @@ func (m *MockDockerAPI) Close() error {
 
 // Reset resets all call counters.
 func (m *MockDockerAPI) Reset() {
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	m.PingCalls = 0
 	m.ContainerListCalls = 0
 	m.ContainerInspectCalls = 0

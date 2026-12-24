@@ -470,7 +470,7 @@ func copyFileIfChangedDeferredAtRootWithSource(
 			// replaced since then is refused rather than compared.
 			if !os.SameFile(hashed, opened) {
 				_ = srcFile.Close()
-				return false, nil, fmt.Errorf("source changed while comparing %s", src)
+				return false, nil, fmt.Errorf("%w %s", errSourceChanged, src)
 			}
 			// Both sizes come from the open descriptors. Resolving dst by path
 			// here would reopen the swapped-ancestor window that pinning closes.
