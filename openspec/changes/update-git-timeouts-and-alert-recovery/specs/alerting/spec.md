@@ -10,7 +10,9 @@ The configuration SHALL support:
 - `twilio_account_sid` (env: `TWILIO_ACCOUNT_SID`), `twilio_auth_token` (env: `TWILIO_AUTH_TOKEN`), `twilio_from_number` (env: `TWILIO_FROM_NUMBER`), `twilio_to_numbers`
 - `on_success` (bool, default: false), `on_failure` (bool, default: true), and `on_recovery` (bool, default: true)
 
-Each gate SHALL resolve from its own key only. `on_failure` SHALL default to true whenever it is not explicitly set, whatever `on_success` is set to, and an explicit `false` SHALL be honored. This matches the `fix-alert-gate-defaults` change, which modifies the same requirement.
+Each gate SHALL resolve from its own key only. A key that is unset takes that gate's default whatever the other gates are set to, and an explicit `false` SHALL be honored.
+
+`on_failure` SHALL default to true whenever it is not explicitly set, whatever `on_success` is set to.
 
 `on_recovery` SHALL default to true whenever it is not explicitly set, unconditionally â€” it is not coupled to `on_success` or `on_failure`.
 
@@ -27,6 +29,21 @@ The default SHALL be applied everywhere an alert configuration is constructed â€
 - **THEN** `on_failure` is true
 - **AND** `on_recovery` is true
 - **AND** `on_success` is false
+
+#### Scenario: Setting on_success alone keeps failure alerts on
+
+- **GIVEN** a configuration file with `on_success: true` and no `on_failure` or `on_recovery` setting
+- **WHEN** the configuration is loaded
+- **THEN** `on_success` is true
+- **AND** `on_failure` is true
+- **AND** `on_recovery` is true
+
+#### Scenario: Explicit false is honored
+
+- **GIVEN** a configuration file with `on_success: true` and `on_failure: false`
+- **WHEN** the configuration is loaded
+- **THEN** `on_failure` is false
+- **AND** `on_success` is true
 
 #### Scenario: Recovery gate is independent of the success gate
 
