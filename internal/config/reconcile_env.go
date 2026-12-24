@@ -29,7 +29,7 @@ type ReconcileEnvOptions struct {
 // ReconcileEnvResult is what BuildReconcileConfigFromEnv produced. The errors
 // are returned, not acted on: what to do with each is the caller's policy. The
 // one-shot command refuses to run; the daemon fails startup on an invalid hook
-// config, a secrets error or a list error.
+// config, a secrets error, an alert gate error or a list error.
 type ReconcileEnvResult struct {
 	Config *reconcile.Config
 	// Project is the loaded project config, or nil when ProjectErr is set.
@@ -42,6 +42,10 @@ type ReconcileEnvResult struct {
 	SecretsErr error
 	// ListErrs are the JSON list overrides that were set but did not decode.
 	ListErrs []*reconcile.EnvParseError
+	// AlertGateErr is set when a BOSUN_ALERT_ON_* variable is not a boolean.
+	// Every caller must refuse it: falling back to the default would leave a
+	// gate in a state nobody chose.
+	AlertGateErr error
 }
 
 // InvalidProjectConfig reports whether ProjectErr is one a caller must refuse
@@ -60,7 +64,8 @@ func (r *ReconcileEnvResult) InvalidProjectConfig() bool {
 // Precedence for every setting that has a project-config key: an environment
 // variable that is set and parses wins, then the project config, then the
 // reconcile.DefaultConfig value. A variable that is set but does not parse is
-// logged and ignored, except the JSON list overrides (ListErrs).
+// logged and ignored, except the JSON list overrides (ListErrs) and the alert
+// gates (AlertGateErr).
 func BuildReconcileConfigFromEnv(opts ReconcileEnvOptions) *ReconcileEnvResult {
 	res := &ReconcileEnvResult{}
 	cfg := reconcile.DefaultConfig()
@@ -153,6 +158,13 @@ func BuildReconcileConfigFromEnv(opts ReconcileEnvOptions) *ReconcileEnvResult {
 			cfg.RemoveOrphans.SetFromFile(projectCfg.RemoveOrphans())
 		}
 	}
+
+	// Applied outside the project-file branch so the gates also work with no
+	// project config. With one, GetAlertConfig already resolved the same
+	// variables and this only collects the error.
+	gates := AlertConfig{OnFailure: cfg.OnFailure, OnSuccess: cfg.OnSuccess, OnRecovery: cfg.OnRecovery}
+	res.AlertGateErr = applyAlertGatesFromEnv(&gates, os.Getenv)
+	cfg.OnFailure, cfg.OnSuccess, cfg.OnRecovery = gates.OnFailure, gates.OnSuccess, gates.OnRecovery
 
 	// Wire the config reloader so the reconciler re-reads bosun.yaml from the
 	// repo after each pull.

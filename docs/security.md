@@ -52,10 +52,10 @@ applies to `SOPS_AGE_KEY`: a value SOPS would reject fails startup, while a
 blank or comment-only value counts as unset and falls through to the files.
 Bosun never logs, returns, or displays the inline value or its parse error,
 since either can carry key bytes; the error names only the variable. A
-passphrase-encrypted inline identity is accepted with a warning, because it
-cannot be checked without the passphrase. Resolved files must be regular,
-non-empty, and contain at least one parseable Age identity. Bosun rejects an
-invalid file before decryption and explains that Docker can create a directory
+passphrase-encrypted inline identity whose text decodes is accepted with a
+warning at startup; a bad header or passphrase fails only at decryption.
+Resolved files must be regular, non-empty, and contain at least one parseable
+Age identity. Bosun rejects an invalid file before decryption and explains that Docker can create a directory
 when a file bind-mount source is missing. When secrets files are configured,
 daemon and one-shot startup perform this validation before Git; the daemon
 binds no API listeners on failure.

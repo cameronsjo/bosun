@@ -35,21 +35,23 @@ var backupPruneCmd = &cobra.Command{
 	Short: "Remove legacy backups from the shared backup root",
 	Long: `Remove backups that an earlier release wrote directly under the backup root.
 
-Named targets back up under <BACKUP_DIR>/<target> and never use or prune
-<BACKUP_DIR>/backup-YYYYMMDD-HHMMSS. This command lists those legacy backups.
+Named targets back up under <BOSUN_BACKUP_DIR>/<target> and never use or prune
+<BOSUN_BACKUP_DIR>/backup-YYYYMMDD-HHMMSS. This command lists those legacy backups.
 With --yes it deletes them.
 
 Nothing is deleted unless every configured target has a verified backup that is
 newer than the newest legacy one. The command refuses to run when no named
 target is configured, because the backup root then holds the live backups.
 
-Run it with the daemon's environment (BACKUP_DIR, BOSUN_TARGETS, bosun.yaml): it
-checks only the targets it can see, and prints them.
+Run it with the daemon's environment (BOSUN_BACKUP_DIR, BOSUN_TARGETS,
+bosun.yaml): it checks only the targets it can see, and prints them.
 
 Environment:
-  BACKUP_DIR    - Backup root (default: /app/backups)
-  BOSUN_TARGETS - Targets, overriding bosun.yaml
-  DRY_RUN       - When true, --yes only lists`,
+  BOSUN_BACKUP_DIR    - Backup root (default: /app/backups; legacy: BACKUP_DIR)
+  BOSUN_LOCAL_APPDATA - Appdata root that target paths must be under
+                        (default: /mnt/appdata; legacy: LOCAL_APPDATA)
+  BOSUN_TARGETS       - Targets, overriding bosun.yaml
+  DRY_RUN             - When true, --yes only lists`,
 	Example: `  bosun backup prune --legacy        # List legacy backups
   bosun backup prune --legacy --yes  # Delete them`,
 	Args: cobra.NoArgs,
@@ -81,7 +83,7 @@ func runBackupPrune(cmd *cobra.Command, args []string) error {
 	}
 	cfg := res.Config
 	// As in reconcile: target paths are confined to this appdata root.
-	cfg.LocalAppdataPath = cmp.Or(os.Getenv("LOCAL_APPDATA"), cfg.LocalAppdataPath)
+	cfg.LocalAppdataPath = cmp.Or(config.BosunEnv("LOCAL_APPDATA"), cfg.LocalAppdataPath)
 	targets, err := cfg.ResolveTargets()
 	if err != nil {
 		return fmt.Errorf("resolve targets: %w", err)
@@ -117,7 +119,7 @@ func checkPruneEnv() error {
 	return nil
 }
 
-// checkSharedBackupRoot refuses a root named like a target. BACKUP_DIR set to
+// checkSharedBackupRoot refuses a root named like a target. BOSUN_BACKUP_DIR set to
 // <root>/<target>, as for 'bosun restore', makes that target's live backups look
 // legacy, and a reconcile run with the same setting would even add a newer
 // nested backup that satisfies checkFreshTargetBackup. A shared root that really
@@ -129,7 +131,7 @@ func checkSharedBackupRoot(backupDir string, targets []reconcile.Target) error {
 	}
 	for _, target := range targets {
 		if strings.EqualFold(filepath.Base(abs), target.Name) {
-			return fmt.Errorf("backup root %s is named like target %s, so it may hold that target's live backups: set BACKUP_DIR to the shared root, or if this is the shared root, remove the legacy backups by hand", abs, target.Name)
+			return fmt.Errorf("backup root %s is named like target %s, so it may hold that target's live backups: set BOSUN_BACKUP_DIR to the shared root, or if this is the shared root, remove the legacy backups by hand", abs, target.Name)
 		}
 	}
 	return nil

@@ -250,3 +250,38 @@ func TestVerifyArchiveIntegrity_ChargesTrailingStreamToBudget(t *testing.T) {
 	require.Error(t, err)
 	assert.ErrorIs(t, err, ErrBackupTooLarge)
 }
+
+// TestVerifyArchiveIntegrity_ChargesHeadersAndPaddingToBudget pins that the
+// verifier counts the whole decompressed stream, as the rollback extractor
+// does, so an archive that passes verification is not refused as too large at
+// rollback. The entry bodies alone are far below either budget.
+func TestVerifyArchiveIntegrity_ChargesHeadersAndPaddingToBudget(t *testing.T) {
+	tarFile := filepath.Join(t.TempDir(), "configs.tar.gz")
+	raw := goTarBytes(t, "a.yml", "b.yml", "c.yml")
+	writeGzipBytes(t, tarFile, raw)
+
+	for _, tt := range []struct {
+		name    string
+		budget  int64
+		tooLong bool
+	}{
+		{name: "exactly the stream size", budget: int64(len(raw))},
+		{name: "one byte short", budget: int64(len(raw)) - 1, tooLong: true},
+		{name: "overflow while reading a header", budget: 1100, tooLong: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			verifyErr := verifyArchiveIntegrity(context.Background(), tarFile, tt.budget)
+			_, cleanup, extractErr := safeExtractBackupBounded(context.Background(), tarFile, tt.budget)
+			defer cleanup()
+
+			if !tt.tooLong {
+				require.NoError(t, verifyErr)
+				require.NoError(t, extractErr)
+				return
+			}
+			require.ErrorIs(t, verifyErr, ErrBackupTooLarge)
+			require.ErrorIs(t, extractErr, ErrBackupTooLarge)
+			assert.ErrorContains(t, verifyErr, "limit ")
+		})
+	}
+}

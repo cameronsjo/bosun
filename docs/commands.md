@@ -599,7 +599,7 @@ Forcefully removes a container. Use with caution.
 
 ### backup prune
 
-Remove backups that an earlier release wrote directly under the backup root. Named targets back up under `<BACKUP_DIR>/<target>` and never use or prune those.
+Remove backups that an earlier release wrote directly under the backup root. Named targets back up under `<BOSUN_BACKUP_DIR>/<target>` and never use or prune those.
 
 ```bash
 bosun backup prune --legacy        # List legacy backups; deletes nothing
@@ -611,7 +611,7 @@ bosun backup prune --legacy --yes  # Delete them
 | `--legacy` | Select the legacy backups (required) |
 | `-y`, `--yes` | Delete the listed backups instead of only listing them |
 
-A legacy backup is a `backup-YYYYMMDD-HHMMSS` directory directly under `BACKUP_DIR` (default `/app/backups`) that holds `configs.tar.gz`. Target directories and other names are never touched. `--yes` deletes nothing unless every configured target has a verified backup newer than the newest legacy one, and only lists when `DRY_RUN` is true. The command refuses to run when no named target is configured, because the root then holds the default target's live backups. Set `BACKUP_DIR` to the shared root, not to one target's directory. The command refuses a root whose last path element is a target's name; if that really is the shared root (a target named `backups` under `/app/backups`), remove the legacy `backup-YYYYMMDD-HHMMSS` directories by hand. Run the command with the daemon's environment (`BACKUP_DIR`, `BOSUN_TARGETS`, `bosun.yaml`): it checks only the targets it can see, and prints them. If another bosun still runs without named targets on the same root, its live backups look like legacy ones.
+A legacy backup is a `backup-YYYYMMDD-HHMMSS` directory directly under `BOSUN_BACKUP_DIR` (default `/app/backups`; legacy: `BACKUP_DIR`) that holds `configs.tar.gz`. Target directories and other names are never touched. `--yes` deletes nothing unless every configured target has a verified backup newer than the newest legacy one, and only lists when `DRY_RUN` is true. Target paths must be under `BOSUN_LOCAL_APPDATA` (default `/mnt/appdata`; legacy: `LOCAL_APPDATA`), as in `bosun reconcile`. The command refuses to run when no named target is configured, because the root then holds the default target's live backups. Set `BOSUN_BACKUP_DIR` to the shared root, not to one target's directory. The command refuses a root whose last path element is a target's name; if that really is the shared root (a target named `backups` under `/app/backups`), remove the legacy `backup-YYYYMMDD-HHMMSS` directories by hand. Run the command with the daemon's environment (`BOSUN_BACKUP_DIR`, `BOSUN_TARGETS`, `bosun.yaml`): it checks only the targets it can see, and prints them. If another bosun still runs without named targets on the same root, its live backups look like legacy ones.
 
 ## Daemon Commands
 
@@ -931,9 +931,9 @@ record that a retraction was delivered.
 | `BOSUN_GIT_TOKEN` | Private HTTPS Git Basic-auth password/token; requires `BOSUN_GIT_USERNAME` | Unset |
 | `REPO_DIR` | Local repo directory | `/app/repo` |
 | `STAGING_DIR` | Staging directory | `/app/staging` |
-| `BACKUP_DIR` | Backup directory; named targets use `<dir>/<target>` | `/app/backups` |
+| `BOSUN_BACKUP_DIR` | Backup directory; named targets use `<dir>/<target>` (legacy: `BACKUP_DIR`) | `/app/backups` |
 | `LOG_DIR` | Log directory | `/app/logs` |
-| `LOCAL_APPDATA` | Local appdata path | `/mnt/appdata` |
+| `BOSUN_LOCAL_APPDATA` | Local appdata path (legacy: `LOCAL_APPDATA`) | `/mnt/appdata` |
 | `REMOTE_APPDATA` | Remote appdata path | `/mnt/user/appdata` |
 | `DEPLOY_TARGET` | Target host | Local if unset |
 | `SECRETS_FILES` | Comma-separated SOPS files | None |
@@ -942,10 +942,11 @@ record that a retraction was delivered.
 
 `SECRETS_FILES` and `BOSUN_SECRETS_FILE` are both comma-separated, trimmed,
 with empty entries dropped — the same parsing the daemon applies. `REPO_DIR`,
-`STAGING_DIR`, `BACKUP_DIR` and `LOG_DIR` are read the same way by the one-shot
+`STAGING_DIR`, `BOSUN_BACKUP_DIR` and `LOG_DIR` are read the same way by the one-shot
 command and the daemon; unset, they keep the container image's `/app/...`
 defaults. The unit from `bosun init --systemd` sets them under `/var/lib/bosun`
-and `/var/log/bosun`. `LOCAL_APPDATA` and `REMOTE_APPDATA` are read by the
+and `/var/log/bosun`, using the legacy `BACKUP_DIR` so that either name in
+`/etc/bosun/bosund.env` overrides it. `BOSUN_LOCAL_APPDATA` and `REMOTE_APPDATA` are read by the
 one-shot command only; the daemon's are fixed by its image.
 
 `BOSUN_GIT_USERNAME` and `BOSUN_GIT_TOKEN` authenticate both clone and fetch

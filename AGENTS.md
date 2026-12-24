@@ -418,6 +418,8 @@ do not gain legacy aliases.
 | `BOSUN_INFRA_DIR` | daemon, render | Infrastructure directory |
 | `BOSUN_TEMPLATE_INCLUDE_DIR` | daemon, reconcile, render | Subtree that template `include`/`fromJsonFile` reads are confined to (allowlist). Default `<infraDir>/templates`. Relative values resolve against the infra dir; absolute values are used as-is. Confining reads here keeps sibling SOPS files and `bosun.yaml` unreachable from templates |
 | `BOSUN_STATE_DIR` | daemon, reconcile | Deploy state directory |
+| `BOSUN_BACKUP_DIR` | daemon, reconcile, restore, backup prune | Backup directory (default: `/app/backups`; legacy: `BACKUP_DIR`). `bosun restore` falls back to an existing `.bosun/backups` in the project before that default |
+| `BOSUN_LOCAL_APPDATA` | reconcile, restore, backup prune, doctor | Local appdata path (legacy: `LOCAL_APPDATA`). Unset, reconcile and backup prune use `/mnt/appdata` and restore uses the first of `/mnt/appdata` and `/mnt/user/appdata` that exists. Doctor reads it for its FUSE check, after `REMOTE_APPDATA`. The daemon does not read it: its appdata path is fixed by the image |
 | `BOSUN_POST_SYNC_HOOKS` | daemon, reconcile | JSON array overriding config file hooks |
 | `BOSUN_HOOK_SETTLE_DELAY` | daemon, reconcile | Global pause before post-sync hooks run. When no file value or valid environment duration is configured and the effective local deploy path is exactly `/mnt/user` or beneath it, bosun applies a 2-second fallback. A valid environment duration overrides the file, including `0s`; invalid environment input is ignored in favor of the file value or applicable omitted-value default. An unconfigured non-`/mnt/user` path retains zero delay |
 | `BOSUN_DEPLOY_PATHS` | daemon, reconcile | JSON array of glob patterns for deploy-relevant paths (overrides config file) |
@@ -466,6 +468,9 @@ do not gain legacy aliases.
 | `BOSUN_WEBHOOK_URL` | config | Generic alert webhook URL (overrides `webhook_url`). When set, the URL and `BOSUN_WEBHOOK_HEADERS` replace both `webhook_url` and `webhook_headers` from the config file |
 | `BOSUN_WEBHOOK_HEADERS` | config | JSON object of headers for the alert webhook, e.g. `{"Authorization":"Bearer ..."}`. Used only together with `BOSUN_WEBHOOK_URL`; ignored, with a warning that names the variable and not its value, when the URL comes from the config file. Malformed JSON is ignored with a warning |
 | `BOSUN_WEBHOOK_METHOD` | config | HTTP method for the alert webhook (overrides `webhook_method`) |
+| `BOSUN_ALERT_ON_SUCCESS` | daemon, reconcile, config | Alert on successful deploys (default: `false`; overrides `alerts.on_success`, also across a config reload). Accepts `true`/`false`, `1`/`0`, `yes`/`no`, `on`/`off`; any other value fails daemon startup, `bosun reconcile` and `bosun validate` |
+| `BOSUN_ALERT_ON_FAILURE` | daemon, reconcile, config | Alert on failed deploys (default: `true`; overrides `alerts.on_failure`). Same values and refusal as `BOSUN_ALERT_ON_SUCCESS`; each gate resolves on its own |
+| `BOSUN_ALERT_ON_RECOVERY` | daemon, reconcile, config | Retract a failure alert once a run recovers (default: `true`; overrides `alerts.on_recovery`). Same values and refusal as `BOSUN_ALERT_ON_SUCCESS` |
 | `BOSUN_SSH_KEY` | reconcile | Explicit SSH key fallback for git operations; an agent wins only when it returns a signer, and a recognized SSH repository with no usable agent/key fails before network access |
 | `BOSUN_SSH_KNOWN_HOSTS` | reconcile | Known hosts file path |
 | `BOSUN_SSH_INSECURE_HOST_KEY` | reconcile | Skip host key verification (`true`/`false`) |

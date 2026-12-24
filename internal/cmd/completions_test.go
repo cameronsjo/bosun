@@ -246,6 +246,7 @@ func TestCompleteBackupNames(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(backup2, "configs.tar.gz"), []byte("fake"), 0644))
 
 	// Set environment variable
+	t.Setenv("BOSUN_BACKUP_DIR", "")
 	t.Setenv("BACKUP_DIR", backupDir)
 
 	tests := []struct {
@@ -282,6 +283,7 @@ func TestCompleteBackupNames_SharedRoot(t *testing.T) {
 	// target's directory or a stray file with the backup- prefix.
 	backupDir := t.TempDir()
 	seedSharedBackupRoot(t, backupDir)
+	t.Setenv("BOSUN_BACKUP_DIR", "")
 	t.Setenv("BACKUP_DIR", backupDir)
 
 	got, gotDir := completeBackupNames(nil, nil, "backup-")

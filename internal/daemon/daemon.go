@@ -113,6 +113,10 @@ type Config struct {
 	// no secrets at all.
 	secretsFilesError error
 
+	// alertGateError retains a BOSUN_ALERT_ON_* variable that is not a boolean,
+	// so ValidateConfig can fail startup instead of running on a default.
+	alertGateError error
+
 	// listEnvErrors retains the JSON list variables that were set but did not
 	// decode; ValidateConfig fails startup on them rather than letting the
 	// repo's list stand in for one the operator set (#907).

@@ -159,6 +159,7 @@ func parityEnv(t *testing.T, override bool) {
 	// reconcile.ApplyWorkDirsFromEnv (CAM-2504).
 	t.Setenv("REPO_DIR", "/parity/repo")
 	t.Setenv("STAGING_DIR", "/parity/staging")
+	t.Setenv("BOSUN_BACKUP_DIR", "")
 	t.Setenv("BACKUP_DIR", "/parity/backups")
 	t.Setenv("LOG_DIR", "/parity/logs")
 	// Environment-vs-file precedence pairs. The delay is a bare integer so the
@@ -173,6 +174,9 @@ func parityEnv(t *testing.T, override bool) {
 	set("BOSUN_DRIFT_IGNORE", `[{"service":"from-env","type":"missing"}]`)
 	set("BOSUN_HEALTH_GATE_SCOPE", "off")
 	set("BOSUN_REMOVE_ORPHANS", "true")
+	set("BOSUN_ALERT_ON_SUCCESS", "false")
+	set("BOSUN_ALERT_ON_FAILURE", "true")
+	set("BOSUN_ALERT_ON_RECOVERY", "true")
 	set("BOSUN_TARGETS", `[{"name":"unraid","project_name":"homelab-from-env"}]`)
 }
 
@@ -256,6 +260,37 @@ func TestReconcileConfigParityWithDaemon(t *testing.T) {
 	}
 }
 
+// BOSUN_BACKUP_DIR and BOSUN_LOCAL_APPDATA win over their unprefixed legacy
+// names. The daemon reads the backup directory only: its appdata paths are
+// fixed by the image.
+func TestReconcileConfigPrefixedPathsWinOverLegacy(t *testing.T) {
+	resetReconcileFlags(t)
+	t.Chdir(t.TempDir())
+	t.Setenv("BOSUN_REPO_URL", "https://example.invalid/infra.git")
+	t.Setenv("BOSUN_BACKUP_DIR", "")
+	t.Setenv("BACKUP_DIR", "/legacy/backups")
+	t.Setenv("BOSUN_LOCAL_APPDATA", "")
+	t.Setenv("LOCAL_APPDATA", "/legacy/appdata")
+
+	cli, err := buildReconcileConfigFromEnv()
+	require.NoError(t, err)
+	require.Equal(t, "/legacy/backups", cli.BackupDir)
+	require.Equal(t, "/legacy/appdata", cli.LocalAppdataPath)
+
+	t.Setenv("BOSUN_BACKUP_DIR", "/prefixed/backups")
+	t.Setenv("BOSUN_LOCAL_APPDATA", "/prefixed/appdata")
+
+	cli, err = buildReconcileConfigFromEnv()
+	require.NoError(t, err)
+	require.Equal(t, "/prefixed/backups", cli.BackupDir)
+	require.Equal(t, "/prefixed/appdata", cli.LocalAppdataPath)
+
+	daemonCfg := daemon.ConfigFromEnv().ReconcileConfig
+	require.NotNil(t, daemonCfg)
+	require.Equal(t, "/prefixed/backups", daemonCfg.BackupDir)
+	require.Equal(t, reconcile.DefaultConfig().LocalAppdataPath, daemonCfg.LocalAppdataPath)
+}
+
 // The precedence assertions are separate from the walk above: two paths that
 // both pick the wrong source are equal to each other and would pass it.
 func TestReconcileConfigParityPrecedence(t *testing.T) {
@@ -274,6 +309,9 @@ func TestReconcileConfigParityPrecedence(t *testing.T) {
 				cfg.DriftIgnore, "%s: drift ignore", name)
 			require.Equalf(t, "off", cfg.HealthGateScope, "%s: health gate scope", name)
 			require.Equalf(t, reconcile.EnvConfigField(true), cfg.RemoveOrphans, "%s: remove orphans", name)
+			require.Falsef(t, cfg.OnSuccess, "%s: BOSUN_ALERT_ON_SUCCESS", name)
+			require.Truef(t, cfg.OnFailure, "%s: BOSUN_ALERT_ON_FAILURE", name)
+			require.Truef(t, cfg.OnRecovery, "%s: BOSUN_ALERT_ON_RECOVERY", name)
 		}
 	})
 
@@ -411,6 +449,46 @@ func TestReconcileConfigRejectsUnparseableBooleans(t *testing.T) {
 			require.False(t, cfg.Force, "an unparseable value is not a force")
 		})
 	}
+}
+
+// An alert gate that is set but unparseable must not fall back to its default:
+// the operator would run with a gate nobody chose (#657). Both paths refuse it,
+// and one error names every bad variable.
+func TestReconcileConfigRefusesUnparseableAlertGates(t *testing.T) {
+	gates := []string{"BOSUN_ALERT_ON_SUCCESS", "BOSUN_ALERT_ON_FAILURE", "BOSUN_ALERT_ON_RECOVERY"}
+	setup := func(t *testing.T) {
+		resetReconcileFlags(t)
+		t.Chdir(t.TempDir())
+		t.Setenv("BOSUN_REPO_URL", "https://example.invalid/repo.git")
+		for _, name := range gates {
+			t.Setenv(name, "")
+		}
+	}
+
+	for _, name := range gates {
+		t.Run(name, func(t *testing.T) {
+			setup(t)
+			t.Setenv(name, "ture")
+
+			_, err := buildReconcileConfigFromEnv()
+			require.ErrorContains(t, err, name)
+			require.ErrorContains(t, err, "ture")
+			require.ErrorContains(t, daemon.ValidateConfig(daemon.ConfigFromEnv()), name)
+		})
+	}
+
+	t.Run("all at once", func(t *testing.T) {
+		setup(t)
+		for _, name := range gates {
+			t.Setenv(name, "maybe")
+		}
+		_, cliErr := buildReconcileConfigFromEnv()
+		daemonErr := daemon.ValidateConfig(daemon.ConfigFromEnv())
+		for _, name := range gates {
+			require.ErrorContains(t, cliErr, name)
+			require.ErrorContains(t, daemonErr, name)
+		}
+	})
 }
 
 // The two parsers the CLI used to get wrong on its own.

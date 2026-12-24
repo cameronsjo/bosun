@@ -300,19 +300,26 @@ func DefaultConfig() *Config {
 }
 
 // WorkDirEnvVars names the environment variables ApplyWorkDirsFromEnv reads,
-// in the order RepoDir, StagingDir, BackupDir, LogDir.
+// in the order RepoDir, StagingDir, BackupDir, LogDir. BACKUP_DIR is the legacy
+// name of backupDirEnvVar, which wins over it.
 var WorkDirEnvVars = []string{"REPO_DIR", "STAGING_DIR", "BACKUP_DIR", "LOG_DIR"}
 
+const backupDirEnvVar = "BOSUN_BACKUP_DIR"
+
 // ApplyWorkDirsFromEnv overrides cfg's working directories from REPO_DIR,
-// STAGING_DIR, BACKUP_DIR and LOG_DIR. An unset or empty variable keeps the
-// current value, so the container defaults from DefaultConfig stand unless
-// the environment names another directory. The one-shot reconcile command and
-// the daemon both call this, so the two read these variables the same way.
+// STAGING_DIR, BOSUN_BACKUP_DIR (or legacy BACKUP_DIR) and LOG_DIR. An unset or
+// empty variable keeps the current value, so the container defaults from
+// DefaultConfig stand unless the environment names another directory. The
+// one-shot reconcile command and the daemon both call this, so the two read
+// these variables the same way.
 func ApplyWorkDirsFromEnv(cfg *Config, getenv func(string) string) {
 	for i, dst := range []*string{&cfg.RepoDir, &cfg.StagingDir, &cfg.BackupDir, &cfg.LogDir} {
 		if v := getenv(WorkDirEnvVars[i]); v != "" {
 			*dst = v
 		}
+	}
+	if v := getenv(backupDirEnvVar); v != "" {
+		cfg.BackupDir = v
 	}
 }
 

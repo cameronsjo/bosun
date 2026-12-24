@@ -416,7 +416,7 @@ func runRestore(cmd *cobra.Command, args []string) error {
 // getBackupDir returns the backup directory path.
 func getBackupDir() string {
 	// Check environment variable first
-	if dir := os.Getenv("BACKUP_DIR"); dir != "" {
+	if dir := config.BosunEnv("BACKUP_DIR"); dir != "" {
 		return dir
 	}
 
@@ -679,7 +679,7 @@ func restorePayload(stagingDir, targetDir string) (string, []string, error) {
 		rel, err := filepath.Rel(payloadDir, path)
 		if err != nil || rel == "." || !filepath.IsLocal(rel) {
 			return fmt.Errorf("backup holds %s, which is not under the restore target %s; nothing was restored. "+
-				"Restore on the host or container where appdata has the path it was backed up from, with LOCAL_APPDATA set to that path",
+				"Restore on the host or container where appdata has the path it was backed up from, with BOSUN_LOCAL_APPDATA set to that path",
 				strings.TrimPrefix(path, stagingDir), targetDir)
 		}
 		files = append(files, rel)
@@ -696,7 +696,7 @@ func restorePayload(stagingDir, targetDir string) (string, []string, error) {
 
 func getAppdataDir() string {
 	// Check environment variable
-	if dir := os.Getenv("LOCAL_APPDATA"); dir != "" {
+	if dir := config.BosunEnv("LOCAL_APPDATA"); dir != "" {
 		return dir
 	}
 
@@ -791,6 +791,24 @@ func extractTarGzFrom(r io.Reader, destDir string) error {
 		}
 	}
 
+	// tar.Reader stops at the end-of-archive blocks, before gzip has checked its
+	// checksum and size trailer.
+	if err := drainArchive(gzr, MaxExtractTotalSize-totalSize); err != nil {
+		return fmt.Errorf("finish archive stream: %w", err)
+	}
+	return nil
+}
+
+// drainArchive reads r to its end, which makes a gzip reader check its trailer.
+// It fails when more than limit bytes remain.
+func drainArchive(r io.Reader, limit int64) error {
+	n, err := io.Copy(io.Discard, io.LimitReader(r, limit+1))
+	if err != nil {
+		return err
+	}
+	if n > limit {
+		return fmt.Errorf("archive total size exceeds limit (%d bytes)", int64(MaxExtractTotalSize))
+	}
 	return nil
 }
 

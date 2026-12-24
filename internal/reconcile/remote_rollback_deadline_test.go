@@ -10,6 +10,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/cameronsjo/bosun/internal/deadline"
 )
 
 // installRollbackHangingComposeSSHShim runs every remote command locally, like
@@ -81,5 +83,31 @@ func TestRollbackRemoteCompose_Deadlines(t *testing.T) {
 
 		require.ErrorIs(t, err, ErrRollbackFailed, "a rollback compose up that outlives ComposeUpTimeout must fail: %v", err)
 		assert.Less(t, elapsed, 10*time.Second, "rollback must be cut off at ComposeUpTimeout")
+	})
+
+	// ComposeUpRemote applies ComposeUpTimeout itself, so the case above holds
+	// even for an unbounded rollback context. Here only the cycle cap plus its
+	// grace can end the hang.
+	t.Run("rollback is bounded by the cycle cap plus grace", func(t *testing.T) {
+		installRollbackHangingComposeSSHShim(t, 40)
+		setupSha256sumShim(t)
+		setupDockerShim(t, 0)
+
+		base := t.TempDir()
+		composeDir := filepath.Join(base, "appdata", "compose")
+		writeMarker(t, composeDir, "core.yml", "good-v1")
+		backupPath := backupComposeDir(t, &DeployOps{}, filepath.Join(base, "backups"), composeDir)
+		writeMarker(t, composeDir, "core.yml", "bad-v2")
+
+		ctx, cancel := deadline.WithCycleBudget(context.Background(), time.Second, time.Second, 7*time.Second, deadline.RealClock)
+		defer cancel()
+		d := &DeployOps{ComposeUpTimeout: 5 * time.Minute}
+		start := time.Now()
+		err := d.RollbackRemoteCompose(ctx, "user@testhost", composeDir, backupPath, deployErr)
+		elapsed := time.Since(start)
+
+		require.ErrorIs(t, err, ErrRollbackFailed, "a rollback that outlives cap + grace must fail: %v", err)
+		assert.Equal(t, "good-v1", readMarker(t, composeDir, "core.yml"), "the restore itself fits in the grace")
+		assert.Less(t, elapsed, 25*time.Second, "rollback must be cut off at the cycle cap plus grace")
 	})
 }
