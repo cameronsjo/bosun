@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 
@@ -30,6 +31,11 @@ var ErrInvalidPostSyncHooks = reconcile.ErrInvalidPostSyncHooks
 // ErrInvalidPreDeployHooks identifies project configuration rejected because a
 // pre-deploy hook cannot run as declared.
 var ErrInvalidPreDeployHooks = reconcile.ErrInvalidPreDeployHooks
+
+// composeProjectNamePattern is Docker Compose's own project name rule. It is
+// stricter than reconcile.ValidateProjectName, which guards shell commands and
+// also accepts uppercase and dots.
+var composeProjectNamePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]*$`)
 
 // Config holds the bosun project configuration.
 type Config struct {
@@ -409,78 +415,98 @@ func FindRoot() (string, error) {
 }
 
 // LoadFrom loads project config from a specific directory path (skips FindRoot).
-// Returns an empty Config with ConfigFileFound false when no supported file is
+// Returns a Config with ConfigFileFound false when no supported file is
 // present, and an error when a present file cannot be read, parsed, or validated.
-// LoadFrom builds a Config from a specific directory, for the per-reconcile
-// config reload. It is NOT equivalent to Load: it deliberately omits fields
-// only the startup path needs.
 //
-// Populated: alert gates, post-sync hooks, deploy paths, drift settings,
-// template include dir, remove-orphans, targets.
-//
-// NOT populated -- these read as zero values through their getters, so do not
-// add a consumer for one without adding it here first: projectName,
-// ManifestDir, provisionsDir, ComposeFile, SnapshotsDir, infraContainers,
-// tunnelProvider, tunnelConfig. Omitting alertConfig was #652, where the zero
-// value silently disabled every deploy alert on the first reconcile after each
-// daemon start.
+// It feeds the per-reconcile config reload, and is not equivalent to Load: it
+// sets only what hydrateConfig sets. ManifestDir, provisionsDir, ComposeFile,
+// SnapshotsDir, infraContainers, tunnelProvider and tunnelConfig are resolved
+// by Load alone and read as zero values here. Before reading one of those from
+// a LoadFrom Config, move it into hydrateConfig.
 func LoadFrom(dir string) (*Config, error) {
 	loaded, err := loadConfigFileSnapshot(dir)
 	if err != nil {
 		return nil, err
 	}
-	fileCfg := loaded.config
+	return hydrateConfig(dir, loaded), nil
+}
 
-	postSyncHooks := extractPostSyncHooks(fileCfg)
-	hookSettleDelay := extractHookSettleDelay(fileCfg)
-	deployPaths := extractDeployPaths(fileCfg)
-	deploySyncPaths := extractDeploySyncPaths(fileCfg)
-	deploySyncExclude := extractDeploySyncExclude(fileCfg)
-	criticalContainers := extractCriticalContainers(fileCfg)
-	composeIgnore := extractComposeIgnore(fileCfg)
-	preDeployHooks := reconcile.ClonePreDeployHooks(fileCfg.PreDeployHooks)
-	healthGateScope := extractHealthGateScope(fileCfg)
-	templateIncludeDir := extractTemplateIncludeDir(fileCfg)
-	driftIgnore := extractDriftIgnore(fileCfg)
-	driftAlertDebounce := extractDriftAlertDebounce(fileCfg)
-	// alertConfig MUST be extracted here, not left zero-valued. LoadFrom feeds
-	// LoadReloadedConfig, which copies these gates into the running reconciler
-	// on every reconcile -- so omitting it silently set on_success, on_failure
-	// and on_recovery to false on the first cycle after every daemon start,
-	// overwriting the correct values Load() supplied at startup and disabling
-	// every deploy alert until the next restart (#652).
-	alertConfig := extractAlertConfig(fileCfg)
-	driftSelfHeal := extractDriftSelfHeal(fileCfg)
-	driftSelfHealCooldown := extractDriftSelfHealCooldown(fileCfg)
-	domain := extractDomain(fileCfg)
-	removeOrphans := extractRemoveOrphans(fileCfg)
-	shutdownTimeout := extractShutdownTimeout(fileCfg)
-	targets := extractTargets(fileCfg)
+// hydrateConfig builds the part of Config that Load and LoadFrom share. Set a
+// new Config field here unless only startup needs it: a field set in Load alone
+// reads as its zero value on every hot reload. That silently disabled deploy
+// alerts (#652) and dropped the root-level project_name (#660).
+func hydrateConfig(root string, loaded configFileSnapshot) *Config {
+	fileCfg := loaded.config
+	projectName, projectNameFromFile := resolveProjectName(root, fileCfg)
 
 	return &Config{
-		Root:                   dir,
+		Root:                   root,
 		configFileFound:        loaded.found,
 		hookSettleDelayPresent: loaded.hookSettleDelayPresent,
-		alertConfig:            alertConfig,
-		postSyncHooks:          postSyncHooks,
-		hookSettleDelay:        hookSettleDelay,
-		deployPaths:            deployPaths,
-		deploySyncPaths:        deploySyncPaths,
-		deploySyncExclude:      deploySyncExclude,
-		criticalContainers:     criticalContainers,
-		composeIgnore:          composeIgnore,
-		preDeployHooks:         preDeployHooks,
-		healthGateScope:        healthGateScope,
-		templateIncludeDir:     templateIncludeDir,
-		driftIgnore:            driftIgnore,
-		driftAlertDebounce:     driftAlertDebounce,
-		driftSelfHeal:          driftSelfHeal,
-		driftSelfHealCooldown:  driftSelfHealCooldown,
-		domain:                 domain,
-		removeOrphans:          removeOrphans,
-		shutdownTimeout:        shutdownTimeout,
-		targets:                targets,
-	}, nil
+		projectName:            projectName,
+		projectNameFromFile:    projectNameFromFile,
+		alertConfig:            extractAlertConfig(fileCfg),
+		postSyncHooks:          extractPostSyncHooks(fileCfg),
+		hookSettleDelay:        extractHookSettleDelay(fileCfg),
+		deployPaths:            extractDeployPaths(fileCfg),
+		deploySyncPaths:        extractDeploySyncPaths(fileCfg),
+		deploySyncExclude:      extractDeploySyncExclude(fileCfg),
+		criticalContainers:     extractCriticalContainers(fileCfg),
+		composeIgnore:          extractComposeIgnore(fileCfg),
+		preDeployHooks:         reconcile.ClonePreDeployHooks(fileCfg.PreDeployHooks),
+		healthGateScope:        extractHealthGateScope(fileCfg),
+		templateIncludeDir:     extractTemplateIncludeDir(fileCfg),
+		driftIgnore:            extractDriftIgnore(fileCfg),
+		driftAlertDebounce:     extractDriftAlertDebounce(fileCfg),
+		driftSelfHeal:          extractDriftSelfHeal(fileCfg),
+		driftSelfHealCooldown:  extractDriftSelfHealCooldown(fileCfg),
+		domain:                 extractDomain(fileCfg),
+		removeOrphans:          extractRemoveOrphans(fileCfg),
+		shutdownTimeout:        extractShutdownTimeout(fileCfg),
+		targets:                extractTargets(fileCfg),
+	}
+}
+
+// resolveProjectName returns the effective compose project name, which falls
+// back to the directory name, and the validated name the config file supplied,
+// which is empty when the file has none, or one that is unsafe or that Compose
+// refuses.
+func resolveProjectName(root string, fileCfg configFile) (effective, fromFile string) {
+	// Determine project name (defaults to directory name)
+	effective = fileCfg.ProjectName
+	fromFile = fileCfg.ProjectName
+	if effective == "" {
+		effective = filepath.Base(root)
+	}
+	// Validate project name before it reaches shell commands. Warn and clear
+	// to avoid injecting attacker-controlled strings into SSH-built commands.
+	if fileCfg.ProjectName != "" {
+		if err := reconcile.ValidateProjectName(effective); err != nil {
+			log.Warn().Err(err).Str("project_name", effective).
+				Msg("Config: invalid project_name — ignoring it (startup uses the directory name, a reload keeps the current name)")
+			effective = filepath.Base(root)
+			fromFile = ""
+		} else if !composeProjectNamePattern.MatchString(fromFile) {
+			// A reload hands fromFile to `docker compose -p`, so a name Compose
+			// refuses would fail every deploy of a stack that works without it.
+			log.Warn().Str("project_name", fromFile).
+				Msg("Config: Docker Compose refuses this project_name (use lowercase letters, digits, hyphens and underscores) — not applying it to deployments")
+			fromFile = ""
+		}
+	}
+	// Also validate the fallback value: the project directory name itself may
+	// contain characters invalid for docker compose project names (e.g. spaces).
+	// Sanitize by replacing spaces with underscores; log a warning so operators
+	// know the effective project name differs from their directory name.
+	if err := reconcile.ValidateProjectName(effective); err != nil {
+		sanitized := strings.ReplaceAll(effective, " ", "_")
+		log.Warn().Err(err).
+			Str("project_name", effective).
+			Str("sanitized", sanitized).
+			Msg("Config: project name derived from directory contains invalid characters — using sanitized version")
+		effective = sanitized
+	}
+	return effective, fromFile
 }
 
 // LoadReloadedConfig returns an authoritative, owned hot-reload snapshot for a
@@ -507,7 +533,10 @@ func LoadReloadedConfig(dir string) (*reconcile.ReloadedConfig, error) {
 	}
 	alertCfg := cfg.GetAlertConfig()
 	removeOrphans := cfg.RemoveOrphans()
-	projectName := cfg.ProjectName()
+	// Only a validated name from the file may rename the running project.
+	// ProjectName() falls back to the directory name, which on this path is the
+	// clone directory, and would overwrite the real name on every cycle.
+	projectName := cfg.ProjectNameFromFile()
 	// A found file owns compose_ignore: an absent key clears the list.
 	composeIgnore := cloneSlice(cfg.ComposeIgnore())
 	if composeIgnore == nil {
@@ -594,96 +623,15 @@ func Load() (*Config, error) {
 		provisionsDir = filepath.Join(root, fileCfg.ProvisionsDir)
 	}
 
-	// Extract all config sections from the already-parsed config file.
-	// This avoids re-reading and re-parsing the YAML file for each section.
-	infraContainers := extractInfraContainers(fileCfg)
-	tunnelProvider, tunnelConfig := extractTunnelConfig(fileCfg)
-	alertConfig := extractAlertConfig(fileCfg)
-	postSyncHooks := extractPostSyncHooks(fileCfg)
-	hookSettleDelay := extractHookSettleDelay(fileCfg)
-	deployPaths := extractDeployPaths(fileCfg)
-	deploySyncPaths := extractDeploySyncPaths(fileCfg)
-	deploySyncExclude := extractDeploySyncExclude(fileCfg)
-	criticalContainers := extractCriticalContainers(fileCfg)
-	composeIgnore := extractComposeIgnore(fileCfg)
-	preDeployHooks := reconcile.ClonePreDeployHooks(fileCfg.PreDeployHooks)
-	healthGateScope := extractHealthGateScope(fileCfg)
-	templateIncludeDir := extractTemplateIncludeDir(fileCfg)
-	driftIgnore := extractDriftIgnore(fileCfg)
-	driftAlertDebounce := extractDriftAlertDebounce(fileCfg)
-	driftSelfHeal := extractDriftSelfHeal(fileCfg)
-	driftSelfHealCooldown := extractDriftSelfHealCooldown(fileCfg)
-	domain := extractDomain(fileCfg)
-	removeOrphans := extractRemoveOrphans(fileCfg)
-	shutdownTimeout := extractShutdownTimeout(fileCfg)
-	targets := extractTargets(fileCfg)
+	cfg := hydrateConfig(root, loaded)
 
-	// Determine project name (defaults to directory name)
-	projectName := fileCfg.ProjectName
-	fromFile := projectName != ""
-	if projectName == "" {
-		projectName = filepath.Base(root)
-	}
-	// Validate project name before it reaches shell commands. Warn and clear
-	// to avoid injecting attacker-controlled strings into SSH-built commands.
-	if fileCfg.ProjectName != "" {
-		if err := reconcile.ValidateProjectName(projectName); err != nil {
-			log.Warn().Err(err).Str("project_name", projectName).
-				Msg("Config: invalid project_name — ignoring and falling back to directory name")
-			projectName = filepath.Base(root)
-			fromFile = false
-		}
-	}
-	// Also validate the fallback value: the project directory name itself may
-	// contain characters invalid for docker compose project names (e.g. spaces).
-	// Sanitize by replacing spaces with underscores; log a warning so operators
-	// know the effective project name differs from their directory name.
-	if err := reconcile.ValidateProjectName(projectName); err != nil {
-		sanitized := strings.ReplaceAll(projectName, " ", "_")
-		log.Warn().Err(err).
-			Str("project_name", projectName).
-			Str("sanitized", sanitized).
-			Msg("Config: project name derived from directory contains invalid characters — using sanitized version")
-		projectName = sanitized
-	}
-	projectNameFromFile := ""
-	if fromFile {
-		projectNameFromFile = projectName
-	}
-
-	cfg := &Config{
-		Root:                   root,
-		configFileFound:        loaded.found,
-		hookSettleDelayPresent: loaded.hookSettleDelayPresent,
-		ManifestDir:            manifestDir,
-		provisionsDir:          provisionsDir,
-		ComposeFile:            filepath.Join(root, "bosun", "docker-compose.yml"),
-		SnapshotsDir:           filepath.Join(manifestDir, ".bosun", "snapshots"),
-		projectName:            projectName,
-		projectNameFromFile:    projectNameFromFile,
-		infraContainers:        infraContainers,
-		tunnelProvider:         tunnelProvider,
-		tunnelConfig:           tunnelConfig,
-		alertConfig:            alertConfig,
-		postSyncHooks:          postSyncHooks,
-		hookSettleDelay:        hookSettleDelay,
-		deployPaths:            deployPaths,
-		deploySyncPaths:        deploySyncPaths,
-		deploySyncExclude:      deploySyncExclude,
-		criticalContainers:     criticalContainers,
-		composeIgnore:          composeIgnore,
-		preDeployHooks:         preDeployHooks,
-		healthGateScope:        healthGateScope,
-		templateIncludeDir:     templateIncludeDir,
-		driftIgnore:            driftIgnore,
-		driftAlertDebounce:     driftAlertDebounce,
-		driftSelfHeal:          driftSelfHeal,
-		driftSelfHealCooldown:  driftSelfHealCooldown,
-		domain:                 domain,
-		removeOrphans:          removeOrphans,
-		shutdownTimeout:        shutdownTimeout,
-		targets:                targets,
-	}
+	// Startup-only fields: LoadFrom leaves these zero (see its doc comment).
+	cfg.ManifestDir = manifestDir
+	cfg.provisionsDir = provisionsDir
+	cfg.ComposeFile = filepath.Join(root, "bosun", "docker-compose.yml")
+	cfg.SnapshotsDir = filepath.Join(manifestDir, ".bosun", "snapshots")
+	cfg.infraContainers = extractInfraContainers(fileCfg)
+	cfg.tunnelProvider, cfg.tunnelConfig = extractTunnelConfig(fileCfg)
 
 	logger := log.Component("config")
 	logger.Debug().
@@ -878,10 +826,11 @@ func (c *Config) ProjectName() string {
 }
 
 // ProjectNameFromFile returns the root-level project_name supplied by the
-// configuration file, or an empty string when the effective project name was
-// derived from the project directory. This is for startup and doctor posture
-// reporting only; deployment and per-target restart-breaker scope continue to
-// use their existing target-scoped configuration.
+// configuration file, or an empty string when the file has none, or one that is
+// unsafe or that Compose refuses. LoadReloadedConfig passes it to the
+// default target's deployment, where it reaches shell commands, so it must stay
+// validated (resolveProjectName). At startup it is only used for restart-breaker
+// posture reporting.
 func (c *Config) ProjectNameFromFile() string {
 	if c == nil {
 		return ""
