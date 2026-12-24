@@ -239,6 +239,30 @@ func TestRootCreateTemp_MatchesCreateTempContract(t *testing.T) {
 	})
 }
 
+func TestRelWithinRoot(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name string
+		rel  string
+		want bool
+	}{
+		{name: "root itself", rel: ".", want: true},
+		{name: "nested file", rel: filepath.Join("svc", "app.yml"), want: true},
+		{name: "name starting with two dots", rel: "..data", want: true},
+		{name: "directory starting with two dots", rel: filepath.Join("..data", "app.yml"), want: true},
+		{name: "parent of the root", rel: "..", want: false},
+		{name: "sibling of the root", rel: filepath.Join("..", "other"), want: false},
+		{name: "absolute path", rel: t.TempDir(), want: false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, tt.want, RelWithinRoot(tt.rel))
+		})
+	}
+}
+
 func TestDestinationName_FailsClosed(t *testing.T) {
 	t.Parallel()
 

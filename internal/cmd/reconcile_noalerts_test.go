@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/cameronsjo/bosun/internal/reconcile"
+	"github.com/cameronsjo/bosun/internal/ui"
 )
 
 // A failing reconcile sends a real alert: dispatch has no dry-run gate. These
@@ -55,14 +56,53 @@ func TestReconcileNoAlertsSuppressesEveryAlertSource(t *testing.T) {
 	}
 }
 
-// runFailingReconcile builds the config and options the CLI would build, runs
-// one failing reconciliation, and returns how many requests the alert
-// receiver saw.
-func runFailingReconcile(t *testing.T, configure func(t *testing.T, dir, webhook string), noAlerts bool) int32 {
+// TestReconcileNoAlertsIsAnnounced pins the "Suppression is announced, not
+// implied" scenario of Standalone Reconcile Alert Suppression (#855): it runs
+// the command with a provider configured and reads what it prints.
+func TestReconcileNoAlertsIsAnnounced(t *testing.T) {
+	const announcement = "Alerts disabled (--no-alerts)"
+	const providers = "Alert providers:"
+	for _, tc := range []struct {
+		name     string
+		noAlerts bool
+		want     string
+		wantNot  string
+	}{
+		{name: "with the flag", noAlerts: true, want: announcement, wantNot: providers},
+		// Control arm: the same environment does list a provider without the
+		// flag, so its absence above means something.
+		{name: "without the flag", noAlerts: false, want: providers, wantNot: announcement},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			setupFailingReconcile(t, func(t *testing.T, dir, webhook string) {
+				t.Setenv("DISCORD_WEBHOOK_URL", webhook)
+				require.NoError(t, os.WriteFile(filepath.Join(dir, "bosun.yaml"), []byte("alerts: {}\n"), 0o600))
+			}, tc.noAlerts)
+			reconcileDryRun = true
+
+			// The run fails (on the lock or the unreachable repository) after
+			// printing the alert line, and ends in ui.Fatal.
+			// runReconcile has no seam for the lock path, so unlike
+			// runFailingReconcile this uses the host's default lock,
+			// reconcile.DefaultLockFile, where that path is writable.
+			old := ui.SetExitFn(func(int) {})
+			t.Cleanup(func() { ui.SetExitFn(old) })
+			output := captureAllOutput(t, func() { runReconcile(nil, nil) })
+
+			require.Contains(t, output, tc.want)
+			require.NotContains(t, output, tc.wantNot)
+		})
+	}
+}
+
+// setupFailingReconcile points the CLI's environment at a repository that
+// cannot be cloned and at a local alert receiver, and sets --no-alerts. It
+// returns the working directory and the receiver's request count.
+func setupFailingReconcile(t *testing.T, configure func(t *testing.T, dir, webhook string), noAlerts bool) (string, *int32) {
 	t.Helper()
-	var hits int32
+	hits := new(int32)
 	receiver := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		atomic.AddInt32(&hits, 1)
+		atomic.AddInt32(hits, 1)
 		w.WriteHeader(http.StatusNoContent)
 	}))
 	t.Cleanup(receiver.Close)
@@ -100,6 +140,16 @@ func runFailingReconcile(t *testing.T, configure func(t *testing.T, dir, webhook
 	resetReconcileFlags(t)
 	reconcileNoAlerts = noAlerts
 
+	return dir, hits
+}
+
+// runFailingReconcile builds the config and options the CLI would build, runs
+// one failing reconciliation, and returns how many requests the alert
+// receiver saw.
+func runFailingReconcile(t *testing.T, configure func(t *testing.T, dir, webhook string), noAlerts bool) int32 {
+	t.Helper()
+	dir, hits := setupFailingReconcile(t, configure, noAlerts)
+
 	cfg, err := buildReconcileConfigFromEnv()
 	require.NoError(t, err)
 	require.NoError(t, reconcile.ValidateGitAuthentication(cfg.RepoURL),
@@ -111,7 +161,7 @@ func runFailingReconcile(t *testing.T, configure func(t *testing.T, dir, webhook
 
 	r := reconcile.NewReconciler(cfg, reconcilerOptionsForCLI()...)
 	require.Error(t, r.Run(context.Background()), "the fixture repository must fail to sync")
-	return atomic.LoadInt32(&hits)
+	return atomic.LoadInt32(hits)
 }
 
 func TestReconcileNoAlertsIsNotImpliedByDryRun(t *testing.T) {

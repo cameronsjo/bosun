@@ -413,17 +413,11 @@ func runFullDryRunWith(run validateRunner) error {
 }
 
 // runFullDryRunTarget runs the full validation reconciliation for one config
-// against a temporary state copy. Reconcile records simulated attempts and
-// successes in its configured state file, so a CLI dry run must isolate those
-// writes while preserving the state used for skip and breaker decisions.
+// as a dry run. Reconciler.Run reads the configured state file for its skip and
+// breaker decisions and writes none of it back on a dry run, so DryRun is what
+// keeps validation off the daemon's state.
 func runFullDryRunTarget(cfg *reconcile.Config, run validateRunner) error {
 	cfg.DryRun = true
-	stateFile, cleanupState, err := prepareStateFileForCLIRun(cfg.StateFile, true)
-	if err != nil {
-		return fmt.Errorf("prepare state file for full dry run: %w", err)
-	}
-	defer cleanupState()
-	cfg.StateFile = stateFile
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()

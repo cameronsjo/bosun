@@ -25,8 +25,8 @@ var buildTargets = []buildTarget{
 	{os: "darwin", arch: "arm64"},
 }
 
-// goVersion is extracted from go.mod.
-const goVersion = "1.24"
+// goVersion matches the go directive in go.mod (scripts/build-config_test.sh).
+const goVersion = "1.26"
 
 // Base returns a Go container configured for building Bosun.
 // It sets up the Go toolchain and caches module downloads.
@@ -65,7 +65,8 @@ func (m *Bosun) Lint(ctx context.Context, source *Directory) *Container {
 	lintCache := dag.CacheVolume("golangci-lint")
 
 	return dag.Container().
-		From("golangci/golangci-lint:v2.1-alpine").
+		// Matches the version in ci.yml (scripts/build-config_test.sh).
+		From("golangci/golangci-lint:v2.11-alpine").
 		WithMountedCache("/go/pkg/mod", goCache).
 		WithMountedCache("/root/.cache/go-build", goBuildCache).
 		WithMountedCache("/root/.cache/golangci-lint", lintCache).

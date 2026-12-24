@@ -4,6 +4,7 @@ package cmd
 import (
 	"archive/tar"
 	"bufio"
+	"cmp"
 	"compress/gzip"
 	"context"
 	"errors"
@@ -613,20 +614,9 @@ func doRestore(ctx context.Context, backupDir, backupName string) error {
 		return fmt.Errorf("failed to extract backup: %w", err)
 	}
 
-	// Show what will be restored
-	var restoredFiles []string
-	err = filepath.Walk(stagingDir, func(path string, info os.FileInfo, err error) error {
-		if err != nil {
-			return nil
-		}
-		if !info.IsDir() {
-			relPath, _ := filepath.Rel(stagingDir, path)
-			restoredFiles = append(restoredFiles, relPath)
-		}
-		return nil
-	})
+	payloadDir, restoredFiles, err := restorePayload(stagingDir, targetDir)
 	if err != nil {
-		ui.Warning("Could not enumerate restored files: %v", err)
+		return err
 	}
 
 	if len(restoredFiles) > 0 {
@@ -643,17 +633,21 @@ func doRestore(ctx context.Context, backupDir, backupName string) error {
 
 	// Deploy files from staging to target
 	ui.Info("  Deploying restored configs...")
-	if err := deployRestoredConfigs(ctx, stagingDir, targetDir); err != nil {
+	if err := deployRestoredConfigs(ctx, payloadDir, targetDir); err != nil {
 		return fmt.Errorf("failed to deploy restored configs: %w", err)
 	}
+	// Modes are kept but owners are not, so a private file can become unreadable
+	// to the service that owned it.
+	ui.Warning("Restored files belong to the user running bosun. Use chown if a service needs another owner")
 
 	// Run compose up if compose file exists
 	composeFile := filepath.Join(targetDir, "compose", "core.yml")
 	if _, err := os.Stat(composeFile); err == nil {
 		ui.Info("  Restarting services...")
-		if err := runComposeUp(ctx, composeFile); err != nil {
+		projectName := restoreProjectName()
+		if err := runComposeUp(ctx, projectName, composeFile); err != nil {
 			ui.Warning("Could not restart services: %v", err)
-			_, _ = ui.Yellow.Println("  Run 'docker compose -f " + composeFile + " up -d' manually")
+			_, _ = ui.Yellow.Println("  Run 'docker " + strings.Join(recoveryComposeUpArgs(projectName, composeFile), " ") + "' manually")
 		}
 	}
 
@@ -665,6 +659,39 @@ func doRestore(ctx context.Context, backupDir, backupName string) error {
 	ui.Success("Restore complete!")
 	fmt.Println()
 	return nil
+}
+
+// restorePayload returns the directory in the extracted backup that corresponds
+// to targetDir, and the files below it. A backup names each file by its full
+// path without the leading '/', and records no appdata path of its own, so a
+// file outside targetDir means the backup was taken under another path. That
+// is refused: guessing where such a file belongs could overwrite the wrong one.
+func restorePayload(stagingDir, targetDir string) (string, []string, error) {
+	payloadDir := filepath.Join(stagingDir, targetDir)
+	var files []string
+	err := filepath.WalkDir(stagingDir, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() {
+			return nil
+		}
+		rel, err := filepath.Rel(payloadDir, path)
+		if err != nil || rel == "." || !filepath.IsLocal(rel) {
+			return fmt.Errorf("backup holds %s, which is not under the restore target %s; nothing was restored. "+
+				"Restore on the host or container where appdata has the path it was backed up from, with LOCAL_APPDATA set to that path",
+				strings.TrimPrefix(path, stagingDir), targetDir)
+		}
+		files = append(files, rel)
+		return nil
+	})
+	if err != nil {
+		return "", nil, fmt.Errorf("check backup contents: %w", err)
+	}
+	if len(files) == 0 {
+		return "", nil, errors.New("backup holds no files to restore")
+	}
+	return payloadDir, files, nil
 }
 
 func getAppdataDir() string {
@@ -758,7 +785,7 @@ func extractTarGzFrom(r io.Reader, destDir string) error {
 				return fmt.Errorf("create parent for %s: %w", header.Name, err)
 			}
 
-			if err := extractFile(dest, rel, tr, header.Size); err != nil {
+			if err := extractFile(dest, rel, tr, header); err != nil {
 				return fmt.Errorf("extract %s: %w", header.Name, err)
 			}
 		}
@@ -787,14 +814,17 @@ func drainArchive(r io.Reader, limit int64) error {
 
 // extractFile extracts a single file from a tar reader into dest with proper
 // resource cleanup.
-func extractFile(dest *os.Root, name string, tr *tar.Reader, size int64) error {
+func extractFile(dest *os.Root, name string, tr *tar.Reader, header *tar.Header) error {
 	outFile, err := dest.Create(name)
 	if err != nil {
 		return err
 	}
 
 	// Use io.CopyN to limit copy size as a security measure
-	_, copyErr := io.CopyN(outFile, tr, size)
+	_, copyErr := io.CopyN(outFile, tr, header.Size)
+
+	// The mode is carried onto the live file, so a private file must stay private.
+	chmodErr := outFile.Chmod(header.FileInfo().Mode().Perm())
 
 	// Always attempt to close the file
 	closeErr := outFile.Close()
@@ -802,6 +832,10 @@ func extractFile(dest *os.Root, name string, tr *tar.Reader, size int64) error {
 	// Handle copy errors first (more likely to be relevant)
 	if copyErr != nil && copyErr != io.EOF {
 		return copyErr
+	}
+
+	if chmodErr != nil {
+		return fmt.Errorf("set file mode: %w", chmodErr)
 	}
 
 	// Report close errors
@@ -828,13 +862,72 @@ func deployRestoredConfigs(ctx context.Context, stagingDir, targetDir string) er
 // recovery path cannot wedge indefinitely the way the pre-deploy backup did (#319).
 const recoveryComposeUpTimeout = 10 * time.Minute
 
-func runComposeUp(ctx context.Context, composeFile string) error {
+// restoreProjectName returns the compose project the default target deploys
+// under, or "" to let compose derive one. It follows the daemon: BOSUN_TARGETS
+// owns the name when set; otherwise the bosun.yaml in the reconciler's clone
+// wins over the startup config. The daemon never deploys under a root-level
+// name from the local config, so that is only the best guess without a clone.
+func restoreProjectName() string {
+	targets := reconcile.ValidateAndSanitizeTargets(loadConfiguredTargets(), nil)
+	if len(targets) > 1 || (len(targets) == 1 && !targets[0].IsDefault()) {
+		// Restore has no --target flag, so it cannot pick a project.
+		ui.Warning("Named targets are configured, so restore cannot tell which project_name applies; compose will use the directory name")
+		return ""
+	}
+	startupName := loneDefaultProjectName(targets)
+	if restartBreakerTargetsFromEnv() {
+		return startupName
+	}
+
+	workDirs := reconcile.DefaultConfig()
+	reconcile.ApplyWorkDirsFromEnv(workDirs, os.Getenv)
+	if _, err := os.Stat(workDirs.RepoDir); errors.Is(err, fs.ErrNotExist) {
+		if cfg, err := config.Load(); err == nil {
+			return cmp.Or(startupName, cfg.ProjectNameFromFile())
+		}
+		return startupName
+	}
+
+	repoCfg, err := config.LoadFrom(workDirs.RepoDir)
+	if err != nil {
+		ui.Warning("Could not read bosun.yaml in %s for the compose project name: %v", workDirs.RepoDir, err)
+		return startupName
+	}
+	repoTargets := repoCfg.Targets()
+	if len(repoTargets) > 1 && slices.ContainsFunc(repoTargets, reconcile.Target.IsDefault) {
+		// A reload rejects this target list and keeps the startup name.
+		return startupName
+	}
+	return cmp.Or(loneDefaultProjectName(repoTargets), repoCfg.ProjectNameFromFile(), startupName)
+}
+
+// loneDefaultProjectName returns the project_name of a lone default target.
+func loneDefaultProjectName(targets []reconcile.Target) string {
+	if len(targets) == 1 && targets[0].IsDefault() {
+		return targets[0].ProjectName
+	}
+	return ""
+}
+
+// recoveryComposeUpArgs builds the docker arguments for the recovery
+// compose-up. An empty projectName leaves the project for compose to derive.
+// It must not pass --remove-orphans: composeFile is one of several files in the
+// project, and compose would remove the services of all the others (#726).
+func recoveryComposeUpArgs(projectName, composeFile string) []string {
+	args := []string{"compose"}
+	if projectName != "" {
+		args = append(args, "-p", projectName)
+	}
+	return append(args, "-f", composeFile, "up", "-d")
+}
+
+func runComposeUp(ctx context.Context, projectName, composeFile string) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
 	ctx, cancel := context.WithTimeout(ctx, recoveryComposeUpTimeout)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "docker", "compose", "-f", composeFile, "up", "-d", "--remove-orphans")
+	cmd := exec.CommandContext(ctx, "docker", recoveryComposeUpArgs(projectName, composeFile)...)
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
 	return cmd.Run()

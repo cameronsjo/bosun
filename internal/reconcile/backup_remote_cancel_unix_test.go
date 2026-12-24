@@ -119,7 +119,12 @@ func TestWrapDieWithStdin_StdinEOFTerminatesInner(t *testing.T) {
 	require.Error(t, err, "the wrapper shell itself must be terminated")
 	var exitErr *exec.ExitError
 	require.True(t, errors.As(err, &exitErr))
-	assert.FileExists(t, mark, "the inner command must receive SIGTERM when stdin closes")
+	// The wrapper and the inner command are signalled together, so the wrapper
+	// can exit before the inner command has run its trap.
+	require.Eventually(t, func() bool {
+		_, err := os.Stat(mark)
+		return err == nil
+	}, 10*time.Second, 10*time.Millisecond, "the inner command must receive SIGTERM when stdin closes")
 }
 
 // TestWrapDieWithStdin_NormalFinishReleasesSocketpair runs the wrapper with one

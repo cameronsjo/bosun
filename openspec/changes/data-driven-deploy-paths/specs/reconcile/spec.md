@@ -183,57 +183,53 @@ operation.
 
 ### Requirement: Configuration Backup
 
-The reconciler SHALL create a timestamped tar.gz backup of existing
-configuration files before deploying new ones. Backups SHALL be named
-`backup-YYYYMMDD-HHMMSS`.
+The reconciler SHALL create a timestamped tar.gz backup of existing configuration files before deploying new ones, and SHALL fail closed when a required backup cannot be created or verified. Backups SHALL be named `backup-YYYYMMDD-HHMMSS`.
 
 Backup paths SHALL be derived from the discovered deploy targets: each target
 that will be synced generates a corresponding backup path under the appdata
 directory. This ensures backups stay in sync with deploy targets without
 maintaining a separate hardcoded list.
 
-The reconciler SHALL verify backup integrity after creation by listing the
-archive contents. Empty or corrupted archives SHALL cause the backup to fail.
-Verification SHALL run under the same cancellation context as creation, so a
-caller deadline or cancellation aborts verification rather than blocking
-indefinitely.
+The reconciler SHALL verify backup integrity after creation by deep inspection — the archive SHALL list AND round-trip (extract or file-count parity), not merely be non-empty and listable. A truncated, empty, or corrupted archive SHALL cause the backup to fail. Backup verification SHALL NOT be skipped on any path that produced an archive. Verification SHALL run under the same cancellation context as creation, so a caller deadline or cancellation aborts verification rather than blocking indefinitely.
 
-The backup archive SHALL NOT include the backup destination directory or any
-prior backup it contains. When the configured backup destination is nested
-within a backed-up path (for example, the reconciler's own appdata directory),
-the reconciler SHALL exclude the destination so the archive cannot recursively
-include its own growing output.
+When the backup spans an active transport (remote tar-over-SSH), the reconciler SHALL propagate the transport error and SHALL NOT suppress the remote command's stderr. A transport-layer failure SHALL fail the backup loudly rather than producing a passing-but-truncated archive.
 
-Backup creation and verification SHALL run under a configurable timeout
-(`BackupTimeout`, default 5 minutes, overridable via `BOSUN_BACKUP_TIMEOUT`
-accepting a Go duration or a plain number of seconds). When the timeout
-elapses, the backup SHALL be treated as a failure.
+The backup archive SHALL NOT include the backup destination directory or any prior backup it contains. When the configured backup destination is nested within a backed-up path (for example, the reconciler's own appdata directory), the reconciler SHALL exclude the destination so the archive cannot recursively include its own growing output.
 
-Old backups SHALL be pruned to retain only the most recent N backups
-(configurable via `BackupsToKeep`, default 5).
+`BackupTimeout` (default 5 minutes, overridable via `BOSUN_BACKUP_TIMEOUT` accepting a Go duration or a plain number of seconds) SHALL apply as independent deadlines to pre-deploy backup creation and verification and to post-success retention verification and cleanup. When the pre-deploy deadline elapses, the backup SHALL be treated as a failure. For a required backup this aborts the reconcile under the fail-closed rule below; a cold-state reconcile with nothing to back up never starts a backup and is therefore unaffected. When the retention deadline elapses, the reconciler SHALL warn, preserve every backup not already classified and removed, record an error on the retention telemetry span, and continue recording the verified deploy as successful.
 
-Backup failures, including timeouts, SHALL log a warning but SHALL NOT abort the
-deployment pipeline.
+When a required backup cannot be created or verified, the reconciler SHALL abort the reconcile before mutating target state, rather than proceeding with no rollback target.
 
-The last backup path SHALL be stored for potential rollback during compose up.
+When there is genuinely nothing to back up (no existing configuration paths present), the reconciler SHALL record that no backup is available by leaving the last backup path empty, rather than recording an empty directory as a successful backup.
+
+Old backups SHALL be pruned to retain only the most recent N backups (configurable via `BackupsToKeep`, default 5). Pruning SHALL NOT delete the prior-cycle backup until the current deploy has passed verification, so the previous last-known-good baseline survives through the deploy window.
+
+The last backup path SHALL be stored for potential rollback during compose up. An empty last backup path SHALL signal "no backup available" to downstream rollback.
 
 #### Scenario: Backup paths derived from discovered targets
 
 - **WHEN** discovery finds `appdata/traefik/`, `appdata/gatus/config.yaml`, and `compose/`
 - **THEN** the backup includes `<appdata>/traefik/`, `<appdata>/gatus/config.yaml`
-- **AND** does not include compose files (compose has its own rollback via `ComposeUpMultipleWithRollback`)
+- **AND** includes the deployed compose files under `<appdata>/compose/`, which rollback re-applies
 
 #### Scenario: Local backup created and verified
 
 - **WHEN** a local deployment runs with existing config files
 - **THEN** a timestamped tar.gz is created containing the discovered config paths
-- **AND** the archive is verified to be non-empty and readable
+- **AND** the archive is verified by deep inspection (lists and round-trips), not merely non-empty
 
 #### Scenario: Remote backup via SSH
 
 - **WHEN** a remote deployment runs
 - **THEN** a tar command runs over SSH to create the archive
 - **AND** transient SSH errors are retried with exponential backoff
+- **AND** the completed archive is verified by deep inspection
+
+#### Scenario: Remote backup propagates transport failure
+
+- **WHEN** a remote backup's SSH session fails (auth rejection, host-key mismatch, or mid-stream network drop)
+- **THEN** the remote command's stderr is surfaced, not discarded
+- **AND** the backup fails with the transport error rather than reporting success on a truncated archive
 
 #### Scenario: Backup destination excluded from the archive
 
@@ -243,21 +239,54 @@ The last backup path SHALL be stored for potential rollback during compose up.
 
 #### Scenario: Backup exceeds its timeout
 
-- **WHEN** backup creation or verification runs longer than `BackupTimeout`
+- **WHEN** required backup creation or verification runs longer than `BackupTimeout`
 - **THEN** the backup is aborted and treated as a failure
-- **AND** a warning is logged
-- **AND** the deployment continues
+- **AND** the reconcile aborts before mutating target state
+- **AND** an error names the timeout as the cause
+
+#### Scenario: Post-success retention exceeds its timeout
+
+- **WHEN** backup verification or cleanup during post-success retention runs longer than `BackupTimeout`
+- **THEN** the retention pass stops and emits a warning
+- **AND** backups not already classified and removed remain untouched
+- **AND** the retention telemetry span records the deadline error
+- **AND** the verified deploy is still recorded as successful
+
+#### Scenario: Truncated archive fails verification
+
+- **WHEN** a backup archive is produced but is truncated or partial
+- **THEN** deep verification detects the corruption
+- **AND** the backup is reported as failed
+
+#### Scenario: Unverifiable backup aborts the reconcile
+
+- **WHEN** a required backup cannot be created or cannot be verified
+- **THEN** the reconcile aborts before any target file is written or compose up runs
+- **AND** an error names the backup failure as the cause
+
+#### Scenario: Nothing to back up yields no rollback target
+
+- **WHEN** no existing configuration paths are present (fresh host or empty appdata path)
+- **THEN** the reconciler records that no backup is available with an empty last backup path
+- **AND** a later rollback skips cleanly with a "no backup available" message instead of failing against an empty directory
 
 #### Scenario: Old backups pruned
 
-- **WHEN** more than `BackupsToKeep` backups exist after a new backup
+- **WHEN** more than `BackupsToKeep` backups exist after the current deploy passes verification
 - **THEN** the oldest backups are removed, keeping only the most recent N
+- **AND** the prior-cycle backup remains available throughout the deploy window
+
+#### Scenario: Retention preserves last-known-good through deploy
+
+- **WHEN** `BackupsToKeep` is 1 and a new backup is created at the start of a deploy cycle
+- **THEN** the prior-cycle backup is retained until the current deploy passes verification
+- **AND** pruning to the configured count occurs only after successful verification
 
 #### Scenario: Backup failure does not block deploy
 
-- **WHEN** backup creation fails (e.g., no existing configs to backup)
-- **THEN** a warning is logged
-- **AND** the deployment continues
+- **WHEN** no existing configuration paths are present, so no required backup is attempted
+- **THEN** the empty-source result is not treated as a backup failure
+- **AND** the deployment continues with an empty last backup path
 
 ## ADDED Requirements
 

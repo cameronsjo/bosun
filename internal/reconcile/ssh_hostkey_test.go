@@ -2,9 +2,11 @@ package reconcile
 
 import (
 	"context"
-	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -345,9 +347,133 @@ func TestParseSSHError_HostKeyUsesGuidance(t *testing.T) {
 	pinned := writeTempKnownHosts(t)
 	setKnownHostsCandidates(t, func(string) []string { return []string{pinned} })
 
-	err := parseSSHError(errors.New("exit 255"), "Host key verification failed.", "root@nas.example")
+	err := parseSSHError(exitError(t, sshTransportExit), "Host key verification failed.", "root@nas.example")
 
 	assert.Contains(t, err.Error(), "SSH host key verification failed for root@nas.example")
 	assert.Contains(t, err.Error(), pinned)
 	assertHostKeyGuidance(t, err.Error())
+}
+
+// changedHostKeyStderr is what OpenSSH prints when known_hosts holds a different
+// key of the same type for the host. %s stands for the "Offending" line.
+const changedHostKeyStderr = `@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@
+@    WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED!     @
+@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@
+IT IS POSSIBLE THAT SOMEONE IS DOING SOMETHING NASTY!
+%s
+Host key for testhost has changed and you have requested strict checking.
+Host key verification failed.`
+
+// installFailingSSH puts an ssh on PATH that prints stderrMsg and exits with
+// code for every command matching the shell case pattern remote, counting those
+// calls. Other commands run locally. Returns the counter path.
+func installFailingSSH(t *testing.T, remote string, code int, stderrMsg string) string {
+	t.Helper()
+	setupSSHShim(t)
+	dir := t.TempDir()
+	counter := filepath.Join(dir, "attempts")
+	shim := "#!/bin/sh\n" +
+		"while [ $# -gt 0 ]; do case \"$1\" in -o) shift 2 ;; -*) shift ;; *) break ;; esac; done\n" +
+		"shift\n" +
+		"case \"$*\" in " + remote + ") echo x >> \"$FAIL_COUNTER\"; printf '%s\\n' \"$FAIL_MSG\" >&2; exit \"$FAIL_CODE\" ;; esac\n" +
+		"exec /bin/sh -c \"$*\"\n"
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "ssh"), []byte(shim), 0o755))
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("FAIL_COUNTER", counter)
+	t.Setenv("FAIL_MSG", stderrMsg)
+	t.Setenv("FAIL_CODE", strconv.Itoa(code))
+	return counter
+}
+
+// hostKeyEntryPoints are the two ways a host-key refusal reaches the operator:
+// the connectivity check, and any deploy leg run by retryWithBackoff.
+var hostKeyEntryPoints = map[string]func() error{
+	"connectivity check": func() error {
+		return (&DeployOps{}).CheckSSHConnectivity(context.Background(), "user@testhost")
+	},
+	"deploy leg": func() error {
+		return (&DeployOps{}).EnsureRemoteDir(context.Background(), "user@testhost", "/srv/x")
+	},
+}
+
+// ssh trusts a host when any known_hosts entry matches, so a changed key must
+// never be answered with "add the key" (#762).
+func TestHostKeyFailure_ChangedKeyGetsItsOwnGuidance(t *testing.T) {
+	pinned := writeTempKnownHosts(t)
+	absent := filepath.Join(t.TempDir(), "absent")
+	files := map[string]struct {
+		candidate string
+		offending string
+		wantFile  string
+	}{
+		"pinned file":        {pinned, "", pinned},
+		"no pinned file":     {absent, "", "/etc/ssh/ssh_known_hosts"},
+		"entry named by ssh": {pinned, "Offending ED25519 key in /etc/ssh/ssh_known_hosts:3", "the entry in /etc/ssh/ssh_known_hosts:3. "},
+	}
+	for entryName, run := range hostKeyEntryPoints {
+		for fileName, tt := range files {
+			t.Run(entryName+"/"+fileName, func(t *testing.T) {
+				setKnownHostsCandidates(t, func(string) []string { return []string{tt.candidate} })
+				installFailingSSH(t, "*", sshTransportExit, fmt.Sprintf(changedHostKeyStderr, tt.offending))
+
+				err := run()
+
+				require.Error(t, err)
+				msg := err.Error()
+				assert.Contains(t, msg, "the host's key changed")
+				assert.Contains(t, msg, tt.wantFile)
+				assert.NotContains(t, msg, "BOSUN_SSH_INSECURE_HOST_KEY", "never nudge toward disabling verification")
+				assert.NotContains(t, msg, "add the key", "appending the new key would accept the change")
+				assert.NotContains(t, msg, "create one containing the key")
+				investigate := strings.Index(msg, "investigate before you edit that file")
+				verify := strings.Index(msg, hostKeyGuidanceMarker)
+				remove := strings.Index(msg, "remove the old entry")
+				require.NotEqual(t, -1, investigate)
+				assert.Less(t, investigate, verify, "investigating comes before verifying")
+				assert.Less(t, verify, remove, "the old entry goes only after verification")
+			})
+		}
+	}
+}
+
+// Host-key text printed by the remote command itself is not ssh refusing the
+// host, so bosun's known_hosts advice does not apply (#762).
+func TestHostKeyFailure_RemoteCommandTextIsNotAnnotated(t *testing.T) {
+	for name, run := range hostKeyEntryPoints {
+		t.Run(name, func(t *testing.T) {
+			installFailingSSH(t, "*", 1, "Host key verification failed.")
+
+			err := run()
+
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), "Host key verification failed.", "the command's own output is kept")
+			assert.NotContains(t, err.Error(), hostKeyGuidanceMarker)
+			assert.NotContains(t, err.Error(), "known_hosts")
+		})
+	}
+}
+
+// ssh can refuse the host key on the verification leg after the transfer leg
+// succeeded. That says nothing about the staged tree: it must fail at once with
+// guidance, and the live target must stay untouched (#762).
+func TestDeployRemote_VerificationHostKeyFailureIsNotRetried(t *testing.T) {
+	counter := installFailingSSH(t, "'sh -s'", sshTransportExit, "Host key verification failed.")
+	base := t.TempDir()
+	source := filepath.Join(base, "source")
+	parent := filepath.Join(base, "deploy")
+	target := filepath.Join(parent, "compose")
+	writeMarker(t, source, "new", "new")
+	writeMarker(t, target, "live", "old")
+
+	err := (&DeployOps{}).DeployRemote(context.Background(), source, "user@testhost", target)
+
+	require.Error(t, err)
+	assert.Equal(t, 1, countAttempts(t, counter), "a refused host key is permanent")
+	assert.NotErrorIs(t, err, ErrTransferIntegrity)
+	assert.Contains(t, err.Error(), "Host key verification failed.")
+	assertHostKeyGuidance(t, err.Error())
+	assert.Equal(t, "old", readMarker(t, target, "live"))
+	entries, readErr := os.ReadDir(parent)
+	require.NoError(t, readErr)
+	require.Len(t, entries, 1, "the staging root must be cleaned")
 }

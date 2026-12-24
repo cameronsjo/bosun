@@ -1055,23 +1055,48 @@ func validateCopyRoots(src, dst string) error {
 	if err != nil {
 		return fmt.Errorf("resolve copy destination: %w", err)
 	}
-	if !strings.EqualFold(filepath.VolumeName(canonicalSrc), filepath.VolumeName(canonicalDst)) {
-		return nil
-	}
-
-	overlapsByIdentity, err := destinationHasSourceAncestor(canonicalSrc, canonicalDst)
-	if err != nil {
-		return fmt.Errorf("compare copy source and destination identities: %w", err)
-	}
-
-	rel, err := filepath.Rel(canonicalSrc, canonicalDst)
+	contains, err := canonicalPathContains(canonicalSrc, canonicalDst)
 	if err != nil {
 		return fmt.Errorf("compare copy source and destination: %w", err)
 	}
-	if overlapsByIdentity || rel == "." || (rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))) {
+	if contains {
 		return fmt.Errorf("%w: source %s, destination %s", errCopyDestinationWithinSource, src, dst)
 	}
 	return nil
+}
+
+// PathContains reports whether path is root or lies below it. Symlinks are
+// resolved through the nearest existing ancestor of each path, and neither path
+// has to exist. The answer holds only for the moment of the call: it catches a
+// bad layout, not a directory swapped concurrently. A directory bind-mounted at
+// a second path is not recognized as the same location.
+func PathContains(root, path string) (bool, error) {
+	canonicalRoot, err := canonicalPathForContainment(root)
+	if err != nil {
+		return false, fmt.Errorf("resolve containing path: %w", err)
+	}
+	canonicalPath, err := canonicalPathForContainment(path)
+	if err != nil {
+		return false, fmt.Errorf("resolve contained path: %w", err)
+	}
+	return canonicalPathContains(canonicalRoot, canonicalPath)
+}
+
+// canonicalPathContains is the containment test for two paths already resolved
+// by canonicalPathForContainment.
+func canonicalPathContains(root, path string) (bool, error) {
+	if !strings.EqualFold(filepath.VolumeName(root), filepath.VolumeName(path)) {
+		return false, nil
+	}
+	containsByIdentity, err := destinationHasSourceAncestor(root, path)
+	if err != nil {
+		return false, fmt.Errorf("compare path identities: %w", err)
+	}
+	rel, err := filepath.Rel(root, path)
+	if err != nil {
+		return false, fmt.Errorf("compare paths: %w", err)
+	}
+	return containsByIdentity || rel == "." || (rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))), nil
 }
 
 // CopyDirIfChanged recursively copies a directory from src to dst,

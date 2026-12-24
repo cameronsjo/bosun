@@ -166,6 +166,16 @@ func randomTempToken() (string, error) {
 	return hex.EncodeToString(token[:]), nil
 }
 
+// RelWithinRoot reports whether rel, a path already cleaned and relative to some
+// root, stays under that root: it is neither absolute nor climbing out through
+// "..". The root itself (".") counts as within. Pinned copies and rollback
+// extraction both decide containment here, so the rule cannot drift between
+// them. The test is lexical: it cannot see a symlink, so callers must still
+// resolve the path through a pinned handle.
+func RelWithinRoot(rel string) bool {
+	return !filepath.IsAbs(rel) && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+}
+
 // destinationName converts a full destination path into the name a root pinned
 // at root accepts. The comparison is lexical on cleaned paths, which is exactly
 // how callers build the path in the first place (filepath.Join(root, rel)).
@@ -174,7 +184,7 @@ func destinationName(root, path string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("%w: %s under %s: %w", errDestinationEscapesRoot, path, root, err)
 	}
-	if filepath.IsAbs(rel) || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+	if !RelWithinRoot(rel) {
 		return "", fmt.Errorf("%w: %s under %s", errDestinationEscapesRoot, path, root)
 	}
 	return rel, nil
