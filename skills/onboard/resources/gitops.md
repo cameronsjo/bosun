@@ -214,7 +214,8 @@ reconcile (GH#319, bosun-5qx):
 - **Self-exclusion.** Bosun is itself a deploy target, and `BackupDir`
   (default `/app/backups` → host `/mnt/appdata/bosun/backups`) lives *inside* a
   backed-up path. The local Go archive writer resolves that destination and
-  skips its subtree during the filesystem walk. Remote `tar -czf -` receives a
+  skips its subtree during the filesystem walk, including when `BackupDir`
+  reaches it through a symlink. Remote `tar -czf -` receives a
   shell-quoted `--exclude` when `BackupDir` is absolute; a relative remote
   destination logs that self-exclusion could not be applied. For a named
   target the excluded path is the shared `BackupDir` root, not only the
