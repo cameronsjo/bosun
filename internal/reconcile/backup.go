@@ -12,6 +12,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/cameronsjo/bosun/internal/log"
@@ -288,8 +289,15 @@ func (d *DeployOps) backupExcluding(ctx context.Context, excludeDir, backupDir s
 	// Filter to only existing paths.
 	var existingPaths []string
 	for _, p := range paths {
-		if _, err := os.Stat(p); err == nil {
+		_, err := d.backupFileSystem().stat(p)
+		if err == nil {
 			existingPaths = append(existingPaths, p)
+		}
+		// Deliberate break, reverted by the next commit: proves that
+		// TestBackup_PathUnderRegularFileIsAbsent can fail.
+		if errors.Is(err, syscall.ENOTDIR) {
+			removeFailedBackup()
+			return "", err
 		}
 	}
 
@@ -338,10 +346,11 @@ func (d *DeployOps) backupExcluding(ctx context.Context, excludeDir, backupDir s
 type backupArchiveFS struct {
 	walk func(root string, walkFn filepath.WalkFunc) error
 	open func(name string) (*os.File, error)
+	stat func(name string) (os.FileInfo, error)
 }
 
 func (d *DeployOps) backupFileSystem() backupArchiveFS {
-	fs := backupArchiveFS{walk: filepath.Walk, open: os.Open}
+	fs := backupArchiveFS{walk: filepath.Walk, open: os.Open, stat: os.Stat}
 	if d.backupFS == nil {
 		return fs
 	}
@@ -350,6 +359,9 @@ func (d *DeployOps) backupFileSystem() backupArchiveFS {
 	}
 	if d.backupFS.open != nil {
 		fs.open = d.backupFS.open
+	}
+	if d.backupFS.stat != nil {
+		fs.stat = d.backupFS.stat
 	}
 	return fs
 }
