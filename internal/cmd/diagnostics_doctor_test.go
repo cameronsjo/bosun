@@ -508,6 +508,7 @@ targets:
 func TestDeployTargetsUnderFUSE_LocalAppdataEnv(t *testing.T) {
 	cfg := loadBosunYAML(t, "")
 	t.Setenv("REMOTE_APPDATA", "")
+	t.Setenv("BOSUN_LOCAL_APPDATA", "")
 	t.Setenv("LOCAL_APPDATA", "/mnt/user/appdata")
 	assert.True(t, deployTargetsUnderFUSE(cfg), "legacy name still read")
 

@@ -57,12 +57,12 @@ Configuration is loaded from environment variables:
   SECRETS_FILES   - Comma-separated list of SOPS secret files relative to repo
 
 Directories (defaults for container deployment):
-  REPO_DIR        - Local repo directory (default: /app/repo)
-  STAGING_DIR     - Staging directory (default: /app/staging)
-  BACKUP_DIR      - Backup directory (default: /app/backups)
-  LOG_DIR         - Log directory (default: /app/logs)
-  LOCAL_APPDATA   - Local appdata path (default: /mnt/appdata)
-  REMOTE_APPDATA  - Remote appdata path (default: /mnt/user/appdata)`,
+  REPO_DIR            - Local repo directory (default: /app/repo)
+  STAGING_DIR         - Staging directory (default: /app/staging)
+  BOSUN_BACKUP_DIR    - Backup directory (default: /app/backups; legacy: BACKUP_DIR)
+  LOG_DIR             - Log directory (default: /app/logs)
+  BOSUN_LOCAL_APPDATA - Local appdata path (default: /mnt/appdata; legacy: LOCAL_APPDATA)
+  REMOTE_APPDATA      - Remote appdata path (default: /mnt/user/appdata)`,
 	Run: runReconcile,
 }
 
@@ -254,7 +254,7 @@ func buildReconcileConfigWith(flags reconcileFlagInputs) (*reconcile.Config, err
 
 	// The one-shot points at its own appdata mounts; the daemon's are fixed by
 	// its image.
-	if localAppdata := os.Getenv("LOCAL_APPDATA"); localAppdata != "" {
+	if localAppdata := config.BosunEnv("LOCAL_APPDATA"); localAppdata != "" {
 		cfg.LocalAppdataPath = localAppdata
 	}
 	if remoteAppdata := os.Getenv("REMOTE_APPDATA"); remoteAppdata != "" {

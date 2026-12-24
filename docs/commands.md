@@ -916,9 +916,9 @@ record that a retraction was delivered.
 | `BOSUN_GIT_TOKEN` | Private HTTPS Git Basic-auth password/token; requires `BOSUN_GIT_USERNAME` | Unset |
 | `REPO_DIR` | Local repo directory | `/app/repo` |
 | `STAGING_DIR` | Staging directory | `/app/staging` |
-| `BACKUP_DIR` | Backup directory; named targets use `<dir>/<target>` | `/app/backups` |
+| `BOSUN_BACKUP_DIR` | Backup directory; named targets use `<dir>/<target>` (legacy: `BACKUP_DIR`) | `/app/backups` |
 | `LOG_DIR` | Log directory | `/app/logs` |
-| `LOCAL_APPDATA` | Local appdata path | `/mnt/appdata` |
+| `BOSUN_LOCAL_APPDATA` | Local appdata path (legacy: `LOCAL_APPDATA`) | `/mnt/appdata` |
 | `REMOTE_APPDATA` | Remote appdata path | `/mnt/user/appdata` |
 | `DEPLOY_TARGET` | Target host | Local if unset |
 | `SECRETS_FILES` | Comma-separated SOPS files | None |
@@ -927,10 +927,11 @@ record that a retraction was delivered.
 
 `SECRETS_FILES` and `BOSUN_SECRETS_FILE` are both comma-separated, trimmed,
 with empty entries dropped — the same parsing the daemon applies. `REPO_DIR`,
-`STAGING_DIR`, `BACKUP_DIR` and `LOG_DIR` are read the same way by the one-shot
+`STAGING_DIR`, `BOSUN_BACKUP_DIR` and `LOG_DIR` are read the same way by the one-shot
 command and the daemon; unset, they keep the container image's `/app/...`
 defaults. The unit from `bosun init --systemd` sets them under `/var/lib/bosun`
-and `/var/log/bosun`. `LOCAL_APPDATA` and `REMOTE_APPDATA` are read by the
+and `/var/log/bosun`, using the legacy `BACKUP_DIR` so that either name in
+`/etc/bosun/bosund.env` overrides it. `BOSUN_LOCAL_APPDATA` and `REMOTE_APPDATA` are read by the
 one-shot command only; the daemon's are fixed by its image.
 
 `BOSUN_GIT_USERNAME` and `BOSUN_GIT_TOKEN` authenticate both clone and fetch

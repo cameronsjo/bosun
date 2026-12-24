@@ -158,6 +158,7 @@ func parityEnv(t *testing.T, override bool) {
 	// reconcile.ApplyWorkDirsFromEnv (CAM-2504).
 	t.Setenv("REPO_DIR", "/parity/repo")
 	t.Setenv("STAGING_DIR", "/parity/staging")
+	t.Setenv("BOSUN_BACKUP_DIR", "")
 	t.Setenv("BACKUP_DIR", "/parity/backups")
 	t.Setenv("LOG_DIR", "/parity/logs")
 	// Environment-vs-file precedence pairs. The delay is a bare integer so the
@@ -262,7 +263,9 @@ func TestReconcileConfigPrefixedPathsWinOverLegacy(t *testing.T) {
 	resetReconcileFlags(t)
 	t.Chdir(t.TempDir())
 	t.Setenv("BOSUN_REPO_URL", "https://example.invalid/infra.git")
+	t.Setenv("BOSUN_BACKUP_DIR", "")
 	t.Setenv("BACKUP_DIR", "/legacy/backups")
+	t.Setenv("BOSUN_LOCAL_APPDATA", "")
 	t.Setenv("LOCAL_APPDATA", "/legacy/appdata")
 
 	cli, err := buildReconcileConfigFromEnv()

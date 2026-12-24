@@ -1368,8 +1368,8 @@ If `compose/core.yml` is present after the restore, restore runs `docker compose
 
 | Variable | Description |
 |----------|-------------|
-| `BACKUP_DIR` | Custom backup directory location. A named target in a multi-target deployment backs up under `<dir>/<target>`, so point this at that directory to list or restore its backups |
-| `LOCAL_APPDATA` | Local appdata path for restore target |
+| `BOSUN_BACKUP_DIR` | Custom backup directory location (legacy: `BACKUP_DIR`). A named target in a multi-target deployment backs up under `<dir>/<target>`, so point this at that directory to list or restore its backups |
+| `BOSUN_LOCAL_APPDATA` | Local appdata path for restore target (legacy: `LOCAL_APPDATA`) |
 | `REPO_DIR` | Repository clone whose `bosun.yaml` names the Compose project (default: `/app/repo`) |
 
 **Examples:**
@@ -1436,9 +1436,9 @@ Executes the complete GitOps reconciliation workflow:
 | `SECRETS_FILES` | `""` | Comma-separated list of SOPS secret files |
 | `REPO_DIR` | `/app/repo` | Local repo directory |
 | `STAGING_DIR` | `/app/staging` | Staging directory |
-| `BACKUP_DIR` | `/app/backups` | Backup directory; named targets use `<dir>/<target>` |
+| `BOSUN_BACKUP_DIR` | `/app/backups` | Backup directory; named targets use `<dir>/<target>` (legacy: `BACKUP_DIR`) |
 | `LOG_DIR` | `/app/logs` | Log directory |
-| `LOCAL_APPDATA` | `/mnt/appdata` | Local appdata path |
+| `BOSUN_LOCAL_APPDATA` | `/mnt/appdata` | Local appdata path (legacy: `LOCAL_APPDATA`) |
 | `REMOTE_APPDATA` | `/mnt/user/appdata` | Remote appdata path |
 | `DRY_RUN` | `false` | Dry run mode |
 | `FORCE` | `false` | Force deployment |

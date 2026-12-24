@@ -473,6 +473,7 @@ func TestRunReconcile_PreparesEachTargetStateDir(t *testing.T) {
 	require.NoError(t, err)
 	t.Setenv("REPO_URL", filepath.Join(t.TempDir(), "missing-repo"))
 	t.Setenv("BOSUN_STATE_DIR", base)
+	t.Setenv("BOSUN_LOCAL_APPDATA", "")
 	t.Setenv("LOCAL_APPDATA", base)
 	t.Setenv("BOSUN_TARGETS", string(targetsJSON))
 

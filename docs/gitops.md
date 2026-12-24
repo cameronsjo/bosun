@@ -450,9 +450,9 @@ Status values: `clean` (no drift), `drifted` (items detected), `unknown` (no dep
 | `BOSUN_SSH_KEY` | No | conventional SSH paths | Private key fallback for SSH Git URLs; the SSH agent takes precedence |
 | `REPO_DIR` | No | `/app/repo` | Local clone directory |
 | `STAGING_DIR` | No | `/app/staging` | Secret-bearing rendered staging and single-slot failure evidence directory |
-| `BACKUP_DIR` | No | `/app/backups` | Configuration backups; named targets use `<dir>/<target>` |
+| `BOSUN_BACKUP_DIR` | No | `/app/backups` | Configuration backups; named targets use `<dir>/<target>` (legacy: `BACKUP_DIR`) |
 | `LOG_DIR` | No | `/app/logs` | Log files directory |
-| `LOCAL_APPDATA` | No | `/mnt/appdata` | Local appdata path |
+| `BOSUN_LOCAL_APPDATA` | No | `/mnt/appdata` | Local appdata path (legacy: `LOCAL_APPDATA`) |
 | `REMOTE_APPDATA` | No | `/mnt/user/appdata` | Remote appdata path |
 | `DEPLOY_TARGET` | No | - | SSH target (e.g., `root@192.168.1.8`) |
 | `SECRETS_FILES` | No | - | Comma-separated SOPS files |
@@ -1013,8 +1013,8 @@ find /app/backups -mindepth 1 -maxdepth 1 -type d -name 'backup-[0-9]*-[0-9]*' -
 A target cannot be named like a backup directory (`backup-YYYYMMDD-HHMMSS`);
 Bosun rejects that name.
 
-`bosun restore` reads `BACKUP_DIR`; for a named target point it at that
-target's directory, for example `BACKUP_DIR=/app/backups/unraid bosun restore --list`.
+`bosun restore` reads `BOSUN_BACKUP_DIR` (legacy: `BACKUP_DIR`); for a named target point it at that
+target's directory, for example `BOSUN_BACKUP_DIR=/app/backups/unraid bosun restore --list`.
 
 ### Backed Up Paths
 

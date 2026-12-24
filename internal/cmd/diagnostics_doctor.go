@@ -227,7 +227,7 @@ func checkManifestDirectory(cfg *config.Config) CheckResult {
 // reconcile.resolveHookSettleDelay applies at deploy time).
 // When targets: is configured, every target's appdata paths are checked.
 // Otherwise this mirrors the CLI/daemon's flat single-target resolution
-// order (REMOTE_APPDATA/LOCAL_APPDATA env override, falling back to
+// order (REMOTE_APPDATA, then BOSUN_LOCAL_APPDATA or legacy LOCAL_APPDATA, then
 // reconcile.DefaultConfig()'s hardcoded /mnt/user/appdata default).
 func deployTargetsUnderFUSE(cfg *config.Config) bool {
 	if targets := cfg.Targets(); len(targets) > 0 {
@@ -242,7 +242,7 @@ func deployTargetsUnderFUSE(cfg *config.Config) bool {
 	if p := os.Getenv("REMOTE_APPDATA"); p != "" {
 		return reconcile.IsUnderFUSEDeployPath(p)
 	}
-	if p := os.Getenv("LOCAL_APPDATA"); p != "" {
+	if p := config.BosunEnv("LOCAL_APPDATA"); p != "" {
 		return reconcile.IsUnderFUSEDeployPath(p)
 	}
 	return reconcile.IsUnderFUSEDeployPath(reconcile.DefaultConfig().RemoteAppdataPath)

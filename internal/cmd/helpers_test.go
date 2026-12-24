@@ -144,6 +144,7 @@ func TestConfigDomain(t *testing.T) {
 
 func TestGetBackupDir(t *testing.T) {
 	t.Run("uses BACKUP_DIR env var when set", func(t *testing.T) {
+		t.Setenv("BOSUN_BACKUP_DIR", "")
 		t.Setenv("BACKUP_DIR", "/custom/backups")
 		result := getBackupDir()
 		assert.Equal(t, "/custom/backups", result)
@@ -158,6 +159,7 @@ func TestGetBackupDir(t *testing.T) {
 
 func TestGetAppdataDir(t *testing.T) {
 	t.Run("uses LOCAL_APPDATA env var when set", func(t *testing.T) {
+		t.Setenv("BOSUN_LOCAL_APPDATA", "")
 		t.Setenv("LOCAL_APPDATA", "/custom/appdata")
 		result := getAppdataDir()
 		assert.Equal(t, "/custom/appdata", result)

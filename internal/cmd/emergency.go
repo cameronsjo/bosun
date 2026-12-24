@@ -416,7 +416,7 @@ func runRestore(cmd *cobra.Command, args []string) error {
 // getBackupDir returns the backup directory path.
 func getBackupDir() string {
 	// Check environment variable first
-	if dir := os.Getenv("BACKUP_DIR"); dir != "" {
+	if dir := config.BosunEnv("BACKUP_DIR"); dir != "" {
 		return dir
 	}
 
@@ -671,7 +671,7 @@ func doRestore(ctx context.Context, backupDir, backupName string) error {
 
 func getAppdataDir() string {
 	// Check environment variable
-	if dir := os.Getenv("LOCAL_APPDATA"); dir != "" {
+	if dir := config.BosunEnv("LOCAL_APPDATA"); dir != "" {
 		return dir
 	}
 

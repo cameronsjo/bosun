@@ -91,6 +91,7 @@ func runFailingReconcile(t *testing.T, configure func(t *testing.T, dir, webhook
 	t.Setenv("BOSUN_REPO_URL", "https://127.0.0.1:1/unreachable.git")
 	t.Setenv("REPO_DIR", filepath.Join(dir, "repo"))
 	t.Setenv("STAGING_DIR", filepath.Join(dir, "staging"))
+	t.Setenv("BOSUN_BACKUP_DIR", "")
 	t.Setenv("BACKUP_DIR", filepath.Join(dir, "backups"))
 	t.Setenv("LOG_DIR", filepath.Join(dir, "logs"))
 	t.Setenv("BOSUN_STATE_DIR", filepath.Join(dir, "state"))
