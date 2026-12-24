@@ -1214,7 +1214,7 @@ func (r *Reconciler) persistState(state *DeployState) error {
 // a restarted daemon has lost a name it adopted, and the containers stay in that
 // project until the next deploy, which records what it uses.
 func (r *Reconciler) recordProjectName(ctx context.Context, state *DeployState) {
-	if state.ProjectName == r.config.ProjectName {
+	if r.config.ProjectName == "" || state.ProjectName == r.config.ProjectName {
 		return
 	}
 	state.ProjectName = r.config.ProjectName

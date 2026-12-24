@@ -859,6 +859,8 @@ so the next run reconciles the full declared estate.
   The next terminal outcome that is not a propagated caller cancellation,
   including a successful deploy, clears this field.
 - Consecutive failure count
+- Compose project name last selected, which `bosun restore` uses when the
+  repository's `bosun.yaml` no longer sets one
 - Declared services (what should be running)
 - Drift check results
 

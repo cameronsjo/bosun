@@ -536,9 +536,6 @@ func targetRestoreLocation(cfg *reconcile.Config) (restoreLocation, error) {
 // daemon last used, then the startup config, unless BOSUN_TARGETS owns the
 // targets.
 func namedTargetProjectName(cfg *reconcile.Config) string {
-	if name := reconcile.LoadState(cfg.StateFile).ProjectName; name != "" {
-		return name
-	}
 	if cfg.TargetsFromEnv {
 		return cfg.ProjectName
 	}
@@ -1033,9 +1030,6 @@ func restoreProjectName() string {
 		return ""
 	}
 	startupName := loneDefaultProjectName(targets)
-	if name := reconcile.LoadState(filepath.Join(os.Getenv("BOSUN_STATE_DIR"), reconcile.DefaultStateFile)).ProjectName; name != "" {
-		return name
-	}
 	if restartBreakerTargetsFromEnv() {
 		return startupName
 	}
