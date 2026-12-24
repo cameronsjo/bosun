@@ -251,7 +251,7 @@ regular template files. Directory rendering now refuses a symlinked template
 with its path and that remedy, preventing deployment or stale-file pruning from
 a partial render. Windows lock behavior is unchanged.
 
-The reconciler maintains persistent state in a JSON file at `/var/lib/bosun/deploy-state.json` (configurable via `BOSUN_STATE_DIR`). This state drives skip logic, circuit breaking, and drift detection. Both daemon and one-shot modes create the state file's parent directory before a real reconciliation; one-shot multi-target runs prepare and verify each target's state directory independently and fail that target before deployment if the directory cannot be written. Multi-target configuration is rejected when two effective state-file paths collide after path cleaning; case-only variants also collide on Windows and macOS. Daemon startup performs this validation before binding API listeners or announcing readiness. A dry run, in the daemon or the one-shot command, never writes this file: `Reconciler.Run` reads the state to make its skip and circuit-breaker decisions and drops every write, so the file is byte-identical afterwards (or still absent). The one-shot command also works against a temporary copy of existing state, as a second barrier. Because no dry run advances the state, a dry-run daemon re-runs the whole pipeline, including pre-deploy hooks, on every poll instead of skipping a commit it already rendered. The daemon's periodic drift check is observe-only under dry run too (see Drift Detection).
+The reconciler maintains persistent state in a JSON file at `/var/lib/bosun/deploy-state.json` (configurable via `BOSUN_STATE_DIR`). This state drives skip logic, circuit breaking, and drift detection. Both daemon and one-shot modes create the state file's parent directory before a real reconciliation; one-shot multi-target runs prepare and verify each target's state directory independently and fail that target before deployment if the directory cannot be written. Multi-target configuration is rejected when two effective state-file paths collide after path cleaning; case-only variants also collide on Windows and macOS. Daemon startup performs this validation before binding API listeners or announcing readiness. A dry run, in the daemon or the one-shot command, never writes this file: `Reconciler.Run` reads the state to make its skip and circuit-breaker decisions and drops every write, so the file is byte-identical afterwards (or still absent). Because no dry run advances the state, a dry-run daemon re-runs the whole pipeline, including pre-deploy hooks, on every poll instead of skipping a commit it already rendered. The daemon's periodic drift check is observe-only under dry run too (see Drift Detection).
 
 Container deployments must persist `/var/lib/bosun`. The shipped Compose and
 Unraid definitions bind that directory to `/mnt/user/appdata/bosun/state`; keep
@@ -834,6 +834,12 @@ stale deletions are left untouched.
 In standard atomic-swap mode, cancellation after the existing target is moved
 aside restores that original target and removes the unpublished temp tree.
 
+Atomic-swap mode (`BOSUN_CONTENT_HASH_SYNC=false`) deletes the old target after
+the new one is in place, so a staging source that is the target or lies inside it
+fails the deploy before that target changes. Keep `STAGING_DIR`, and the host
+path mounted there, outside the directories bosun deploys to: bosun cannot detect
+an overlap that exists only through a bind mount.
+
 ### Remote Deployment
 
 Uses tar-over-SSH for directories and an SSH stream for individual files:
@@ -911,7 +917,7 @@ SSH and file sync operations retry on transient errors with exponential backoff:
 - Temporary failure
 - Broken pipe, connection closed, closed by remote host, server not responding
 
-**Not retried**: a failure reported by the remote command itself (any exit status other than SSH's own 255, for example a full disk or a permission error) fails on the first attempt, because re-sending the payload cannot fix it. A refused host key or a failed login also fails on the first attempt, even when ssh follows it with a transport message such as `Connection closed`; a refused host key comes back with guidance on pinning the key. A connection that the server closes before authentication (for example a TCP-wrapper or `MaxStartups` refusal) is treated as transient and retried, so such a permanent server-side refusal costs the full retry budget before it fails. Two transfer failures are the exception and are retried with a fresh staging directory: a checksum mismatch on the received payload, and a transfer whose ssh client ended without an exit status. A deploy target with no parent directory (`/`, `.`, an empty path, or `..`) is rejected before any SSH command runs; a trailing slash on the target is ignored.
+**Not retried**: a failure reported by the remote command itself (any exit status other than SSH's own 255, for example a full disk or a permission error) fails on the first attempt, because re-sending the payload cannot fix it. A refused host key or a failed login also fails on the first attempt, even when ssh follows it with a transport message such as `Connection closed`; a refused host key comes back with guidance on pinning the key, or, when the host's key changed, on investigating and replacing the old entry. This also holds when ssh refuses the key while verifying a finished transfer. The guidance appears only when ssh itself exits 255, not when a remote command prints similar text. A connection that the server closes before authentication (for example a TCP-wrapper or `MaxStartups` refusal) is treated as transient and retried, so such a permanent server-side refusal costs the full retry budget before it fails. Two transfer failures are the exception and are retried with a fresh staging directory: a checksum mismatch on the received payload, and a transfer whose ssh client ended without an exit status. A deploy target with no parent directory (`/`, `.`, an empty path, or `..`) is rejected before any SSH command runs; a trailing slash on the target is ignored.
 
 ## Locking
 
@@ -997,19 +1003,24 @@ them. A named target's first failed backup after the upgrade aborts its deploy,
 because its new directory holds no verified anchor.
 
 Named targets live in subdirectories of `backups/`, and a target may be named
-`backup-pi`, so do not remove `backups/backup-*` with a bare glob. Once every
-target has a fresh verified backup, list only the legacy backups, directories
-that match the timestamp name and hold `configs.tar.gz` directly:
+`backup-pi`, so do not remove `backups/backup-*` with a bare glob. List only
+the legacy backups, directories that match the timestamp name and hold
+`configs.tar.gz` directly:
 
 ```bash
-find /app/backups -mindepth 1 -maxdepth 1 -type d -name 'backup-[0-9]*-[0-9]*' -exec test -f {}/configs.tar.gz \; -print
+bosun backup prune --legacy
 ```
 
 When the list holds only backups you no longer need, delete exactly those:
 
 ```bash
-find /app/backups -mindepth 1 -maxdepth 1 -type d -name 'backup-[0-9]*-[0-9]*' -exec test -f {}/configs.tar.gz \; -exec rm -r {} \;
+bosun backup prune --legacy --yes
 ```
+
+This deletes nothing until every configured target has a verified backup newer
+than the newest legacy one. A target gets one on its next deploy that replaces
+existing files. The command also refuses when no named target is configured,
+because `backups/` then holds the live backups.
 
 A target cannot be named like a backup directory (`backup-YYYYMMDD-HHMMSS`);
 Bosun rejects that name.
@@ -1132,7 +1143,8 @@ cfg.BackupsToKeep = 5  // Default
 - SSH errors are parsed into actionable messages:
   - Permission denied: Check authorized_keys
   - Connection refused: Check SSH service
-  - Host key verification: Run ssh-keyscan
+  - Host key verification: Verify the fingerprint out of band, then pin the key;
+    a changed key gets its own message (investigate, then replace the old entry)
   - No route to host: Check network/host status
   - Connection timeout: Check firewall rules
   - DNS failure: Check hostname

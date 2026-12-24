@@ -24,23 +24,16 @@ func TestRunFullDryRunWithConfig_PreservesConfiguredState(t *testing.T) {
 	require.NoError(t, os.WriteFile(stateFile, seed, 0o600))
 
 	cfg := fullDryRunTestConfig(t, repoDir, stateFile)
-	scratchRoot := t.TempDir()
-	t.Setenv("TMPDIR", scratchRoot)
 	require.NoError(t, runFullDryRunTarget(cfg, runValidateReconciler))
 
 	assert.FileExists(t, filepath.Join(cfg.StagingDir, "compose", "docker-compose.yml"),
 		"successful full validation must render the local repository")
-	matches, err := filepath.Glob(filepath.Join(scratchRoot, "bosun-reconcile-dry-run-state-*"))
-	require.NoError(t, err)
-	assert.Empty(t, matches, "successful full validation must remove its scratch state directory")
 	got, err := os.ReadFile(stateFile)
 	require.NoError(t, err)
 	assert.Equal(t, seed, got, "full validation must not mutate the configured deploy state")
 }
 
-func TestRunFullDryRunWithConfig_CleansScratchStateOnFailure(t *testing.T) {
-	tmpDir := t.TempDir()
-	t.Setenv("TMPDIR", tmpDir)
+func TestRunFullDryRunWithConfig_PreservesConfiguredStateOnFailure(t *testing.T) {
 	baseDir := t.TempDir()
 	stateDir := filepath.Join(baseDir, "state")
 	stateFile := filepath.Join(stateDir, reconcile.DefaultStateFile)
@@ -52,34 +45,9 @@ func TestRunFullDryRunWithConfig_CleansScratchStateOnFailure(t *testing.T) {
 	err := runFullDryRunTarget(cfg, runValidateReconciler)
 	require.Error(t, err)
 
-	matches, err := filepath.Glob(filepath.Join(tmpDir, "bosun-reconcile-dry-run-state-*"))
-	require.NoError(t, err)
-	assert.Empty(t, matches, "failed full validation must remove its scratch state directory")
 	got, err := os.ReadFile(stateFile)
 	require.NoError(t, err)
 	assert.Equal(t, seed, got, "failed full validation must not mutate the configured deploy state")
-}
-
-func TestRunFullDryRunWithConfig_ReportsScratchStateCreationFailure(t *testing.T) {
-	baseDir := t.TempDir()
-	stateDir := filepath.Join(baseDir, "state")
-	stateFile := filepath.Join(stateDir, reconcile.DefaultStateFile)
-	require.NoError(t, os.MkdirAll(stateDir, 0o755))
-	seed := []byte("{\"last_deployed_commit\":\"previous-commit\",\"attempt_count\":2}\n")
-	require.NoError(t, os.WriteFile(stateFile, seed, 0o600))
-
-	tmpFile := filepath.Join(t.TempDir(), "not-a-directory")
-	require.NoError(t, os.WriteFile(tmpFile, []byte("occupied"), 0o600))
-	cfg := fullDryRunTestConfig(t, filepath.Join(baseDir, "missing-repo"), stateFile)
-	t.Setenv("TMPDIR", tmpFile)
-
-	err := runFullDryRunTarget(cfg, runValidateReconciler)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "create temporary dry-run state directory")
-	assert.NoDirExists(t, cfg.RepoDir, "state preparation must fail before Git creates a clone")
-	got, readErr := os.ReadFile(stateFile)
-	require.NoError(t, readErr)
-	assert.Equal(t, seed, got, "failed scratch setup must not mutate the configured deploy state")
 }
 
 func fullDryRunTestConfig(t *testing.T, repoDir, stateFile string) *reconcile.Config {

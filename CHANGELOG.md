@@ -40,6 +40,29 @@ through an independent trusted channel before installing the entries. ssh-keysca
 does not authenticate a host. Deploys without a Bosun trust file still use strict
 OpenSSH default stores; container-only pins must be persisted.
 
+## [0.52.0](https://github.com/cameronsjo/bosun/compare/v0.51.3...v0.52.0) (2026-12-24)
+
+
+### Features
+
+* **backup:** add bosun backup prune --legacy ([b52e711](https://github.com/cameronsjo/bosun/commit/b52e711e9473515d833911acc1e2b03afd5c864c))
+
+## [0.51.3](https://github.com/cameronsjo/bosun/compare/v0.51.2...v0.51.3) (2026-12-24)
+
+
+### Bug Fixes
+
+* **reconcile:** give a changed host key its own guidance and gate it on ssh exit 255 ([14d1e7a](https://github.com/cameronsjo/bosun/commit/14d1e7a9e2dab5e8c88e75ee5cf05e072c12e193))
+
+## [0.51.2](https://github.com/cameronsjo/bosun/compare/v0.51.1...v0.51.2) (2026-12-24)
+
+
+### Bug Fixes
+
+* **manifest:** stop template recursion through include from overflowing the stack ([a47c53f](https://github.com/cameronsjo/bosun/commit/a47c53f6eb51dafb4bf7fef38bb9f34280c2da21))
+* **reconcile:** exclude an aliased backup root and fail on unexaminable paths ([1efad3c](https://github.com/cameronsjo/bosun/commit/1efad3cedd9f4a878ee0413d7339692af5f1d008))
+* **restore:** put backed-up files back at their live paths ([e7a29fe](https://github.com/cameronsjo/bosun/commit/e7a29fe568d6f7461386899c943314667f9e5ca8))
+
 ## [0.51.1](https://github.com/cameronsjo/bosun/compare/v0.51.0...v0.51.1) (2026-12-24)
 
 

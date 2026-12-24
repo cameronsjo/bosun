@@ -2,6 +2,7 @@ package fileutil
 
 import (
 	"context"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"testing"
@@ -58,6 +59,44 @@ func TestPinnedDirCopyFileIfChangedDeferred_RefusesEscapingDestination(t *testin
 	changed, verify, err := pinned.copyFileIfChangedDeferred(context.Background(), src, dst)
 
 	require.Error(t, err, "an escaping destination must not be compared and silently skipped")
+	assert.ErrorContains(t, err, "compare destination")
+	assert.False(t, changed)
+	assert.Nil(t, verify)
+}
+
+// TestPinnedDirCopyFileIfChangedDeferred_RefusesDirectorySwappedBeforeComparison
+// covers the race rather than the pre-placed link: the service directory is
+// genuine when the root is pinned and is swapped for an outside tree only while
+// the source is being hashed, just before the destination is read. Reading the
+// destination by path would find the byte-identical outside file and answer "no
+// change".
+func TestPinnedDirCopyFileIfChangedDeferred_RefusesDirectorySwappedBeforeComparison(t *testing.T) {
+	src, root, dst, _ := setupEscapingDestination(t)
+	svc := filepath.Join(root, "svc")
+	outside, err := os.Readlink(svc)
+	require.NoError(t, err)
+	require.NoError(t, os.Remove(svc))
+	require.NoError(t, os.Mkdir(svc, 0o755))
+	require.NoError(t, os.WriteFile(dst, []byte("token: stale"), 0o644))
+
+	pinned := newPinnedDir(root)
+	defer pinned.close()
+	swapped := false
+	ops := secondOpen(func(path string) (*os.File, fs.FileInfo, error) {
+		if swapped {
+			return openRegularSource(path, false)
+		}
+		require.NotNil(t, pinned.root, "the swap must land after the root is pinned")
+		require.NoError(t, os.Rename(svc, filepath.Join(root, "svc.old")))
+		require.NoError(t, os.Symlink(outside, svc))
+		swapped = true
+		return openRegularSource(path, false)
+	})
+
+	changed, verify, err := pinned.copyFileIfChangedDeferredWithSource(context.Background(), src, dst, refuseCopy(t), ops)
+
+	require.True(t, swapped)
+	require.Error(t, err, "a swapped destination must not be compared and silently skipped")
 	assert.ErrorContains(t, err, "compare destination")
 	assert.False(t, changed)
 	assert.Nil(t, verify)

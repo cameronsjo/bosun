@@ -448,6 +448,7 @@ The pattern that causes bugs: prose says "applies to X and Y," but scenarios onl
 2. Check for overlapping specs
 3. Coordinate with change owners
 4. Consider combining proposals
+5. If two unarchived changes MODIFY the same requirement, give both the same union text: archiving replaces the whole block, so the last one archived would revert the others. `make test-workflows` fails when the texts differ
 
 ### Validation Failures
 1. Run with `--strict` flag

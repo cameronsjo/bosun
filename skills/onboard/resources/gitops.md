@@ -116,6 +116,12 @@ Verified real deployments remove staging only after the health gate, hooks, and
 post-deploy verification. A cleanup failure is warning-only when the remaining
 tree is proven owner-only; otherwise it prevents deployment success.
 
+Keep `STAGING_DIR`, and the host path mounted there, outside the directories
+bosun deploys to. With
+`BOSUN_CONTENT_HASH_SYNC=false` a deploy whose staging source is the target or
+lies inside it fails before that target changes, because the swap deletes the old
+target. An overlap that exists only through a bind mount is not detected.
+
 Before stage 4 looks up the Age key, Bosun rejects malformed SOPS files. The
 file must be valid YAML with a `sops` metadata mapping, a non-empty MAC, a valid
 RFC3339 `lastmodified` timestamp, and at least one key recipient containing a
@@ -228,11 +234,12 @@ reconcile (GH#319, bosun-5qx):
   removed. A named target's first failed backup after the upgrade aborts its
   deploy, since its new directory holds no verified anchor. Named targets live
   in subdirectories of `BackupDir`, and a target may be named `backup-pi`, so
-  never remove `<BackupDir>/backup-*` with a bare glob. Once every target has a
-  fresh verified backup, list only the legacy backups (timestamp-named
-  directories that directly hold `configs.tar.gz`) with
-  `find <BackupDir> -mindepth 1 -maxdepth 1 -type d -name 'backup-[0-9]*-[0-9]*' -exec test -f {}/configs.tar.gz \; -print`,
-  and delete exactly those by replacing `-print` with `-exec rm -r {} \;`. A
+  never remove `<BackupDir>/backup-*` with a bare glob. List only the legacy
+  backups (timestamp-named directories that directly hold `configs.tar.gz`)
+  with `bosun backup prune --legacy`, and delete exactly those by adding
+  `--yes`. It deletes nothing until every configured target has a verified
+  backup newer than the newest legacy one, and refuses when no named target is
+  configured. A
   target name shaped like `backup-YYYYMMDD-HHMMSS` is rejected. Restore a named
   target's backup with `BOSUN_BACKUP_DIR=<BackupDir>/<target> bosun restore --list`.
 - **Bounded deadlines.** `BackupTimeout` (default 5m, overridable via
@@ -825,7 +832,7 @@ bosun drift --target=nas       # Show drift for a specific target
 
 ## Deploy State and Circuit Breaker
 
-The daemon and one-shot CLI track deploy state in a JSON file (default: `/var/lib/bosun/deploy-state.json`). Before a real reconciliation, each mode creates the state file's parent directory. Multi-target one-shot runs prepare and write-probe each target's state directory independently and fail a target before deployment if its directory cannot be written. A dry run, in the daemon or the one-shot command, never writes the state file: `Reconciler.Run` reads it for skip and circuit-breaker decisions and drops every write, so it is byte-identical afterwards (or still absent). The one-shot command also uses a temporary copy as a second barrier. With no state advancing, a dry-run daemon re-runs the whole pipeline, pre-deploy hooks included, on every poll. A dry run sends failure, success, and interruption alerts but no recovery alert, since it cannot record that a retraction was delivered. The daemon's periodic drift check is observe-only under dry run too (see Drift Detection).
+The daemon and one-shot CLI track deploy state in a JSON file (default: `/var/lib/bosun/deploy-state.json`). Before a real reconciliation, each mode creates the state file's parent directory. Multi-target one-shot runs prepare and write-probe each target's state directory independently and fail a target before deployment if its directory cannot be written. A dry run, in the daemon or the one-shot command, never writes the state file: `Reconciler.Run` reads it for skip and circuit-breaker decisions and drops every write, so it is byte-identical afterwards (or still absent). With no state advancing, a dry-run daemon re-runs the whole pipeline, pre-deploy hooks included, on every poll. A dry run sends failure, success, and interruption alerts but no recovery alert, since it cannot record that a retraction was delivered. The daemon's periodic drift check is observe-only under dry run too (see Drift Detection).
 
 Container deployments MUST mount `/var/lib/bosun` on persistent writable
 storage. The shipped Compose and Unraid definitions use
@@ -995,7 +1002,11 @@ checking against the selected file; when no configured file exists they use
 OpenSSH's normal trust stores with `StrictHostKeyChecking=yes`, so an unpinned
 host is refused rather than accepted with TOFU. Every remote deploy `ssh`
 leg also passes `BatchMode=yes`, so a missing key fails fast instead of
-waiting on a password prompt. Set
+waiting on a password prompt. A refused host key is never retried, and when ssh
+itself reports it (exit status 255) the error names the known_hosts file to check.
+If the error says the host's key changed, investigate and verify the new
+fingerprint out of band, then replace the old entry; keeping the old key
+beside the new one makes ssh trust either. Set
 `BOSUN_SSH_INSECURE_HOST_KEY=true` only for an intentional bootstrap opt-out.
 
 ## Environment Variables
