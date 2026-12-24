@@ -669,10 +669,10 @@ func (r *Reconciler) Run(ctx context.Context) (runErr error) {
 
 	// Render templates. From here on staging may hold secrets, so the
 	// deferred finalizer above must secure it however this run ends.
-	stagingLifecycleActive = true
 	if err := r.stageRender(ctx, state, secrets.values); err != nil {
 		return err
 	}
+	stagingLifecycleActive = true
 
 	// Pre-deploy hooks.
 	if err := r.stagePreDeployHooks(ctx, state, after); err != nil {

@@ -509,9 +509,6 @@ func (r *Reconciler) stageHealthGate(ctx context.Context, state *DeployState, af
 // call site. Whether hooks should run at all after a failed deploy or a rollback is
 // the caller's decision.
 func (r *Reconciler) maybeRunPostSyncHooks(ctx context.Context, state *DeployState, after string, deployResult *DeployResult, local bool) error {
-	if r.dockerClientFn == nil || r.config.DryRun || len(r.config.PostSyncHooks.Value) == 0 {
-		return nil
-	}
 	return r.runPostSyncHooksWithSpan(ctx, state, after, deployResult, local)
 }
 
