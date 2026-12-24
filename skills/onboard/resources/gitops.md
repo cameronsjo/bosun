@@ -240,8 +240,9 @@ reconcile (GH#319, bosun-5qx):
   `--yes`. It deletes nothing until every configured target has a verified
   backup newer than the newest legacy one, and refuses when no named target is
   configured. A
-  target name shaped like `backup-YYYYMMDD-HHMMSS` is rejected. Restore a named
-  target's backup with `BOSUN_BACKUP_DIR=<BackupDir>/<target> bosun restore --list`.
+  target name shaped like `backup-YYYYMMDD-HHMMSS` is rejected. List or
+  restore a named target's backups with `bosun restore --target <target>`; a
+  remote target's backups can be listed but not restored from this host.
 - **Bounded deadlines.** `BackupTimeout` (default 5m, overridable via
   `BOSUN_BACKUP_TIMEOUT` — accepts a Go duration or plain seconds) applies
   independently to pre-deploy creation + verification and post-success

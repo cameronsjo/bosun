@@ -1027,10 +1027,12 @@ because `backups/` then holds the live backups.
 A target cannot be named like a backup directory (`backup-YYYYMMDD-HHMMSS`);
 Bosun rejects that name.
 
-`bosun restore` reads `BOSUN_BACKUP_DIR` (legacy: `BACKUP_DIR`); for a named target point it at that
-target's directory, for example `BOSUN_BACKUP_DIR=/app/backups/unraid bosun restore --list`.
-It puts files back under `BOSUN_LOCAL_APPDATA` (legacy: `LOCAL_APPDATA`), which must be the appdata path the
-backup was taken from; a backup from another path is refused.
+To list or restore a named target's backups, pass `--target`, for example
+`bosun restore --target unraid --list`. It reads that target's directory under
+`BOSUN_BACKUP_DIR` and restores into that target's own appdata. A remote target's
+backups can be listed but not restored from this host.
+Files go back under that appdata path (`BOSUN_LOCAL_APPDATA` without `--target`), which
+must be the path the backup was taken from; a backup from another path is refused.
 
 ### Backed Up Paths
 

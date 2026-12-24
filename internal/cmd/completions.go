@@ -155,7 +155,10 @@ func completeBackupNames(cmd *cobra.Command, args []string, toComplete string) (
 		return nil, cobra.ShellCompDirectiveNoFileComp
 	}
 
-	backupDir := getBackupDir()
+	backupDir, err := selectedBackupDir()
+	if err != nil {
+		return nil, cobra.ShellCompDirectiveError
+	}
 	backups, err := getBackups(backupDir)
 	if err != nil {
 		return nil, cobra.ShellCompDirectiveError

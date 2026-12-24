@@ -127,7 +127,7 @@ func TestDoRestore_ComposeProject(t *testing.T) {
 			t.Setenv("BOSUN_TARGETS", tt.envTargets)
 			t.Chdir(workDir)
 
-			require.NoError(t, doRestore(context.Background(), f.backupDir, "backup-20240101-000000"))
+			require.NoError(t, doRestore(context.Background(), f.location(), "backup-20240101-000000"))
 
 			got, err := os.ReadFile(argsFile)
 			require.NoError(t, err)

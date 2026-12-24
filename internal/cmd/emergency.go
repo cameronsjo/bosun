@@ -58,6 +58,7 @@ var (
 	maydayList     bool
 	maydayRollback string
 	restoreList    bool
+	restoreTarget  string
 
 	// errorRegex matches common error indicators in logs
 	errorLogRegex = regexp.MustCompile(`(?i)(error|fatal|panic|exception)`)
@@ -384,6 +385,9 @@ var restoreCmd = &cobra.Command{
 	Long: `Restore infrastructure configs from a previous backup.
 
 Use 'bosun restore --list' to see available backups.
+In a multi-target deployment, --target selects a named target's backups and
+restores them into that target's appdata directory. A remote target's backups
+can be listed but not restored from this host.
 Backups are created automatically by the reconcile command before each deployment.`,
 	Args: cobra.MaximumNArgs(1),
 	RunE: runRestore,
@@ -397,11 +401,33 @@ type BackupInfo struct {
 	ModTime string
 }
 
+// restoreLocation says where a restore reads its backups and what it writes.
+type restoreLocation struct {
+	backupDir  string
+	appdataDir string
+	// appdataSetting names the setting that decides appdataDir, for errors.
+	appdataSetting string
+	// namedTarget is true for a --target other than the default target. Only
+	// then does projectName apply; otherwise restoreProjectName picks the project.
+	namedTarget bool
+	// projectName is the named target's compose project; empty lets compose
+	// derive it.
+	projectName string
+}
+
 func runRestore(cmd *cobra.Command, args []string) error {
-	// Determine backup directory
-	backupDir := getBackupDir()
+	targeted := cmd.Flags().Changed("target")
+	// An empty value is most likely an unset shell variable. Falling back to the
+	// shared root would restore another target's files.
+	if targeted && restoreTarget == "" {
+		return errors.New("--target needs a target name")
+	}
 
 	if restoreList {
+		backupDir, err := selectedBackupDir()
+		if err != nil {
+			return err
+		}
 		return listBackups(backupDir)
 	}
 
@@ -409,8 +435,128 @@ func runRestore(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("backup name required. Use --list to see available backups")
 	}
 
-	backupName := args[0]
-	return doRestore(cmd.Context(), backupDir, backupName)
+	loc := restoreLocation{backupDir: getBackupDir(), appdataDir: getAppdataDir(), appdataSetting: "BOSUN_LOCAL_APPDATA"}
+	if targeted {
+		cfg, err := resolveRestoreTarget(restoreTarget)
+		if err != nil {
+			return err
+		}
+		if loc, err = targetRestoreLocation(cfg); err != nil {
+			return err
+		}
+	}
+	return doRestore(cmd.Context(), loc, args[0])
+}
+
+// selectedBackupDir returns the backup directory of the --target target, or the
+// shared one without --target.
+func selectedBackupDir() (string, error) {
+	if restoreTarget == "" {
+		return getBackupDir(), nil
+	}
+	cfg, err := resolveRestoreTarget(restoreTarget)
+	if err != nil {
+		return "", err
+	}
+	return cfg.BackupDir, nil
+}
+
+// resolveRestoreTarget returns the effective reconcile configuration of the
+// named target, resolved as bosun reconcile resolves it. Only the backup root
+// is restore's own (getBackupDir), so --target <name> reads <root>/<name> of
+// the same root that restore reads without the flag.
+func resolveRestoreTarget(name string) (*reconcile.Config, error) {
+	res := config.BuildReconcileConfigFromEnv(config.ReconcileEnvOptions{})
+	if res.InvalidProjectConfig() {
+		return nil, fmt.Errorf("invalid configuration: %w", res.ProjectErr)
+	}
+	cfg := res.Config
+	cfg.BackupDir = getBackupDir()
+	if dir := config.BosunEnv("LOCAL_APPDATA"); dir != "" {
+		cfg.LocalAppdataPath = dir
+	}
+
+	targets, err := cfg.ResolveTargets()
+	if err != nil {
+		return nil, fmt.Errorf("resolve targets: %w", err)
+	}
+	names := make([]string, 0, len(targets))
+	for _, t := range targets {
+		if strings.EqualFold(t.Name, name) {
+			return cfg.ConfigForTarget(t), nil
+		}
+		names = append(names, t.Name)
+	}
+	err = fmt.Errorf("target %q not found in configuration (configured: %s)", name, strings.Join(names, ", "))
+	if res.ProjectErr != nil && !cfg.TargetsFromEnv {
+		// The target may be in a project config that did not load.
+		err = fmt.Errorf("%w; project config not loaded: %w", err, res.ProjectErr)
+	}
+	return nil, err
+}
+
+// targetRestoreLocation returns where a restore of cfg's target reads and
+// writes. Restore only writes local files, so a remote target is refused:
+// its files would otherwise land in this host's appdata.
+func targetRestoreLocation(cfg *reconcile.Config) (restoreLocation, error) {
+	remote := cfg.TargetHost != ""
+	switch cfg.DeployMode {
+	case "local":
+		remote = false
+	case "remote":
+		remote = true
+	}
+	if remote {
+		return restoreLocation{}, fmt.Errorf("target %q is remote, and restore writes only local files. Its backups are in %s", cfg.TargetName, cfg.BackupDir)
+	}
+	// The copy would create a missing directory, for example under an
+	// unmounted path.
+	if _, err := os.Stat(cfg.LocalAppdataPath); err != nil {
+		return restoreLocation{}, fmt.Errorf("appdata directory of target %q is not accessible: %w", cfg.TargetName, err)
+	}
+	loc := restoreLocation{
+		backupDir:      cfg.BackupDir,
+		appdataDir:     cfg.LocalAppdataPath,
+		appdataSetting: "BOSUN_LOCAL_APPDATA",
+	}
+	if slices.ContainsFunc(cfg.Targets, func(t reconcile.Target) bool {
+		return strings.EqualFold(t.Name, cfg.TargetName) && t.LocalAppdataPath != ""
+	}) {
+		loc.appdataSetting = fmt.Sprintf("local_appdata_path of target %q", cfg.TargetName)
+	}
+	if !strings.EqualFold(cfg.TargetName, reconcile.DefaultTargetName) {
+		loc.namedTarget = true
+		loc.projectName = namedTargetProjectName(cfg)
+	}
+	return loc, nil
+}
+
+// namedTargetProjectName returns the compose project of cfg's named target. As
+// in a reconcile, the bosun.yaml in the repository clone wins over the startup
+// config, unless BOSUN_TARGETS owns the targets.
+func namedTargetProjectName(cfg *reconcile.Config) string {
+	if cfg.TargetsFromEnv {
+		return cfg.ProjectName
+	}
+	if _, err := os.Stat(cfg.RepoDir); errors.Is(err, fs.ErrNotExist) {
+		return cfg.ProjectName
+	}
+	repoCfg, err := config.LoadFrom(cfg.RepoDir)
+	if err != nil {
+		ui.Warning("Could not read bosun.yaml in %s for the compose project name: %v", cfg.RepoDir, err)
+		return cfg.ProjectName
+	}
+	repoTargets := repoCfg.Targets()
+	if len(repoTargets) > 1 && slices.ContainsFunc(repoTargets, reconcile.Target.IsDefault) {
+		// A reload rejects this target list and keeps the startup name.
+		return cfg.ProjectName
+	}
+	for _, t := range repoTargets {
+		if t.Name == cfg.TargetName {
+			return cmp.Or(t.ProjectName, cfg.ProjectName)
+		}
+	}
+	return cfg.ProjectName
 }
 
 // getBackupDir returns the backup directory path.
@@ -564,7 +710,8 @@ func scanBackups(backupDir string, match func(string) bool) ([]BackupInfo, error
 	return backups, nil
 }
 
-func doRestore(ctx context.Context, backupDir, backupName string) error {
+func doRestore(ctx context.Context, loc restoreLocation, backupName string) error {
+	backupDir := loc.backupDir
 	// The name is joined under the backup directory and the archive is
 	// restored as root, so it must be one listed backup-* entry.
 	if err := snapshot.ValidateEntryName(backupName, backupPrefix); err != nil {
@@ -596,7 +743,7 @@ func doRestore(ctx context.Context, backupDir, backupName string) error {
 	fmt.Println()
 
 	// Determine target directory (appdata)
-	targetDir := getAppdataDir()
+	targetDir := loc.appdataDir
 	if targetDir == "" {
 		return fmt.Errorf("could not determine appdata directory")
 	}
@@ -614,7 +761,7 @@ func doRestore(ctx context.Context, backupDir, backupName string) error {
 		return fmt.Errorf("failed to extract backup: %w", err)
 	}
 
-	payloadDir, restoredFiles, err := restorePayload(stagingDir, targetDir)
+	payloadDir, restoredFiles, err := restorePayload(stagingDir, targetDir, loc.appdataSetting)
 	if err != nil {
 		return err
 	}
@@ -644,7 +791,10 @@ func doRestore(ctx context.Context, backupDir, backupName string) error {
 	composeFile := filepath.Join(targetDir, "compose", "core.yml")
 	if _, err := os.Stat(composeFile); err == nil {
 		ui.Info("  Restarting services...")
-		projectName := restoreProjectName()
+		projectName := loc.projectName
+		if !loc.namedTarget {
+			projectName = restoreProjectName()
+		}
 		if err := runComposeUp(ctx, projectName, composeFile); err != nil {
 			ui.Warning("Could not restart services: %v", err)
 			_, _ = ui.Yellow.Println("  Run 'docker " + strings.Join(recoveryComposeUpArgs(projectName, composeFile), " ") + "' manually")
@@ -666,7 +816,8 @@ func doRestore(ctx context.Context, backupDir, backupName string) error {
 // path without the leading '/', and records no appdata path of its own, so a
 // file outside targetDir means the backup was taken under another path. That
 // is refused: guessing where such a file belongs could overwrite the wrong one.
-func restorePayload(stagingDir, targetDir string) (string, []string, error) {
+// appdataSetting names the setting that decides targetDir, for that error.
+func restorePayload(stagingDir, targetDir, appdataSetting string) (string, []string, error) {
 	payloadDir := filepath.Join(stagingDir, targetDir)
 	var files []string
 	err := filepath.WalkDir(stagingDir, func(path string, d fs.DirEntry, err error) error {
@@ -679,8 +830,8 @@ func restorePayload(stagingDir, targetDir string) (string, []string, error) {
 		rel, err := filepath.Rel(payloadDir, path)
 		if err != nil || rel == "." || !filepath.IsLocal(rel) {
 			return fmt.Errorf("backup holds %s, which is not under the restore target %s; nothing was restored. "+
-				"Restore on the host or container where appdata has the path it was backed up from, with BOSUN_LOCAL_APPDATA set to that path",
-				strings.TrimPrefix(path, stagingDir), targetDir)
+				"Restore on the host or container where appdata has the path it was backed up from, with %s set to that path",
+				strings.TrimPrefix(path, stagingDir), targetDir, appdataSetting)
 		}
 		files = append(files, rel)
 		return nil
@@ -870,8 +1021,8 @@ const recoveryComposeUpTimeout = 10 * time.Minute
 func restoreProjectName() string {
 	targets := reconcile.ValidateAndSanitizeTargets(loadConfiguredTargets(), nil)
 	if len(targets) > 1 || (len(targets) == 1 && !targets[0].IsDefault()) {
-		// Restore has no --target flag, so it cannot pick a project.
-		ui.Warning("Named targets are configured, so restore cannot tell which project_name applies; compose will use the directory name")
+		// Without --target, restore cannot pick a named target's project.
+		ui.Warning("Named targets are configured, so restore without --target cannot tell which project_name applies; compose will use the directory name")
 		return ""
 	}
 	startupName := loneDefaultProjectName(targets)
@@ -933,11 +1084,18 @@ func runComposeUp(ctx context.Context, projectName, composeFile string) error {
 	return cmd.Run()
 }
 
+// registerRestoreFlags defines the restore flags on cmd. Tests build an
+// isolated command with it, because other tests reset the global flags.
+func registerRestoreFlags(cmd *cobra.Command) {
+	cmd.Flags().BoolVarP(&restoreList, "list", "l", false, "List available backups")
+	cmd.Flags().StringVarP(&restoreTarget, "target", "t", "", "Use the backups of a single named target (from bosun.yaml targets: section)")
+}
+
 func init() {
 	maydayCmd.Flags().BoolVarP(&maydayList, "list", "l", false, "List available snapshots")
 	maydayCmd.Flags().StringVarP(&maydayRollback, "rollback", "r", "", "Rollback to a snapshot (use 'interactive' for menu)")
 
-	restoreCmd.Flags().BoolVarP(&restoreList, "list", "l", false, "List available backups")
+	registerRestoreFlags(restoreCmd)
 
 	rootCmd.AddCommand(maydayCmd)
 	rootCmd.AddCommand(overboardCmd)

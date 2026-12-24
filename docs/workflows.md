@@ -263,6 +263,7 @@ The snapshot workflow provides point-in-time backups of manifest outputs for qui
 - `bosun mayday --rollback [name]` - Restore a snapshot
 - `bosun restore --list` - List reconcile backups
 - `bosun restore <backup-name>` - Restore a reconcile backup
+- `bosun restore --target <name> ...` - List or restore a named target's backups
 
 ### Flowchart (Snapshot/Rollback)
 

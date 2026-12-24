@@ -614,7 +614,7 @@ func TestDoRestore_RejectsDamagedGzipTrailer(t *testing.T) {
 			require.Greater(t, len(archive), 8)
 			require.NoError(t, os.WriteFile(archivePath, tt.damage(archive), 0644))
 
-			err = doRestore(context.Background(), f.backupDir, "backup-20240101-000000")
+			err = doRestore(context.Background(), f.location(), "backup-20240101-000000")
 
 			require.ErrorIs(t, err, tt.wantIs)
 			assert.ErrorContains(t, err, "failed to extract backup")
@@ -631,7 +631,7 @@ func TestDrainArchive(t *testing.T) {
 }
 
 // restoreFixture is a backup directory, an outside directory, and an appdata
-// target, with LOCAL_APPDATA pointed at the target.
+// target.
 type restoreFixture struct {
 	backupDir string
 	outside   string
@@ -652,9 +652,11 @@ func newRestoreFixture(t *testing.T) restoreFixture {
 	// The payload never carries compose/core.yml, so doRestore never runs
 	// docker compose in these tests.
 	writeTestTarGz(t, filepath.Join(f.outside, "configs.tar.gz"), backupOf(f.appdata))
-	t.Setenv("BOSUN_LOCAL_APPDATA", "")
-	t.Setenv("LOCAL_APPDATA", f.appdata)
 	return f
+}
+
+func (f restoreFixture) location() restoreLocation {
+	return restoreLocation{backupDir: f.backupDir, appdataDir: f.appdata, appdataSetting: "BOSUN_LOCAL_APPDATA"}
 }
 
 // backupOf returns archive content laid out as reconcile writes it for an
@@ -713,7 +715,7 @@ func TestDoRestore_RejectsUnsafeSource(t *testing.T) {
 			f := newRestoreFixture(t)
 			tt.setup(t, f)
 
-			err := doRestore(context.Background(), f.backupDir, tt.backup)
+			err := doRestore(context.Background(), f.location(), tt.backup)
 
 			require.Error(t, err)
 			assert.Contains(t, err.Error(), tt.wantText)
@@ -728,7 +730,7 @@ func TestDoRestore_SourceFailures(t *testing.T) {
 		notDir := filepath.Join(f.outside, "not-a-dir")
 		require.NoError(t, os.WriteFile(notDir, nil, 0644))
 
-		err := doRestore(context.Background(), notDir, "backup-20240101-000000")
+		err := doRestore(context.Background(), restoreLocation{backupDir: notDir, appdataDir: f.appdata}, "backup-20240101-000000")
 
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "list backups")
@@ -742,7 +744,7 @@ func TestDoRestore_SourceFailures(t *testing.T) {
 		openBackupRoot = func(string) (*os.Root, error) { return nil, wantErr }
 		t.Cleanup(func() { openBackupRoot = original })
 
-		err := doRestore(context.Background(), f.backupDir, "backup-20240101-000000")
+		err := doRestore(context.Background(), f.location(), "backup-20240101-000000")
 
 		require.ErrorIs(t, err, wantErr)
 		assert.Contains(t, err.Error(), "open backup root")
@@ -753,7 +755,7 @@ func TestDoRestore_SourceFailures(t *testing.T) {
 		f := newRestoreFixture(t)
 		require.NoError(t, os.MkdirAll(filepath.Join(f.backupDir, "backup-20240101-000000"), 0755))
 
-		err := doRestore(context.Background(), f.backupDir, "backup-20240101-000000")
+		err := doRestore(context.Background(), f.location(), "backup-20240101-000000")
 
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "backup incomplete")
@@ -764,7 +766,7 @@ func TestDoRestore_RestoresListedBackup(t *testing.T) {
 	f := newRestoreFixture(t)
 	writeTestTarGz(t, filepath.Join(f.backupDir, "backup-20240101-000000", "configs.tar.gz"), backupOf(f.appdata))
 
-	err := doRestore(context.Background(), f.backupDir, "backup-20240101-000000")
+	err := doRestore(context.Background(), f.location(), "backup-20240101-000000")
 
 	require.NoError(t, err)
 	content, readErr := os.ReadFile(f.restoredFile())
@@ -782,7 +784,7 @@ func TestDoRestore_RefusesSymlinkedServiceDir(t *testing.T) {
 	writeTestTarGz(t, filepath.Join(f.backupDir, "backup-20240101-000000", "configs.tar.gz"), backupOf(f.appdata))
 	require.NoError(t, os.Symlink(f.outside, filepath.Join(f.appdata, "configs")))
 
-	err := doRestore(context.Background(), f.backupDir, "backup-20240101-000000")
+	err := doRestore(context.Background(), f.location(), "backup-20240101-000000")
 
 	require.ErrorContains(t, err, "failed to deploy restored configs")
 	assert.NoFileExists(t, filepath.Join(f.outside, "x.yml"))
@@ -798,10 +800,8 @@ func TestDoRestore_SymlinkedAppdataRoot(t *testing.T) {
 	link := filepath.Join(filepath.Dir(f.appdata), "appdata-link")
 	writeTestTarGz(t, filepath.Join(f.backupDir, "backup-20240101-000000", "configs.tar.gz"), backupOf(link))
 	require.NoError(t, os.Symlink(f.appdata, link))
-	t.Setenv("BOSUN_LOCAL_APPDATA", "")
-	t.Setenv("LOCAL_APPDATA", link)
 
-	require.NoError(t, doRestore(context.Background(), f.backupDir, "backup-20240101-000000"))
+	require.NoError(t, doRestore(context.Background(), restoreLocation{backupDir: f.backupDir, appdataDir: link}, "backup-20240101-000000"))
 
 	content, err := os.ReadFile(f.restoredFile())
 	require.NoError(t, err)
@@ -836,7 +836,7 @@ func TestDoRestore_RestoresReconcileBackup(t *testing.T) {
 			require.NoError(t, os.WriteFile(private, []byte("new"), 0600))
 
 			var restoreErr error
-			output := captureAllOutput(t, func() { restoreErr = doRestore(context.Background(), f.backupDir, name) })
+			output := captureAllOutput(t, func() { restoreErr = doRestore(context.Background(), f.location(), name) })
 			require.NoError(t, restoreErr)
 			assert.Contains(t, output, "Use chown", "restore must say that owners are not restored")
 
@@ -909,7 +909,7 @@ func TestDoRestore_RefusesBackupOutsideAppdata(t *testing.T) {
 			f := newRestoreFixture(t)
 			writeTestTarGz(t, filepath.Join(f.backupDir, "backup-20240101-000000", "configs.tar.gz"), tt.files(f))
 
-			err := doRestore(context.Background(), f.backupDir, "backup-20240101-000000")
+			err := doRestore(context.Background(), f.location(), "backup-20240101-000000")
 
 			require.ErrorContains(t, err, tt.wantText)
 			entries, readErr := os.ReadDir(f.appdata)
@@ -936,7 +936,7 @@ func TestDoRestore_LookupUnchanged(t *testing.T) {
 	f := newRestoreFixture(t)
 	writeTestTarGz(t, filepath.Join(f.backupDir, "backup-manual", "configs.tar.gz"), backupOf(f.appdata))
 
-	err := doRestore(context.Background(), f.backupDir, "backup-manual")
+	err := doRestore(context.Background(), f.location(), "backup-manual")
 
 	require.NoError(t, err)
 	content, readErr := os.ReadFile(f.restoredFile())
