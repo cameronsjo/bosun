@@ -1,5 +1,6 @@
-# Stage 1: Build the React application
-FROM node:22-alpine AS builder
+# Stage 1: Build the React application. The output does not depend on the
+# architecture, so build it once, on the native platform.
+FROM --platform=$BUILDPLATFORM node:22-alpine AS builder
 
 WORKDIR /app
 
