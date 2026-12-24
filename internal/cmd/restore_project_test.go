@@ -106,7 +106,7 @@ func TestDoRestore_ComposeProject(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			f := newRestoreFixture(t)
 			writeTestTarGz(t, filepath.Join(f.backupDir, "backup-20240101-000000", "configs.tar.gz"),
-				map[string]string{"compose/core.yml": "services: {}\n"})
+				map[string]string{strings.TrimPrefix(f.appdata, "/") + "/compose/core.yml": "services: {}\n"})
 
 			repoDir, workDir, binDir := t.TempDir(), t.TempDir(), t.TempDir()
 			if tt.noClone {

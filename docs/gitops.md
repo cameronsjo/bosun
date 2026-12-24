@@ -1016,6 +1016,8 @@ Bosun rejects that name.
 
 `bosun restore` reads `BACKUP_DIR`; for a named target point it at that
 target's directory, for example `BACKUP_DIR=/app/backups/unraid bosun restore --list`.
+It puts files back under `LOCAL_APPDATA`, which must be the appdata path the
+backup was taken from; a backup from another path is refused.
 
 ### Backed Up Paths
 
