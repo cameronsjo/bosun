@@ -399,3 +399,69 @@ func TestEnvCriticalContainers_ReachHealthGate(t *testing.T) {
 		assert.False(t, rolledBack)
 	})
 }
+
+// In production a deploy always has declared services, so under "declared" the
+// declared check runs first and the environment's list must be polled after it.
+func TestRepoDeclaredScope_PollsEnvCriticalAfterDeclaredServices(t *testing.T) {
+	newReconciler := func(t *testing.T, list func(context.Context, client.ContainerListOptions) (client.ContainerListResult, error), inspects *int) *Reconciler {
+		t.Helper()
+		mockAPI := newReconcileMockDockerAPI()
+		mockAPI.containerListFunc = list
+		mockAPI.containerInspectFunc = func(_ context.Context, name string, _ client.ContainerInspectOptions) (client.ContainerInspectResult, error) {
+			if name == "authelia" {
+				*inspects++
+			}
+			return makeInspectResponse(name, "running", &container.Health{Status: "unhealthy"}), nil
+		}
+		tmp := t.TempDir()
+		r := NewReconciler(&Config{
+			ProjectName:         "test", // The project dockerListHealthyStub reports.
+			StateFile:           filepath.Join(tmp, "state.json"),
+			LocalAppdataPath:    tmp,
+			HealthGateScope:     HealthGateScopeDeclared,
+			HealthGateTimeout:   100 * time.Millisecond,
+			HealthCheckInterval: 10 * time.Millisecond,
+			CriticalContainers:  EnvConfigField([]string{"authelia"}),
+		}, WithDockerClient(docker.NewClientWithAPI(mockAPI)))
+		r.declaredServices = []DeclaredService{{Name: "stub"}}
+		return r
+	}
+
+	t.Run("healthy declared services do not hide an unhealthy env critical container", func(t *testing.T) {
+		inspects := 0
+		r := newReconciler(t, dockerListHealthyStub, &inspects)
+
+		_, err := r.runHealthGate(context.Background(), &DeployState{}, true, nil)
+
+		require.ErrorContains(t, err, "authelia")
+		assert.NotContains(t, err.Error(), "declared health gate failed", "the declared check itself must pass")
+	})
+
+	t.Run("a declared check that used the whole timeout still leaves one look", func(t *testing.T) {
+		inspects := 0
+		slowList := func(ctx context.Context, o client.ContainerListOptions) (client.ContainerListResult, error) {
+			time.Sleep(150 * time.Millisecond)
+			return dockerListHealthyStub(ctx, o)
+		}
+		r := newReconciler(t, slowList, &inspects)
+
+		_, err := r.runHealthGate(context.Background(), &DeployState{}, true, nil)
+
+		require.ErrorContains(t, err, "authelia")
+		// One poll plus the final check. A second full timeout would poll about
+		// ten times at this interval.
+		assert.LessOrEqual(t, inspects, 3, "the critical check must not get a fresh timeout")
+	})
+
+	t.Run("an env critical container has no pre-existing casualty exemption", func(t *testing.T) {
+		inspects := 0
+		r := newReconciler(t, dockerListHealthyStub, &inspects)
+		r.declaredServices = append(r.declaredServices, DeclaredService{Name: "authelia"})
+		r.preDeployUnhealthy = map[string]bool{"authelia": true}
+
+		_, err := r.runHealthGate(context.Background(), &DeployState{}, true, nil)
+
+		require.ErrorContains(t, err, "authelia")
+		assert.NotContains(t, err.Error(), "declared health gate failed", "the declared check exempts it; the critical check must not")
+	})
+}
