@@ -487,8 +487,8 @@ func (d *Daemon) warnRestartBreakerScopePosture(logger zerolog.Logger, targets [
 
 	logger.Warn().
 		Str("target", targets[0].Name).
-		Msg("Restart breaker is enabled for the implicit default target but no project_name is configured; it will stop nothing until project_name is set. Set project_name in bosun.yaml or BOSUN_TARGETS, or set BOSUN_RESTART_BREAKER=false to disable the breaker")
-	ui.Warning("Restart breaker fails closed: implicit default target has no project_name; set project_name in bosun.yaml or BOSUN_TARGETS")
+		Msg("Restart breaker is enabled for the implicit default target but no usable project_name is configured; it will stop nothing until project_name is set. Set project_name in bosun.yaml or BOSUN_TARGETS, or set BOSUN_RESTART_BREAKER=false to disable the breaker")
+	ui.Warning("Restart breaker fails closed: implicit default target has no usable project_name; set project_name in bosun.yaml or BOSUN_TARGETS")
 }
 
 // prepareStateDir creates and write-probes the deploy-state directory before
