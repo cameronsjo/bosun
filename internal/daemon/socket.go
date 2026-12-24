@@ -222,7 +222,7 @@ func decodeTriggerRequest(w http.ResponseWriter, r *http.Request) (TriggerReques
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil && !errors.Is(err, io.EOF) {
 		var maxErr *http.MaxBytesError
 		if errors.As(err, &maxErr) {
-			http.Error(w, "Request body too large", http.StatusBadRequest)
+			http.Error(w, "Request body too large", http.StatusRequestEntityTooLarge)
 			return req, false
 		}
 		http.Error(w, "Invalid JSON", http.StatusBadRequest)
@@ -270,6 +270,11 @@ func (s *SocketServer) handleTrigger(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
+	// Authorization MUST stay ahead of acceptTrigger, which performs none.
+	if !s.authorizeMutation(w, r) {
+		return
+	}
+
 	acceptTrigger(w, r, s.daemon, triggerSpec{
 		defaultSource: "socket",
 		suffix: func(r *http.Request) string {
@@ -280,7 +285,6 @@ func (s *SocketServer) handleTrigger(w http.ResponseWriter, r *http.Request) {
 		},
 		failurePrefix: "Socket-triggered",
 	})
-	s.authorizeMutation(w, r)
 }
 
 // authorizeMutation enforces the socket's peer-credential trust boundary.

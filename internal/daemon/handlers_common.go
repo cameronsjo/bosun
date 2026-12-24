@@ -101,8 +101,9 @@ func acceptTrigger(w http.ResponseWriter, r *http.Request, d *Daemon, spec trigg
 	// pusher names here rather than relying on every client (the standalone
 	// webhook receiver included) to apply it. An authorized caller does not
 	// make the string trustworthy.
+	req.Source = SanitizeWebhookPusherName(req.Source)
 	if req.Source == "" {
-		req.Source = "unknown"
+		req.Source = spec.defaultSource
 	}
 	if spec.suffix != nil {
 		req.Source += spec.suffix(r)
@@ -112,11 +113,11 @@ func acceptTrigger(w http.ResponseWriter, r *http.Request, d *Daemon, spec trigg
 	// context, which ends as soon as this 202 response is written. Request log
 	// fields are retained.
 	if !d.startReconcileGoroutine(r.Context(), func(ctx context.Context) {
-		if err := d.runTriggerReconcile(ctx, req.Source, false); err != nil {
+		if err := d.runTriggerReconcile(ctx, req.Source, req.Force); err != nil && spec.failurePrefix != "" {
 			ui.Error("%s reconciliation failed: %v", spec.failurePrefix, err)
 		}
 	}) {
-		http.Error(w, "Daemon is shutting down", http.StatusInternalServerError)
+		http.Error(w, "Daemon is shutting down", http.StatusServiceUnavailable)
 		return req, triggerShuttingDown
 	}
 
