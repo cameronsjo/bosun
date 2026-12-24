@@ -395,6 +395,14 @@ func TestRunReconcile_PreparesEachTargetStateDir(t *testing.T) {
 	}
 }
 
+// TestRunReconcile_DryRunDoesNotMutateConfiguredState pins that runReconcile
+// itself neither creates the state directory nor touches the state file on a
+// dry run. It does not pin Reconciler.Run's gate: runReconcile uses the default
+// lock path, and a user who cannot create /var/run/bosun stops at the lock,
+// before any state write. TestRun_DryRun_LeavesDeployStateUntouched
+// (internal/reconcile) pins the gate, and
+// TestRunFullDryRunWithConfig_PreservesConfiguredState covers it from this
+// package with a private lock.
 func TestRunReconcile_DryRunDoesNotMutateConfiguredState(t *testing.T) {
 	old := ui.SetExitFn(func(int) {})
 	t.Cleanup(func() { ui.SetExitFn(old) })
