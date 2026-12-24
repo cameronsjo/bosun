@@ -1,4 +1,4 @@
-.PHONY: build install clean test test-agent-gate test-upgrade-scripts test-workflows lint lint-new run release release-dry-run completion ci all dagger-test dagger-lint dagger-build dagger-webui dagger-release-dry-run diagrams diagrams-check
+.PHONY: build install clean test test-agent-gate test-upgrade-scripts test-workflows lint lint-new run release release-dry-run completion ci all dagger-all dagger-test dagger-lint dagger-build dagger-webui dagger-release-dry-run diagrams diagrams-check
 
 # Binary name
 BINARY := bosun
@@ -55,8 +55,10 @@ test-upgrade-scripts:
 	shellcheck scripts/upgrade-bosun.sh scripts/upgrade-bosun-remote.sh scripts/upgrade-bosun_test.sh scripts/rollback-drill.sh scripts/rollback-drill_test.sh
 	bash scripts/upgrade-bosun_test.sh
 
-# Validate security-sensitive GitHub Actions control flow.
+# Validate security-sensitive GitHub Actions control flow and the build
+# settings that must agree across files.
 test-workflows:
+	sh scripts/build-config_test.sh
 	$(GOTEST) ./internal/workflowcontract
 
 # Run tests with coverage
@@ -128,7 +130,7 @@ ci:
 	dagger call ci --source . --version "$(VERSION)" --commit "$(COMMIT)"
 
 # Dagger All - run full CI pipeline (Go + WebUI) in containers
-all:
+dagger-all:
 	dagger call all --source . --version "$(VERSION)" --commit "$(COMMIT)"
 
 # Dagger test - run tests in container
@@ -170,7 +172,7 @@ help:
 	@echo "  test            - Run tests"
 	@echo "  test-agent-gate - Test the agent resource gate"
 	@echo "  test-upgrade-scripts - Test the bosun upgrade canary scripts"
-	@echo "  test-workflows  - Validate GitHub Actions safety contracts"
+	@echo "  test-workflows  - Validate GitHub Actions safety contracts and build settings"
 	@echo "  test-cover      - Run tests with coverage"
 	@echo "  lint            - Run golangci-lint locally"
 	@echo "  tidy            - Tidy go.mod"
@@ -182,7 +184,7 @@ help:
 	@echo ""
 	@echo "Dagger CI (containerized):"
 	@echo "  ci                    - Run Go CI pipeline (test + lint + build)"
-	@echo "  all                   - Run full CI pipeline (Go + WebUI)"
+	@echo "  dagger-all            - Run full CI pipeline (Go + WebUI)"
 	@echo "  dagger-test           - Run Go tests in container"
 	@echo "  dagger-lint           - Run Go linter in container"
 	@echo "  dagger-build          - Build all platforms in container"

@@ -68,12 +68,51 @@ func TestIncludeFunc_NestingDepth(t *testing.T) {
 	}
 }
 
+// TestIncludeFunc_InterleavedTemplateRecursion pins that ordinary native
+// {{ template }} recursion between includes still renders at the include limit.
+func TestIncludeFunc_InterleavedTemplateRecursion(t *testing.T) {
+	dir := t.TempDir()
+	writeTemplateFile(t, dir, "_helpers.tpl", `{{- define "walk" -}}
+{{- if gt (int .n) 0 -}}{{ template "walk" (dict "n" (sub .n 1) "left" .left) }}
+{{- else if gt (int .left) 1 -}}{{ include "walk" (dict "n" 20 "left" (sub .left 1)) }}
+{{- else -}}leaf{{- end -}}
+{{- end -}}`)
+	engine, err := NewTemplateEngine(dir)
+	require.NoError(t, err)
+
+	got, err := engine.RenderTemplateString(
+		fmt.Sprintf(`{{ include "walk" (dict "n" 20 "left" %d) }}`, MaxIncludeDepth), &TemplateContext{})
+
+	require.NoError(t, err)
+	assert.Equal(t, "leaf", got)
+}
+
+// TestIncludeFunc_StackFrameLimit reaches one include through 5000 native
+// {{ template }} levels: past maxIncludeStackFrames, but far from overflowing,
+// so it is safe in process and without the guard it renders "leaf".
+func TestIncludeFunc_StackFrameLimit(t *testing.T) {
+	dir := t.TempDir()
+	writeTemplateFile(t, dir, "_helpers.tpl", `{{- define "leaf" -}}leaf{{- end -}}
+{{- define "deep" -}}
+{{- if gt (int .) 0 -}}{{ template "deep" (sub . 1) }}{{- else -}}{{ include "leaf" . }}{{- end -}}
+{{- end -}}`)
+	engine, err := NewTemplateEngine(dir)
+	require.NoError(t, err)
+
+	_, err = engine.RenderTemplateString(`{{ template "deep" 5000 }}`, &TemplateContext{})
+
+	require.Error(t, err)
+	assert.ErrorIs(t, err, ErrIncludeDepthExceeded)
+	assert.ErrorContains(t, err, "call stack over")
+	assert.Zero(t, engine.includeDepth.Load())
+}
+
 // TestIncludeFunc_SelfRecursion renders a template that includes itself, in
 // a child process. On the original code that overflows the Go stack, which is
 // a fatal error that no recover catches and that would kill this whole test
 // binary; the child process keeps the failure to one test.
 func TestIncludeFunc_SelfRecursion(t *testing.T) {
-	for _, mode := range []string{"helper", "file-cycle"} {
+	for _, mode := range []string{"helper", "file-cycle", "template-recursion"} {
 		t.Run(mode, func(t *testing.T) {
 			exe, err := os.Executable()
 			require.NoError(t, err)
@@ -100,20 +139,30 @@ func TestIncludeRecursionChild(t *testing.T) {
 	}
 
 	dir := t.TempDir()
+	var entry string
 	switch mode {
 	case "helper":
+		entry = `{{ include "loop" . }}`
 		writeTemplateFile(t, dir, "_helpers.tpl", `{{- define "loop" -}}{{ include "loop" . }}{{- end -}}`)
 	case "file-cycle":
+		entry = `{{ include "ping" . }}`
 		writeTemplateFile(t, dir, "ping.yaml", `{{ include "pong" . }}`)
 		writeTemplateFile(t, dir, "pong.yaml", `{{ include "ping" . }}`)
+	case "template-recursion":
+		// Each include runs 50000 native {{ template }} levels, half of what
+		// text/template allows one execution, before the next include. The
+		// levels add up across executions on one goroutine stack.
+		entry = `{{ include "deep" 50000 }}`
+		writeTemplateFile(t, dir, "_helpers.tpl", `{{- define "deep" -}}
+{{- if gt (int .) 0 -}}{{ template "deep" (sub . 1) }}{{- else -}}{{ include "deep" 50000 }}{{- end -}}
+{{- end -}}`)
 	default:
 		t.Fatalf("unknown mode %q", mode)
 	}
 	engine, err := NewTemplateEngine(dir)
 	require.NoError(t, err)
 
-	entry := map[string]string{"helper": "loop", "file-cycle": "ping"}[mode]
-	_, err = engine.RenderTemplateString(fmt.Sprintf(`{{ include %q . }}`, entry), &TemplateContext{})
+	_, err = engine.RenderTemplateString(entry, &TemplateContext{})
 
 	require.Error(t, err)
 	assert.ErrorIs(t, err, ErrIncludeDepthExceeded)

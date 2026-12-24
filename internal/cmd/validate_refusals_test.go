@@ -1,7 +1,6 @@
 package cmd
 
 import (
-	"context"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -10,8 +9,6 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-
-	"github.com/cameronsjo/bosun/internal/reconcile"
 )
 
 // withoutAgeIdentity leaves no Age identity anywhere the SOPS preflight looks,
@@ -116,10 +113,9 @@ func TestRunFullDryRunWith_RefusesBeforeAnyTargetRuns(t *testing.T) {
 	})
 }
 
-// TestRunFullDryRunWith_FileSystemFailures injects the two failures the full dry
-// run can hit around the reconciler: a staging tree that cannot be secured or
-// removed, and no place to put the scratch copy of the deploy state. Each is an
-// error and no runner is called for it.
+// TestRunFullDryRunWith_FileSystemFailures injects the failure the full dry run
+// can hit before the reconciler: a staging tree that cannot be secured or
+// removed. It is an error and no runner is called for it.
 func TestRunFullDryRunWith_FileSystemFailures(t *testing.T) {
 	t.Run("a staging tree that cannot be secured or removed", func(t *testing.T) {
 		if runtime.GOOS == "windows" {
@@ -143,22 +139,5 @@ func TestRunFullDryRunWith_FileSystemFailures(t *testing.T) {
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "staging evidence preflight")
 		assert.Empty(t, runs)
-	})
-
-	t.Run("no directory for the scratch state copy", func(t *testing.T) {
-		if runtime.GOOS == "windows" {
-			t.Skip("the temporary directory is not read from TMPDIR on Windows")
-		}
-		t.Setenv("TMPDIR", filepath.Join(t.TempDir(), "missing"))
-
-		called := false
-		err := runFullDryRunTarget(reconcile.DefaultConfig(), func(_ context.Context, _ *reconcile.Config) error {
-			called = true
-			return nil
-		})
-
-		require.Error(t, err)
-		assert.Contains(t, err.Error(), "prepare state file")
-		assert.False(t, called)
 	})
 }

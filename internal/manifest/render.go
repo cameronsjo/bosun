@@ -22,7 +22,8 @@ var ErrCircularInclude = errors.New("circular include detected")
 
 // ErrIncludeDepthExceeded indicates template includes nested deeper than
 // MaxIncludeDepth, which in practice means a template includes itself,
-// directly or through other templates.
+// directly or through other templates, or an include reached from a call stack
+// deeper than maxIncludeStackFrames.
 var ErrIncludeDepthExceeded = errors.New("template include depth exceeded maximum")
 
 // validatePathWithinDir checks that a joined path stays within the base directory.

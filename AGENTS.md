@@ -153,6 +153,14 @@ Long-running GitOps daemon with webhook reception, polling, and health checks.
 - **Features**: deploy state tracking, circuit breaker (3 failures), drift detection, alert throttling
 - **`ConfigFromEnv()`** — builds daemon config from environment variables
 
+`Daemon` is split by responsibility (listeners, metrics and other helpers have their own files):
+
+- **`daemon.go`** — `Config`, `Daemon` struct, `New()`, trigger coalescing, reconcile cycle
+- **`config_env.go`** — `ConfigFromEnv()`, `ValidateConfig()`, env value parsers
+- **`lifecycle.go`** — `Run()`, shutdown, reconcile goroutine reservations, state dir probe, startup posture warnings
+- **`drift_loop.go`** — poll and drift loops, self-heal, restart breaker, drift alerts, daemon config hot-reload
+- **`health.go`** — readiness, `HealthStatus()`, public health response, `WidgetData()`
+
 ### internal/docker
 
 Docker client wrapper. Uses the moby split modules `github.com/moby/moby/client` + `github.com/moby/moby/api` (ported from the end-of-line `github.com/docker/docker` SDK in 2026-07; field report at `~/Documents/The Compendium/Field Reports/bosun/docker-sdk-end-of-line-and-moby-split.md`).
