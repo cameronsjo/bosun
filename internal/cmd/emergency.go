@@ -800,12 +800,19 @@ func extractFile(dest *os.Root, name string, tr *tar.Reader, header *tar.Header)
 	// Use io.CopyN to limit copy size as a security measure
 	_, copyErr := io.CopyN(outFile, tr, header.Size)
 
+	// The mode is carried onto the live file, so a private file must stay private.
+	chmodErr := outFile.Chmod(header.FileInfo().Mode().Perm())
+
 	// Always attempt to close the file
 	closeErr := outFile.Close()
 
 	// Handle copy errors first (more likely to be relevant)
 	if copyErr != nil && copyErr != io.EOF {
 		return copyErr
+	}
+
+	if chmodErr != nil {
+		return fmt.Errorf("set file mode: %w", chmodErr)
 	}
 
 	// Report close errors

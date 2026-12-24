@@ -1348,6 +1348,8 @@ Restores infrastructure configs from a previous backup created by the reconcile 
 
 The backup name must be a `backup-*` directory in the backup directory, and its `configs.tar.gz` must be a regular file inside the backup directory. Path separators, `..`, unprefixed names, and symlinked backup directories or archives are refused. `--list` and shell completion show only `backup-YYYYMMDD-HHMMSS` directories, the same names retention keeps, so a named target's directory under a shared backup root (for example `backup-pi`) is not listed as a backup.
 
+Files go back to the paths they were backed up from, with the permissions they had. The backup must have been taken under the same appdata path as the restore target (`LOCAL_APPDATA`). If it holds a file outside that path, the restore stops with an error before it changes any live file. Run it where appdata has the original path, for example inside the bosun container, with `LOCAL_APPDATA` set to that path. Files created after the backup are not removed. File ownership is not restored: restored files belong to the user that runs bosun, so a service that needs another owner may need a `chown` afterwards.
+
 A restore stops with an error if a directory below appdata is a symlink that leaves appdata, or any absolute symlink; the appdata directory itself may be a symlink.
 
 **Arguments:**
