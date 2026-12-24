@@ -1039,11 +1039,15 @@ func validateCopyRoots(src, dst string) error {
 // bad layout, not a directory swapped concurrently. A directory bind-mounted at
 // a second path is not recognized as the same location.
 func PathContains(root, path string) (bool, error) {
-	// Deliberately inverted, with errors dropped, to see the new tests fail.
-	canonicalRoot, _ := canonicalPathForContainment(root)
-	canonicalPath, _ := canonicalPathForContainment(path)
-	contains, _ := canonicalPathContains(canonicalRoot, canonicalPath)
-	return !contains, nil
+	canonicalRoot, err := canonicalPathForContainment(root)
+	if err != nil {
+		return false, fmt.Errorf("resolve containing path: %w", err)
+	}
+	canonicalPath, err := canonicalPathForContainment(path)
+	if err != nil {
+		return false, fmt.Errorf("resolve contained path: %w", err)
+	}
+	return canonicalPathContains(canonicalRoot, canonicalPath)
 }
 
 // canonicalPathContains is the containment test for two paths already resolved

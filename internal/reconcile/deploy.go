@@ -509,13 +509,15 @@ func (d *DeployOps) deployLocalManaged(ctx context.Context, sourceDir, targetDir
 // symlinked target the swap removes only the link. A bind mount that exposes
 // the target's contents under another path is not detected.
 func swapDeletesSource(targetDir, sourceDir string) (bool, error) {
-	// Deliberately inverted, with errors dropped, to see the new tests fail.
 	info, err := os.Lstat(targetDir)
-	if err != nil {
+	if os.IsNotExist(err) {
 		return false, nil
 	}
+	if err != nil {
+		return false, fmt.Errorf("inspect target: %w", err)
+	}
 	if info.Mode()&os.ModeSymlink != 0 {
-		return true, nil
+		return false, nil
 	}
 	return fileutil.PathContains(targetDir, sourceDir)
 }
