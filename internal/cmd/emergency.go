@@ -613,20 +613,9 @@ func doRestore(ctx context.Context, backupDir, backupName string) error {
 		return fmt.Errorf("failed to extract backup: %w", err)
 	}
 
-	// Show what will be restored
-	var restoredFiles []string
-	err = filepath.Walk(stagingDir, func(path string, info os.FileInfo, err error) error {
-		if err != nil {
-			return nil
-		}
-		if !info.IsDir() {
-			relPath, _ := filepath.Rel(stagingDir, path)
-			restoredFiles = append(restoredFiles, relPath)
-		}
-		return nil
-	})
+	payloadDir, restoredFiles, err := restorePayload(stagingDir, targetDir)
 	if err != nil {
-		ui.Warning("Could not enumerate restored files: %v", err)
+		return err
 	}
 
 	if len(restoredFiles) > 0 {
@@ -643,7 +632,7 @@ func doRestore(ctx context.Context, backupDir, backupName string) error {
 
 	// Deploy files from staging to target
 	ui.Info("  Deploying restored configs...")
-	if err := deployRestoredConfigs(ctx, stagingDir, targetDir); err != nil {
+	if err := deployRestoredConfigs(ctx, payloadDir, targetDir); err != nil {
 		return fmt.Errorf("failed to deploy restored configs: %w", err)
 	}
 
@@ -665,6 +654,39 @@ func doRestore(ctx context.Context, backupDir, backupName string) error {
 	ui.Success("Restore complete!")
 	fmt.Println()
 	return nil
+}
+
+// restorePayload returns the directory in the extracted backup that corresponds
+// to targetDir, and the files below it. A backup names each file by its full
+// path without the leading '/', and records no appdata path of its own, so a
+// file outside targetDir means the backup was taken under another path. That
+// is refused: guessing where such a file belongs could overwrite the wrong one.
+func restorePayload(stagingDir, targetDir string) (string, []string, error) {
+	payloadDir := filepath.Join(stagingDir, targetDir)
+	var files []string
+	err := filepath.WalkDir(stagingDir, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() {
+			return nil
+		}
+		rel, err := filepath.Rel(payloadDir, path)
+		if err != nil || rel == "." || !filepath.IsLocal(rel) {
+			return fmt.Errorf("backup holds %s, which is not under the restore target %s; nothing was restored. "+
+				"Restore on the host or container where appdata has the path it was backed up from, with LOCAL_APPDATA set to that path",
+				strings.TrimPrefix(path, stagingDir), targetDir)
+		}
+		files = append(files, rel)
+		return nil
+	})
+	if err != nil {
+		return "", nil, fmt.Errorf("check backup contents: %w", err)
+	}
+	if len(files) == 0 {
+		return "", nil, errors.New("backup holds no files to restore")
+	}
+	return payloadDir, files, nil
 }
 
 func getAppdataDir() string {
@@ -758,7 +780,7 @@ func extractTarGzFrom(r io.Reader, destDir string) error {
 				return fmt.Errorf("create parent for %s: %w", header.Name, err)
 			}
 
-			if err := extractFile(dest, rel, tr, header.Size); err != nil {
+			if err := extractFile(dest, rel, tr, header); err != nil {
 				return fmt.Errorf("extract %s: %w", header.Name, err)
 			}
 		}
@@ -769,14 +791,14 @@ func extractTarGzFrom(r io.Reader, destDir string) error {
 
 // extractFile extracts a single file from a tar reader into dest with proper
 // resource cleanup.
-func extractFile(dest *os.Root, name string, tr *tar.Reader, size int64) error {
+func extractFile(dest *os.Root, name string, tr *tar.Reader, header *tar.Header) error {
 	outFile, err := dest.Create(name)
 	if err != nil {
 		return err
 	}
 
 	// Use io.CopyN to limit copy size as a security measure
-	_, copyErr := io.CopyN(outFile, tr, size)
+	_, copyErr := io.CopyN(outFile, tr, header.Size)
 
 	// Always attempt to close the file
 	closeErr := outFile.Close()
