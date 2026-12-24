@@ -1955,7 +1955,7 @@ func (r *Reconciler) runHealthGate(ctx context.Context, state *DeployState, loca
 		rollbackErr = r.deploy.RollbackFromBackupSet(ctx, set, r.lastBackupPath)
 		// The rollback runs compose up too, also when the deploy skipped it. One
 		// that could not start leaves the containers where they were.
-		if r.onComposeUp != nil && errors.Is(rollbackErr, errRollbackNotAttempted) {
+		if r.onComposeUp != nil && !errors.Is(rollbackErr, errRollbackNotAttempted) {
 			r.onComposeUp()
 		}
 		if rollbackErr != nil {
