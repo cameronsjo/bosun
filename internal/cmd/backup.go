@@ -47,9 +47,11 @@ Run it with the daemon's environment (BOSUN_BACKUP_DIR, BOSUN_TARGETS,
 bosun.yaml): it checks only the targets it can see, and prints them.
 
 Environment:
-  BOSUN_BACKUP_DIR - Backup root (default: /app/backups; legacy: BACKUP_DIR)
-  BOSUN_TARGETS    - Targets, overriding bosun.yaml
-  DRY_RUN          - When true, --yes only lists`,
+  BOSUN_BACKUP_DIR    - Backup root (default: /app/backups; legacy: BACKUP_DIR)
+  BOSUN_LOCAL_APPDATA - Appdata root that target paths must be under
+                        (default: /mnt/appdata; legacy: LOCAL_APPDATA)
+  BOSUN_TARGETS       - Targets, overriding bosun.yaml
+  DRY_RUN             - When true, --yes only lists`,
 	Example: `  bosun backup prune --legacy        # List legacy backups
   bosun backup prune --legacy --yes  # Delete them`,
 	Args: cobra.NoArgs,

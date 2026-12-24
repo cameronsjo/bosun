@@ -1431,6 +1431,7 @@ Set `BOSUN_BACKUP_DIR` to the shared root, not to one target's directory. The co
 | Variable | Description |
 |----------|-------------|
 | `BOSUN_BACKUP_DIR` | Shared backup root (default: `/app/backups`; legacy: `BACKUP_DIR`), not one target's directory |
+| `BOSUN_LOCAL_APPDATA` | Appdata root that target paths must be under (default: `/mnt/appdata`; legacy: `LOCAL_APPDATA`) |
 | `BOSUN_TARGETS` | Targets, overriding `bosun.yaml` |
 | `DRY_RUN` | When true, `--yes` only lists |
 
