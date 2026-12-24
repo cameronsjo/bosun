@@ -985,6 +985,7 @@ func (r *Reconciler) Run(ctx context.Context) (runErr error) {
 	// Mark NeedsRedeploy before deploy starts so partial failures
 	// (configs synced but compose up failed) trigger a retry next cycle.
 	state.NeedsRedeploy = true
+	state.ProjectName = r.config.ProjectName
 	if err := r.persistState(state); err != nil {
 		logger.Error().Err(err).Str(log.FieldPath, r.config.StateFile).Msg("Failed to save pre-deploy state")
 		return fmt.Errorf("failed to persist pre-deploy redeploy marker: %w", err)
