@@ -277,6 +277,71 @@ func TestRestoreTarget_DefaultProjectName(t *testing.T) {
 	}
 }
 
+// A named target takes its project_name from the repository clone, as a
+// reconcile does after its pull. BOSUN_TARGETS keeps the clone out.
+func TestRestoreTarget_NamedProjectNameFromClone(t *testing.T) {
+	const local = "targets:\n  - name: pi\n    project_name: startup\n"
+	tests := []struct {
+		name       string
+		repo       string
+		envTargets string
+		want       string
+	}{
+		{name: "clone wins", repo: "targets:\n  - name: pi\n    project_name: homelab\n", want: "homelab"},
+		{name: "clone sets no name for the target", repo: "project_name: root\ntargets:\n  - name: pi\n", want: "startup"},
+		{name: "clone lacks the target", repo: "targets:\n  - name: nas\n    project_name: nas\n", want: "startup"},
+		{name: "clone targets a reload rejects", repo: "targets:\n  - name: pi\n    project_name: homelab\n  - name: default\n", want: "startup"},
+		{name: "malformed clone config", repo: "targets: [\n", want: "startup"},
+		{
+			name:       "BOSUN_TARGETS wins",
+			repo:       "targets:\n  - name: pi\n    project_name: homelab\n",
+			envTargets: `[{"name":"pi","project_name":"env"}]`,
+			want:       "env",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f := newTargetRestoreFixture(t)
+			t.Setenv("BOSUN_TARGETS", tt.envTargets)
+			require.NoError(t, os.WriteFile("bosun.yaml", []byte(local), 0644))
+			repoDir := os.Getenv("REPO_DIR")
+			require.NoError(t, os.MkdirAll(repoDir, 0755))
+			require.NoError(t, os.WriteFile(filepath.Join(repoDir, "bosun.yaml"), []byte(tt.repo), 0644))
+
+			_, err := executeRestoreCLI(t, "--target", "pi", targetTestBackup)
+
+			require.NoError(t, err)
+			assert.Equal(t,
+				"compose -p "+tt.want+" -f "+filepath.Join(f.baseAppdata, "compose", "core.yml")+" up -d",
+				f.composeArgs(t))
+		})
+	}
+}
+
+// A backup from another appdata path is refused with the setting that decides
+// the path: a target's own local_appdata_path overrides LOCAL_APPDATA.
+func TestRestoreTarget_ForeignBackupAdvice(t *testing.T) {
+	tests := []struct {
+		target string
+		want   string
+	}{
+		{target: "unraid", want: `with local_appdata_path of target "unraid" set to that path`},
+		{target: "pi", want: "with LOCAL_APPDATA set to that path"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.target, func(t *testing.T) {
+			f := newTargetRestoreFixture(t)
+			writeTestTarGz(t, filepath.Join(f.backupRoot, tt.target, targetTestBackup, "configs.tar.gz"),
+				map[string]string{"old/appdata/configs/owner": tt.target})
+
+			_, err := executeRestoreCLI(t, "--target", tt.target, targetTestBackup)
+
+			require.ErrorContains(t, err, tt.want)
+			f.assertNothingRestored(t)
+		})
+	}
+}
+
 // Without targets, --target default names the implicit default, whose backups
 // sit directly under the shared root.
 func TestRestoreTarget_ImplicitDefault(t *testing.T) {
