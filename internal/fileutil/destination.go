@@ -173,8 +173,7 @@ func randomTempToken() (string, error) {
 // them. The test is lexical: it cannot see a symlink, so callers must still
 // resolve the path through a pinned handle.
 func RelWithinRoot(rel string) bool {
-	// DELIBERATE BREAK, reverted in the next commit: climbing paths pass.
-	return !filepath.IsAbs(rel) && rel != ".."
+	return !filepath.IsAbs(rel) && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
 // destinationName converts a full destination path into the name a root pinned
@@ -441,11 +440,6 @@ func copyFileIfChangedDeferredAtRootWithSource(
 	if err := ctx.Err(); err != nil {
 		return false, nil, err
 	}
-	// DELIBERATE BREAK, reverted in the next commit: gate through the handle,
-	// then compare by path, as the ticket describes.
-	if _, gateErr := root.Stat(dstName); gateErr != nil && !errors.Is(gateErr, fs.ErrNotExist) {
-		return false, nil, fmt.Errorf("compare destination: %w", gateErr)
-	}
 	srcHash, hashed, err := sourceHashIdentityWithOps(ctx, src, sourceOps)
 	if err != nil {
 		if isSkippedSource(src, err) {
@@ -454,7 +448,7 @@ func copyFileIfChangedDeferredAtRootWithSource(
 		return false, nil, fmt.Errorf("hash source: %w", err)
 	}
 
-	dstFile, err := os.Open(filepath.Join(root.Name(), dstName))
+	dstFile, err := OpenRootRegular(root, dstName, true)
 	if err == nil {
 		defer func() { _ = dstFile.Close() }()
 		dstHash, hashErr := hashReader(ctx, dstFile)
