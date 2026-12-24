@@ -9,8 +9,8 @@ Bosun uses [Dagger](https://dagger.io/) for CI/CD pipelines. This provides:
 ## Quick Start
 
 ```bash
-# Install Dagger (if not already installed)
-curl -fsSL https://dl.dagger.io/dagger/install.sh | sh
+# Install Dagger (if not already installed), at the version the release workflow pins
+curl -fsSL https://dl.dagger.io/dagger/install.sh | DAGGER_VERSION=0.21.12 sh
 
 # Run full CI pipeline
 make ci
