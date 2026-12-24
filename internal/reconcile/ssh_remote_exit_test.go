@@ -118,6 +118,7 @@ func TestDeployRemote_ExtractFailureClassification(t *testing.T) {
 		{"remote disk full is permanent", 2, "tar: write error: No space left on device", 1, false, false},
 		{"remote permission denied is permanent", 1, "tar: compose: Cannot open: Permission denied", 1, false, false},
 		{"host key failure fails fast with guidance", 255, "Host key verification failed.", 1, true, false},
+		{"remote command printing host key text gets no guidance", 1, "Host key verification failed.", 1, false, false},
 		{"transport broken pipe is retried", 255, "client_loop: send disconnect: Broken pipe", DefaultMaxRetries, false, false},
 		{"checksum mismatch is retried", remoteTransferChecksumMismatchExit, "", DefaultMaxRetries, false, true},
 	}

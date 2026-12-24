@@ -911,7 +911,7 @@ SSH and file sync operations retry on transient errors with exponential backoff:
 - Temporary failure
 - Broken pipe, connection closed, closed by remote host, server not responding
 
-**Not retried**: a failure reported by the remote command itself (any exit status other than SSH's own 255, for example a full disk or a permission error) fails on the first attempt, because re-sending the payload cannot fix it. A refused host key or a failed login also fails on the first attempt, even when ssh follows it with a transport message such as `Connection closed`; a refused host key comes back with guidance on pinning the key. A connection that the server closes before authentication (for example a TCP-wrapper or `MaxStartups` refusal) is treated as transient and retried, so such a permanent server-side refusal costs the full retry budget before it fails. Two transfer failures are the exception and are retried with a fresh staging directory: a checksum mismatch on the received payload, and a transfer whose ssh client ended without an exit status. A deploy target with no parent directory (`/`, `.`, an empty path, or `..`) is rejected before any SSH command runs; a trailing slash on the target is ignored.
+**Not retried**: a failure reported by the remote command itself (any exit status other than SSH's own 255, for example a full disk or a permission error) fails on the first attempt, because re-sending the payload cannot fix it. A refused host key or a failed login also fails on the first attempt, even when ssh follows it with a transport message such as `Connection closed`; a refused host key comes back with guidance on pinning the key, or, when the host's key changed, on investigating and replacing the old entry. This also holds when ssh refuses the key while verifying a finished transfer. The guidance appears only when ssh itself exits 255, not when a remote command prints similar text. A connection that the server closes before authentication (for example a TCP-wrapper or `MaxStartups` refusal) is treated as transient and retried, so such a permanent server-side refusal costs the full retry budget before it fails. Two transfer failures are the exception and are retried with a fresh staging directory: a checksum mismatch on the received payload, and a transfer whose ssh client ended without an exit status. A deploy target with no parent directory (`/`, `.`, an empty path, or `..`) is rejected before any SSH command runs; a trailing slash on the target is ignored.
 
 ## Locking
 
@@ -1132,7 +1132,8 @@ cfg.BackupsToKeep = 5  // Default
 - SSH errors are parsed into actionable messages:
   - Permission denied: Check authorized_keys
   - Connection refused: Check SSH service
-  - Host key verification: Run ssh-keyscan
+  - Host key verification: Verify the fingerprint out of band, then pin the key;
+    a changed key gets its own message (investigate, then replace the old entry)
   - No route to host: Check network/host status
   - Connection timeout: Check firewall rules
   - DNS failure: Check hostname
