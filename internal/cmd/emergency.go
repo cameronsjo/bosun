@@ -405,6 +405,8 @@ type BackupInfo struct {
 type restoreLocation struct {
 	backupDir  string
 	appdataDir string
+	// appdataSetting names the setting that decides appdataDir, for errors.
+	appdataSetting string
 	// namedTarget is true for a --target other than the default target. Only
 	// then does projectName apply; otherwise restoreProjectName picks the project.
 	namedTarget bool
@@ -433,7 +435,7 @@ func runRestore(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("backup name required. Use --list to see available backups")
 	}
 
-	loc := restoreLocation{backupDir: getBackupDir(), appdataDir: getAppdataDir()}
+	loc := restoreLocation{backupDir: getBackupDir(), appdataDir: getAppdataDir(), appdataSetting: "LOCAL_APPDATA"}
 	if targeted {
 		cfg, err := resolveRestoreTarget(restoreTarget)
 		if err != nil {
@@ -512,12 +514,49 @@ func targetRestoreLocation(cfg *reconcile.Config) (restoreLocation, error) {
 	if _, err := os.Stat(cfg.LocalAppdataPath); err != nil {
 		return restoreLocation{}, fmt.Errorf("appdata directory of target %q is not accessible: %w", cfg.TargetName, err)
 	}
-	return restoreLocation{
-		backupDir:   cfg.BackupDir,
-		appdataDir:  cfg.LocalAppdataPath,
-		namedTarget: !strings.EqualFold(cfg.TargetName, reconcile.DefaultTargetName),
-		projectName: cfg.ProjectName,
-	}, nil
+	loc := restoreLocation{
+		backupDir:      cfg.BackupDir,
+		appdataDir:     cfg.LocalAppdataPath,
+		appdataSetting: "LOCAL_APPDATA",
+	}
+	if slices.ContainsFunc(cfg.Targets, func(t reconcile.Target) bool {
+		return strings.EqualFold(t.Name, cfg.TargetName) && t.LocalAppdataPath != ""
+	}) {
+		loc.appdataSetting = fmt.Sprintf("local_appdata_path of target %q", cfg.TargetName)
+	}
+	if !strings.EqualFold(cfg.TargetName, reconcile.DefaultTargetName) {
+		loc.namedTarget = true
+		loc.projectName = namedTargetProjectName(cfg)
+	}
+	return loc, nil
+}
+
+// namedTargetProjectName returns the compose project of cfg's named target. As
+// in a reconcile, the bosun.yaml in the repository clone wins over the startup
+// config, unless BOSUN_TARGETS owns the targets.
+func namedTargetProjectName(cfg *reconcile.Config) string {
+	if cfg.TargetsFromEnv {
+		return cfg.ProjectName
+	}
+	if _, err := os.Stat(cfg.RepoDir); errors.Is(err, fs.ErrNotExist) {
+		return cfg.ProjectName
+	}
+	repoCfg, err := config.LoadFrom(cfg.RepoDir)
+	if err != nil {
+		ui.Warning("Could not read bosun.yaml in %s for the compose project name: %v", cfg.RepoDir, err)
+		return cfg.ProjectName
+	}
+	repoTargets := repoCfg.Targets()
+	if len(repoTargets) > 1 && slices.ContainsFunc(repoTargets, reconcile.Target.IsDefault) {
+		// A reload rejects this target list and keeps the startup name.
+		return cfg.ProjectName
+	}
+	for _, t := range repoTargets {
+		if t.Name == cfg.TargetName {
+			return cmp.Or(t.ProjectName, cfg.ProjectName)
+		}
+	}
+	return cfg.ProjectName
 }
 
 // getBackupDir returns the backup directory path.
@@ -722,7 +761,7 @@ func doRestore(ctx context.Context, loc restoreLocation, backupName string) erro
 		return fmt.Errorf("failed to extract backup: %w", err)
 	}
 
-	payloadDir, restoredFiles, err := restorePayload(stagingDir, targetDir)
+	payloadDir, restoredFiles, err := restorePayload(stagingDir, targetDir, loc.appdataSetting)
 	if err != nil {
 		return err
 	}
@@ -777,7 +816,8 @@ func doRestore(ctx context.Context, loc restoreLocation, backupName string) erro
 // path without the leading '/', and records no appdata path of its own, so a
 // file outside targetDir means the backup was taken under another path. That
 // is refused: guessing where such a file belongs could overwrite the wrong one.
-func restorePayload(stagingDir, targetDir string) (string, []string, error) {
+// appdataSetting names the setting that decides targetDir, for that error.
+func restorePayload(stagingDir, targetDir, appdataSetting string) (string, []string, error) {
 	payloadDir := filepath.Join(stagingDir, targetDir)
 	var files []string
 	err := filepath.WalkDir(stagingDir, func(path string, d fs.DirEntry, err error) error {
@@ -790,8 +830,8 @@ func restorePayload(stagingDir, targetDir string) (string, []string, error) {
 		rel, err := filepath.Rel(payloadDir, path)
 		if err != nil || rel == "." || !filepath.IsLocal(rel) {
 			return fmt.Errorf("backup holds %s, which is not under the restore target %s; nothing was restored. "+
-				"Restore on the host or container where appdata has the path it was backed up from, with LOCAL_APPDATA set to that path",
-				strings.TrimPrefix(path, stagingDir), targetDir)
+				"Restore on the host or container where appdata has the path it was backed up from, with %s set to that path",
+				strings.TrimPrefix(path, stagingDir), targetDir, appdataSetting)
 		}
 		files = append(files, rel)
 		return nil

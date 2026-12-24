@@ -604,7 +604,7 @@ func newRestoreFixture(t *testing.T) restoreFixture {
 }
 
 func (f restoreFixture) location() restoreLocation {
-	return restoreLocation{backupDir: f.backupDir, appdataDir: f.appdata}
+	return restoreLocation{backupDir: f.backupDir, appdataDir: f.appdata, appdataSetting: "LOCAL_APPDATA"}
 }
 
 // backupOf returns archive content laid out as reconcile writes it for an
