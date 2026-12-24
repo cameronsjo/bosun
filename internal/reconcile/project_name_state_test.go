@@ -101,6 +101,39 @@ func TestRun_WithoutProjectNameKeepsRecordedNameUntilComposeUp(t *testing.T) {
 		assert.Equal(t, "commit-c", state.LastDeployedCommit)
 		assert.Equal(t, "homelab", state.ProjectName)
 	})
+
+	// The health gate fails after a deploy that skipped compose up, so only the
+	// rollback can run it.
+	gateFailureAfterSkip := func(t *testing.T, h *owedHookHarness, atComposeUp *[]string) *DeployState {
+		t.Helper()
+		_, _, err := h.deploy(t, "commit-b")
+		require.NoError(t, err)
+		*atComposeUp = nil
+		recordHomelab(t, h.stateFile)
+		h.r.config.HealthGateScope = HealthGateScopeCritical
+		h.r.config.CriticalContainers = NewConfigField([]string{"absent"})
+
+		_, state, err := h.deploy(t, "commit-c")
+
+		require.ErrorContains(t, err, "health gate failed")
+		require.Empty(t, *atComposeUp, "the deploy itself must skip compose up")
+		return state
+	}
+
+	t.Run("health-gate rollback runs compose up", func(t *testing.T) {
+		h, atComposeUp := newHarness(t)
+
+		assert.Empty(t, gateFailureAfterSkip(t, h, atComposeUp).ProjectName)
+	})
+
+	t.Run("health-gate rollback cannot start", func(t *testing.T) {
+		h, atComposeUp := newHarness(t)
+		h.r.deploy.extractBackupFn = func(context.Context, string) (string, func(), error) {
+			return "", nil, errors.New("injected extraction failure")
+		}
+
+		assert.Equal(t, "homelab", gateFailureAfterSkip(t, h, atComposeUp).ProjectName)
+	})
 }
 
 // recordHomelab sets the project name in an existing state file.

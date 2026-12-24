@@ -353,9 +353,10 @@ type Reconciler struct {
 	// onFilesSynced, set by Run, is called by deployLocal once every file is in
 	// place and before compose up, so owed paths survive a crash in compose up.
 	onFilesSynced func(*DeployResult)
-	// onComposeUp, set by Run, is called just before compose up, and not when
-	// the deploy fails earlier or skips compose up. From then on containers can
-	// be in the current project, so a recorded name it lacks is cleared.
+	// onComposeUp, set by Run, is called just before the deploy's compose up and
+	// after a health-gate rollback's, and not when neither runs. From then on
+	// containers can be in the current project, so a recorded name it lacks is
+	// cleared.
 	onComposeUp func()
 
 	// Changed-only compose up inputs (#726), set in Run() before the deploy.
@@ -1952,6 +1953,11 @@ func (r *Reconciler) runHealthGate(ctx context.Context, state *DeployState, loca
 	if r.lastBackupPath != "" && len(set.ComposeFiles) > 0 {
 		rolledBack = true
 		rollbackErr = r.deploy.RollbackFromBackupSet(ctx, set, r.lastBackupPath)
+		// The rollback runs compose up too, also when the deploy skipped it. One
+		// that could not start leaves the containers where they were.
+		if r.onComposeUp != nil && errors.Is(rollbackErr, errRollbackNotAttempted) {
+			r.onComposeUp()
+		}
 		if rollbackErr != nil {
 			logger.Error().Err(rollbackErr).Msg("Rollback after health gate failure also failed")
 		}
