@@ -1225,7 +1225,7 @@ func (r *Reconciler) recordProjectName(ctx context.Context, state *DeployState) 
 // saveProjectName saves the current compose project name, empty or not. A failed
 // save is logged: only bosun restore reads the name.
 func (r *Reconciler) saveProjectName(ctx context.Context, state *DeployState) {
-	if r.config.ProjectName == "" || state.ProjectName == r.config.ProjectName {
+	if state.ProjectName == r.config.ProjectName {
 		return
 	}
 	state.ProjectName = r.config.ProjectName
