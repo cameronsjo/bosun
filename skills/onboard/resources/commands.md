@@ -434,9 +434,8 @@ bosun validate --full                  # Include full dry-run reconciliation
 | `-t`, `--timeout` | Timeout in seconds (default: 30) |
 
 The `--full` dry-run reads the configured deploy state for skip and
-circuit-breaker decisions, but writes simulated state only to a temporary copy
-that is removed after validation. It never updates the daemon's configured
-state file.
+circuit-breaker decisions, but writes no state. It never updates the daemon's
+configured state file.
 
 `validate` builds its configuration the way `bosun reconcile` does, from the same
 environment variables and `bosun.yaml`, so a configuration that `reconcile` refuses
