@@ -597,6 +597,22 @@ bosun overboard <name>
 
 Forcefully removes a container. Use with caution.
 
+### backup prune
+
+Remove backups that an earlier release wrote directly under the backup root. Named targets back up under `<BACKUP_DIR>/<target>` and never use or prune those.
+
+```bash
+bosun backup prune --legacy        # List legacy backups; deletes nothing
+bosun backup prune --legacy --yes  # Delete them
+```
+
+| Flag | Description |
+|------|-------------|
+| `--legacy` | Select the legacy backups (required) |
+| `-y`, `--yes` | Delete the listed backups instead of only listing them |
+
+A legacy backup is a `backup-YYYYMMDD-HHMMSS` directory directly under `BACKUP_DIR` (default `/app/backups`) that holds `configs.tar.gz`. Target directories and other names are never touched. `--yes` deletes nothing unless every configured target has a verified backup newer than the newest legacy one, and only lists when `DRY_RUN` is true. The command refuses to run when no named target is configured, because the root then holds the default target's live backups. Set `BACKUP_DIR` to the shared root, not to one target's directory. The command refuses a root whose last path element is a target's name; if that really is the shared root (a target named `backups` under `/app/backups`), remove the legacy `backup-YYYYMMDD-HHMMSS` directories by hand. Run the command with the daemon's environment (`BACKUP_DIR`, `BOSUN_TARGETS`, `bosun.yaml`): it checks only the targets it can see, and prints them. If another bosun still runs without named targets on the same root, its live backups look like legacy ones.
+
 ## Daemon Commands
 
 Run bosun as a long-running daemon for production GitOps deployments.

@@ -997,19 +997,24 @@ them. A named target's first failed backup after the upgrade aborts its deploy,
 because its new directory holds no verified anchor.
 
 Named targets live in subdirectories of `backups/`, and a target may be named
-`backup-pi`, so do not remove `backups/backup-*` with a bare glob. Once every
-target has a fresh verified backup, list only the legacy backups, directories
-that match the timestamp name and hold `configs.tar.gz` directly:
+`backup-pi`, so do not remove `backups/backup-*` with a bare glob. List only
+the legacy backups, directories that match the timestamp name and hold
+`configs.tar.gz` directly:
 
 ```bash
-find /app/backups -mindepth 1 -maxdepth 1 -type d -name 'backup-[0-9]*-[0-9]*' -exec test -f {}/configs.tar.gz \; -print
+bosun backup prune --legacy
 ```
 
 When the list holds only backups you no longer need, delete exactly those:
 
 ```bash
-find /app/backups -mindepth 1 -maxdepth 1 -type d -name 'backup-[0-9]*-[0-9]*' -exec test -f {}/configs.tar.gz \; -exec rm -r {} \;
+bosun backup prune --legacy --yes
 ```
+
+This deletes nothing until every configured target has a verified backup newer
+than the newest legacy one. A target gets one on its next deploy that replaces
+existing files. The command also refuses when no named target is configured,
+because `backups/` then holds the live backups.
 
 A target cannot be named like a backup directory (`backup-YYYYMMDD-HHMMSS`);
 Bosun rejects that name.
