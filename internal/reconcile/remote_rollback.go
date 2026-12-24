@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/cameronsjo/bosun/internal/deadline"
+	"github.com/cameronsjo/bosun/internal/fileutil"
 	"github.com/cameronsjo/bosun/internal/log"
 )
 
@@ -347,7 +348,7 @@ func resolveWithinRoot(name string) (string, bool) {
 		return ".", true // a bare directory entry for the root itself
 	}
 	rel := filepath.Clean(filepath.FromSlash(stripped))
-	if !relWithinRoot(rel) {
+	if !fileutil.RelWithinRoot(rel) {
 		return "", false
 	}
 	return rel, true
@@ -389,15 +390,6 @@ func symlinkedParent(rootFS *os.Root, rel string) bool {
 	return false
 }
 
-// relWithinRoot reports whether a cleaned relative path stays under its base —
-// not absolute and not climbing above it via `..`.
-func relWithinRoot(rel string) bool {
-	if filepath.IsAbs(rel) {
-		return false
-	}
-	return rel != ".." && !strings.HasPrefix(rel, ".."+string(os.PathSeparator))
-}
-
 // linkTargetWithinRoot reports whether a symlink/hardlink entry's target stays
 // within root, working in root-relative coordinates. Symlink targets resolve
 // against the link's own directory (an absolute target always escapes a temp
@@ -413,11 +405,11 @@ func linkTargetWithinRoot(relPath string, typeflag byte, linkname string) bool {
 		if filepath.IsAbs(target) || filepath.VolumeName(target) != "" || os.IsPathSeparator(target[0]) {
 			return false
 		}
-		return relWithinRoot(filepath.Join(filepath.Dir(relPath), target))
+		return fileutil.RelWithinRoot(filepath.Join(filepath.Dir(relPath), target))
 	case tar.TypeLink:
 		stripped := strings.TrimPrefix(filepath.ToSlash(linkname), "/")
 		rel := filepath.Clean(filepath.FromSlash(stripped))
-		return relWithinRoot(rel)
+		return fileutil.RelWithinRoot(rel)
 	default:
 		return false
 	}
