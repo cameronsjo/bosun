@@ -353,6 +353,10 @@ type Reconciler struct {
 	// onFilesSynced, set by Run, is called by deployLocal once every file is in
 	// place and before compose up, so owed paths survive a crash in compose up.
 	onFilesSynced func(*DeployResult)
+	// onComposeUp, set by Run, is called just before compose up, and not when
+	// the deploy fails earlier or skips compose up. From then on containers can
+	// be in the current project, so a recorded name it lacks is cleared.
+	onComposeUp func()
 
 	// Changed-only compose up inputs (#726), set in Run() before the deploy.
 	// composeFullRunReason, when non-empty, makes deployLocal run compose up
@@ -570,6 +574,7 @@ func (r *Reconciler) Run(ctx context.Context) (runErr error) {
 	r.owedHookPaths = nil
 	r.earlierDeployAttempt = false
 	r.onFilesSynced = nil
+	r.onComposeUp = nil
 	r.composeFullRunReason = ""
 	r.preDeployPresent = nil
 	r.preDeployContainers = nil
@@ -974,13 +979,12 @@ func (r *Reconciler) Run(ctx context.Context) (runErr error) {
 	r.owedHookPaths = state.OwedHookPaths
 	r.earlierDeployAttempt = state.NeedsRedeploy
 	r.onFilesSynced = func(result *DeployResult) { r.recordOwedHookPaths(ctx, state, result) }
+	r.onComposeUp = func() { r.saveProjectName(ctx, state) }
 
 	// Step 5: Deploy.
 	// Mark NeedsRedeploy before deploy starts so partial failures
 	// (configs synced but compose up failed) trigger a retry next cycle.
 	state.NeedsRedeploy = true
-	// Unlike recordProjectName this may clear the name: compose is about to run
-	// without one.
 	state.ProjectName = r.config.ProjectName
 	if err := r.persistState(state); err != nil {
 		logger.Error().Err(err).Str(log.FieldPath, r.config.StateFile).Msg("Failed to save pre-deploy state")
@@ -1212,9 +1216,17 @@ func (r *Reconciler) persistState(state *DeployState) error {
 // reload, also for a cycle that then deploys nothing, so bosun restore starts
 // the stack under the daemon's name (#1033). An empty name is not recorded here:
 // a restarted daemon has lost a name it adopted, and the containers stay in that
-// project until the next deploy, which records what it uses.
+// project until compose up runs again (onComposeUp).
 func (r *Reconciler) recordProjectName(ctx context.Context, state *DeployState) {
-	if r.config.ProjectName == "" || state.ProjectName == r.config.ProjectName {
+	if r.config.ProjectName != "" {
+		r.saveProjectName(ctx, state)
+	}
+}
+
+// saveProjectName saves the current compose project name, empty or not. A failed
+// save is logged: only bosun restore reads the name.
+func (r *Reconciler) saveProjectName(ctx context.Context, state *DeployState) {
+	if state.ProjectName == r.config.ProjectName {
 		return
 	}
 	state.ProjectName = r.config.ProjectName
@@ -2787,6 +2799,9 @@ func (r *Reconciler) deployLocal(ctx context.Context, prevManaged []string) (*De
 			if len(sel.Files) == 0 {
 				ui.Info("  No compose file changed and every declared service is running; skipping compose up")
 			} else {
+				if r.onComposeUp != nil {
+					r.onComposeUp()
+				}
 				summary, composeErr := r.deploy.composeUpIsolated(ctx, sel.Files, r.lastBackupPath, sel.All)
 				if composeErr != nil {
 					// All files failed — fatal.
@@ -2956,6 +2971,9 @@ func (r *Reconciler) deployRemote(ctx context.Context, secrets map[string]any) (
 	composeDir := path.Join(appdata, "compose")
 	if !r.config.DryRun {
 		ui.Info("  Reloading services...")
+		if r.onComposeUp != nil {
+			r.onComposeUp()
+		}
 		if err := r.deploy.ComposeUpRemote(ctx, host, composeDir); err != nil {
 			// Unhealthy-only is recoverable — downgrade to a warning, matching
 			// the local branch's ErrComposeUnhealthy handling (#340). The deploy

@@ -2,6 +2,9 @@ package reconcile
 
 import (
 	"context"
+	"errors"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -33,33 +36,86 @@ func TestRun_RecordsAdoptedProjectName(t *testing.T) {
 	assert.Equal(t, 1, state.DeployCount, "neither cycle deployed")
 }
 
-// A reconciler with no project name, such as a restarted daemon's, leaves the
-// recorded name alone until it deploys: the containers are still in that project.
-func TestRun_DeployWithoutProjectNameClearsRecordedName(t *testing.T) {
-	tests := []struct {
-		name  string
-		after string
-		want  string
-	}{
-		{name: "nothing to deploy", after: "aaa111", want: "homelab"},
-		{name: "deploy", after: "bbb222", want: ""},
+// A reconciler with no project name, such as a restarted daemon's, clears the
+// recorded name only when compose up runs. Until then the containers are still in
+// that project, so restore must find it.
+func TestRun_WithoutProjectNameKeepsRecordedNameUntilComposeUp(t *testing.T) {
+	// newHarness deploys stub.yml alone, whose service the Docker mock reports
+	// as running, with homelab recorded and no project name configured.
+	newHarness := func(t *testing.T) (h *owedHookHarness, atComposeUp *[]string) {
+		h = newOwedHookHarness(t, HealthGateScopeOff, dockerListHealthyStub)
+		require.NoError(t, os.Remove(filepath.Join(h.r.config.RepoDir, "compose", "broken.yml")))
+		atComposeUp = &[]string{}
+		h.r.deploy.composeUpFn = func(context.Context, []string) error {
+			*atComposeUp = append(*atComposeUp, LoadState(h.stateFile).ProjectName)
+			return nil
+		}
+		recordHomelab(t, h.stateFile)
+		return h, atComposeUp
 	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			h := newRunHarness(t, false)
-			h.seed(t, &DeployState{LastDeployedCommit: "aaa111", ProjectName: "homelab"})
-			r := NewReconciler(h.cfg,
-				WithGitOperations(gitSyncing("aaa111", tt.after)),
-				WithSecretsDecryptor(&mockSOPS{}),
-				WithDeployOps(&DeployOps{DryRun: true}),
-				WithAlerter(h.alerter),
-			)
 
-			require.NoError(t, r.Run(context.Background()))
+	t.Run("compose up runs", func(t *testing.T) {
+		h, atComposeUp := newHarness(t)
 
-			state := LoadState(h.cfg.StateFile)
-			assert.Equal(t, tt.after, state.LastDeployedCommit)
-			assert.Equal(t, tt.want, state.ProjectName)
-		})
-	}
+		_, state, err := h.deploy(t, "commit-b")
+
+		require.NoError(t, err)
+		assert.Equal(t, []string{""}, *atComposeUp, "a crash during compose up must not leave the old name")
+		assert.Empty(t, state.ProjectName)
+	})
+
+	t.Run("already deployed", func(t *testing.T) {
+		h, atComposeUp := newHarness(t)
+
+		_, state, err := h.deploy(t, "prevcommit")
+
+		require.NoError(t, err)
+		require.Empty(t, *atComposeUp)
+		assert.Equal(t, "homelab", state.ProjectName)
+	})
+
+	t.Run("file sync fails", func(t *testing.T) {
+		h, atComposeUp := newHarness(t)
+		h.r.deploy.copyDirIfChangedFn = func(context.Context, string, string) ([]string, error) {
+			return nil, errors.New("injected sync failure")
+		}
+
+		_, state, err := h.deploy(t, "commit-b")
+
+		require.ErrorContains(t, err, "injected sync failure")
+		require.Empty(t, *atComposeUp)
+		assert.Equal(t, "homelab", state.ProjectName)
+	})
+
+	t.Run("compose up is skipped", func(t *testing.T) {
+		h, atComposeUp := newHarness(t)
+		_, _, err := h.deploy(t, "commit-b")
+		require.NoError(t, err)
+		*atComposeUp = nil
+		recordHomelab(t, h.stateFile)
+
+		_, state, err := h.deploy(t, "commit-c")
+
+		require.NoError(t, err)
+		require.Empty(t, *atComposeUp, "nothing changed, so compose up must not run")
+		assert.Equal(t, "commit-c", state.LastDeployedCommit)
+		assert.Equal(t, "homelab", state.ProjectName)
+	})
+}
+
+// recordHomelab sets the project name in an existing state file.
+func recordHomelab(t *testing.T, stateFile string) {
+	t.Helper()
+	state := LoadState(stateFile)
+	state.ProjectName = "homelab"
+	require.NoError(t, SaveState(stateFile, state))
+}
+
+func TestSaveProjectName_StateSaveFailureIsNotFatal(t *testing.T) {
+	r := NewReconciler(&Config{StateFile: filepath.Join(t.TempDir(), "missing", "state.json")})
+	state := &DeployState{ProjectName: "homelab"}
+
+	r.saveProjectName(context.Background(), state)
+
+	assert.Empty(t, state.ProjectName)
 }

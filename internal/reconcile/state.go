@@ -82,8 +82,8 @@ type DeployState struct {
 
 	// ProjectName is the compose project the reconciler last selected for this
 	// target. A reload keeps an adopted name in memory after the key leaves
-	// bosun.yaml, so bosun restore reads it here (#1033). Empty when the last
-	// deploy ran without a name, and on state written before it was recorded.
+	// bosun.yaml, so bosun restore reads it here (#1033). Empty when compose up
+	// last ran without a name, and on state written before it was recorded.
 	ProjectName string `json:"project_name,omitempty"`
 
 	// Declared state snapshot from last successful deployment.
