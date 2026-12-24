@@ -351,6 +351,11 @@ type Reconciler struct {
 	// onFilesSynced, set by stageDeploy, is called by deployLocal once every file is
 	// in place and before compose up, so owed paths survive a crash in compose up.
 	onFilesSynced func(*DeployResult)
+	// onComposeUp, set by stageDeploy, is called just before compose up, a health-gate
+	// rollback's included, and not when none runs. From then on containers can
+	// be in the current project, so a recorded name it lacks is cleared, also
+	// when compose up then fails: it may have created containers by then.
+	onComposeUp func()
 
 	// Changed-only compose up inputs (#726), set by snapshotPreDeployHealth and
 	// stageDeploy before the deploy. composeFullRunReason, when non-empty, makes deployLocal run compose up
@@ -567,6 +572,7 @@ func (r *Reconciler) Run(ctx context.Context) (runErr error) {
 	r.owedHookPaths = nil
 	r.earlierDeployAttempt = false
 	r.onFilesSynced = nil
+	r.onComposeUp = nil
 	r.composeFullRunReason = ""
 	r.preDeployPresent = nil
 	r.preDeployContainers = nil
@@ -645,6 +651,7 @@ func (r *Reconciler) Run(ctx context.Context) (runErr error) {
 	if err := r.reloadProjectConfig(); err != nil {
 		return fmt.Errorf("invalid reloaded project configuration: %w", err)
 	}
+	r.recordProjectName(ctx, state)
 
 	// Decide whether this run has anything to deploy.
 	if r.skipDeployedCommit(ctx, state, after) {
@@ -757,6 +764,30 @@ func (r *Reconciler) persistState(state *DeployState) error {
 		return nil
 	}
 	return SaveState(r.config.StateFile, state)
+}
+
+// recordProjectName saves the compose project name in effect after a config
+// reload, also for a cycle that then deploys nothing, so bosun restore starts
+// the stack under the daemon's name (#1033). An empty name is not recorded here:
+// a restarted daemon has lost a name it adopted, and the containers stay in that
+// project until compose up runs again (onComposeUp).
+func (r *Reconciler) recordProjectName(ctx context.Context, state *DeployState) {
+	if r.config.ProjectName != "" {
+		r.saveProjectName(ctx, state)
+	}
+}
+
+// saveProjectName saves the current compose project name, empty or not. A failed
+// save is logged: only bosun restore reads the name.
+func (r *Reconciler) saveProjectName(ctx context.Context, state *DeployState) {
+	if state.ProjectName == r.config.ProjectName {
+		return
+	}
+	state.ProjectName = r.config.ProjectName
+	if err := r.persistState(state); err != nil {
+		logger := log.ComponentCtx(ctx, log.ComponentReconcile)
+		logger.Error().Err(err).Str(log.FieldPath, r.config.StateFile).Msg("Failed to save the compose project name")
+	}
 }
 
 // recordSyncFailureAttempt tracks a consecutive-failure attempt for a
@@ -1474,6 +1505,8 @@ func (r *Reconciler) runHealthGate(ctx context.Context, state *DeployState, loca
 	// (appdata configs too), not just the compose files.
 	if r.lastBackupPath != "" && len(set.ComposeFiles) > 0 {
 		rolledBack = true
+		// The rollback runs compose up too, also when the deploy skipped it.
+		set.BeforeComposeUp = r.onComposeUp
 		rollbackErr = r.deploy.RollbackFromBackupSet(ctx, set, r.lastBackupPath)
 		if rollbackErr != nil {
 			logger.Error().Err(rollbackErr).Msg("Rollback after health gate failure also failed")
@@ -2325,6 +2358,9 @@ func (r *Reconciler) deployLocal(ctx context.Context, prevManaged []string) (*De
 			if len(sel.Files) == 0 {
 				ui.Info("  No compose file changed and every declared service is running; skipping compose up")
 			} else {
+				if r.onComposeUp != nil {
+					r.onComposeUp()
+				}
 				summary, composeErr := r.deploy.composeUpIsolated(ctx, sel.Files, r.lastBackupPath, sel.All)
 				if composeErr != nil {
 					// All files failed — fatal.
@@ -2494,6 +2530,9 @@ func (r *Reconciler) deployRemote(ctx context.Context, secrets map[string]any) (
 	composeDir := path.Join(appdata, "compose")
 	if !r.config.DryRun {
 		ui.Info("  Reloading services...")
+		if r.onComposeUp != nil {
+			r.onComposeUp()
+		}
 		if err := r.deploy.ComposeUpRemote(ctx, host, composeDir); err != nil {
 			// Unhealthy-only is recoverable — downgrade to a warning, matching
 			// the local branch's ErrComposeUnhealthy handling (#340). The deploy

@@ -419,6 +419,7 @@ func (r *Reconciler) stageDeploy(ctx context.Context, state *DeployState, secret
 	r.owedHookPaths = state.OwedHookPaths
 	r.earlierDeployAttempt = state.NeedsRedeploy
 	r.onFilesSynced = func(result *DeployResult) { r.recordOwedHookPaths(ctx, state, result) }
+	r.onComposeUp = func() { r.saveProjectName(ctx, state) }
 
 	// Mark NeedsRedeploy before deploy starts so partial failures
 	// (configs synced but compose up failed) trigger a retry next cycle.

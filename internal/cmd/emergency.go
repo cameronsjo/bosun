@@ -532,31 +532,33 @@ func targetRestoreLocation(cfg *reconcile.Config) (restoreLocation, error) {
 }
 
 // namedTargetProjectName returns the compose project of cfg's named target. As
-// in a reconcile, the bosun.yaml in the repository clone wins over the startup
-// config, unless BOSUN_TARGETS owns the targets.
+// in a reconcile, the bosun.yaml in the repository clone wins, then the name the
+// daemon last used, then the startup config, unless BOSUN_TARGETS owns the
+// targets.
 func namedTargetProjectName(cfg *reconcile.Config) string {
 	if cfg.TargetsFromEnv {
 		return cfg.ProjectName
 	}
+	fallback := cmp.Or(reconcile.LoadState(cfg.StateFile).ProjectName, cfg.ProjectName)
 	if _, err := os.Stat(cfg.RepoDir); errors.Is(err, fs.ErrNotExist) {
-		return cfg.ProjectName
+		return fallback
 	}
 	repoCfg, err := config.LoadFrom(cfg.RepoDir)
 	if err != nil {
 		ui.Warning("Could not read bosun.yaml in %s for the compose project name: %v", cfg.RepoDir, err)
-		return cfg.ProjectName
+		return fallback
 	}
 	repoTargets := repoCfg.Targets()
 	if len(repoTargets) > 1 && slices.ContainsFunc(repoTargets, reconcile.Target.IsDefault) {
-		// A reload rejects this target list and keeps the startup name.
-		return cfg.ProjectName
+		// A reload rejects this target list and keeps the current name.
+		return fallback
 	}
 	for _, t := range repoTargets {
 		if t.Name == cfg.TargetName {
-			return cmp.Or(t.ProjectName, cfg.ProjectName)
+			return cmp.Or(t.ProjectName, fallback)
 		}
 	}
-	return cfg.ProjectName
+	return fallback
 }
 
 // getBackupDir returns the backup directory path.
@@ -1016,7 +1018,9 @@ const recoveryComposeUpTimeout = 10 * time.Minute
 // restoreProjectName returns the compose project the default target deploys
 // under, or "" to let compose derive one. It follows the daemon: BOSUN_TARGETS
 // owns the name when set; otherwise the bosun.yaml in the reconciler's clone
-// wins over the startup config. The daemon never deploys under a root-level
+// wins, then the name in the deploy state, then the startup config. The daemon
+// keeps an adopted name in memory after the clone drops the key, and only the
+// deploy state shows it (#1033). The daemon never deploys under a root-level
 // name from the local config, so that is only the best guess without a clone.
 func restoreProjectName() string {
 	targets := reconcile.ValidateAndSanitizeTargets(loadConfiguredTargets(), nil)
@@ -1030,26 +1034,33 @@ func restoreProjectName() string {
 		return startupName
 	}
 
+	target := reconcile.Target{Name: reconcile.DefaultTargetName}
+	if len(targets) == 1 {
+		target = targets[0]
+	}
+	stateDir := cmp.Or(os.Getenv("BOSUN_STATE_DIR"), reconcile.DefaultStateDir)
+	fallback := cmp.Or(reconcile.LoadState(reconcile.TargetStateFile(stateDir, target)).ProjectName, startupName)
+
 	workDirs := reconcile.DefaultConfig()
 	reconcile.ApplyWorkDirsFromEnv(workDirs, os.Getenv)
 	if _, err := os.Stat(workDirs.RepoDir); errors.Is(err, fs.ErrNotExist) {
 		if cfg, err := config.Load(); err == nil {
-			return cmp.Or(startupName, cfg.ProjectNameFromFile())
+			return cmp.Or(fallback, cfg.ProjectNameFromFile())
 		}
-		return startupName
+		return fallback
 	}
 
 	repoCfg, err := config.LoadFrom(workDirs.RepoDir)
 	if err != nil {
 		ui.Warning("Could not read bosun.yaml in %s for the compose project name: %v", workDirs.RepoDir, err)
-		return startupName
+		return fallback
 	}
 	repoTargets := repoCfg.Targets()
 	if len(repoTargets) > 1 && slices.ContainsFunc(repoTargets, reconcile.Target.IsDefault) {
-		// A reload rejects this target list and keeps the startup name.
-		return startupName
+		// A reload rejects this target list and keeps the current name.
+		return fallback
 	}
-	return cmp.Or(loneDefaultProjectName(repoTargets), repoCfg.ProjectNameFromFile(), startupName)
+	return cmp.Or(loneDefaultProjectName(repoTargets), repoCfg.ProjectNameFromFile(), fallback)
 }
 
 // loneDefaultProjectName returns the project_name of a lone default target.

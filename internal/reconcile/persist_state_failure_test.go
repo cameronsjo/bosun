@@ -111,10 +111,11 @@ func TestRun_StateWriteFailureIsLoggedNotFatal(t *testing.T) {
 			wantRecoveryCalls: 1,
 		},
 		{
-			// Covers the path-aware skip save.
+			// Covers the project name save and the path-aware skip save.
 			name: "path-aware skip",
 			seed: &DeployState{LastDeployedCommit: "aaa111", DeployCount: 1},
 			setup: func(t *testing.T, h *dryRunHarness) (context.Context, []ReconcilerOption) {
+				h.cfg.ProjectName = "homelab"
 				h.cfg.DeployPaths = NewConfigField([]string{"unraid/**"})
 				git := &mockGitWithDiff{
 					syncChanged: true, syncBefore: "aaa111", syncAfter: "bbb222",

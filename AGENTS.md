@@ -418,7 +418,7 @@ do not gain legacy aliases.
 | `BOSUN_SECRETS_FILE` | daemon, reconcile, render | SOPS secrets file path. Daemon and one-shot reconcile validate the Age identity before Git when configured; daemon failure occurs before listeners bind |
 | `BOSUN_INFRA_DIR` | daemon, render | Infrastructure directory |
 | `BOSUN_TEMPLATE_INCLUDE_DIR` | daemon, reconcile, render | Subtree that template `include`/`fromJsonFile` reads are confined to (allowlist). Default `<infraDir>/templates`. Relative values resolve against the infra dir; absolute values are used as-is. Confining reads here keeps sibling SOPS files and `bosun.yaml` unreachable from templates |
-| `BOSUN_STATE_DIR` | daemon, reconcile | Deploy state directory |
+| `BOSUN_STATE_DIR` | daemon, reconcile, restore | Deploy state directory. Restore reads the recorded Compose project name from it |
 | `BOSUN_BACKUP_DIR` | daemon, reconcile, restore, backup prune | Backup directory (default: `/app/backups`; legacy: `BACKUP_DIR`). `bosun restore` falls back to an existing `.bosun/backups` in the project before that default |
 | `BOSUN_LOCAL_APPDATA` | reconcile, restore, backup prune, doctor | Local appdata path (legacy: `LOCAL_APPDATA`). Unset, reconcile and backup prune use `/mnt/appdata` and restore uses the first of `/mnt/appdata` and `/mnt/user/appdata` that exists. Doctor reads it for its FUSE check, after `REMOTE_APPDATA`. The daemon does not read it: its appdata path is fixed by the image |
 | `BOSUN_POST_SYNC_HOOKS` | daemon, reconcile | JSON array overriding config file hooks |

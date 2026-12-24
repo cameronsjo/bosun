@@ -278,6 +278,7 @@ circuit-breaker state, forcing the next run to reconcile the full declared estat
   "source": "webhook:github",
   "last_attempted_commit": "abc123...",
   "attempt_count": 0,
+  "project_name": "homelab",
   "declared_services": [
     {"name": "web", "image": "nginx:1.25"},
     {"name": "api", "image": "myapp:v2"}
@@ -286,6 +287,8 @@ circuit-breaker state, forcing the next run to reconcile the full declared estat
   "drift_items": []
 }
 ```
+
+`project_name` is the Compose project the reconciler last selected. `bosun restore` uses it when the repository's `bosun.yaml` no longer sets one. The daemon does not read it back at startup.
 
 ### State-Based Skip Logic
 
