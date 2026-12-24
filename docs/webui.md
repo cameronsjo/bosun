@@ -140,7 +140,7 @@ The WebUI consumes these daemon API endpoints:
 | `/api/status` | GET | Daemon health and state |
 | `/api/containers` | GET | List all containers |
 | `/api/containers/{id}/logs` | GET | Get container logs |
-| `/api/containers/{id}/restart` | POST | Restart a container |
+| `/api/containers/{id}/restart` | POST | Restart a container (`409` when the daemon runs in dry run mode) |
 | `/api/trigger` | POST | Trigger reconciliation |
 
 ## Security Considerations
@@ -178,3 +178,4 @@ If restart fails:
 1. Check the daemon has access to the Docker socket
 2. Verify the container exists and is managed by the daemon
 3. Check daemon logs for error details
+4. Check whether the daemon runs in dry run mode (`-n` or `DRY_RUN`): it refuses restarts with `409`, and the WebUI shows that message only in the browser console

@@ -207,6 +207,30 @@ func TestAPIContainerRestart_Success(t *testing.T) {
 	assert.Equal(t, 1, mock.ContainerRestartCalls)
 }
 
+// TestAPIContainerRestart_DryRunRefuses pins that a dry-run daemon (-n or
+// DRY_RUN) never restarts a container on request (#863). The non-dry control is
+// TestAPIContainerRestart_Success.
+func TestAPIContainerRestart_DryRunRefuses(t *testing.T) {
+	mock := dockertest.NewMockDockerAPI()
+	mock.ContainerRestartFunc = func(_ context.Context, _ string, _ client.ContainerRestartOptions) (client.ContainerRestartResult, error) {
+		return client.ContainerRestartResult{}, nil
+	}
+
+	d := newDockerDaemon(t, mock)
+	d.config.ReconcileConfig.DryRun = true
+	mux := http.NewServeMux()
+	d.RegisterAPIRoutes(mux)
+
+	req := httptest.NewRequest(http.MethodPost, "/api/containers/web/restart", nil)
+	w := httptest.NewRecorder()
+	mux.ServeHTTP(w, req)
+
+	assert.Equal(t, http.StatusConflict, w.Code)
+	assert.Contains(t, w.Body.String(), "-n")
+	assert.Contains(t, w.Body.String(), "DRY_RUN")
+	assert.Zero(t, mock.ContainerRestartCalls, "a dry-run daemon must not restart a container")
+}
+
 func TestAPIContainerRestart_DockerError(t *testing.T) {
 	mock := dockertest.NewMockDockerAPI()
 	mock.ContainerRestartFunc = func(_ context.Context, _ string, _ client.ContainerRestartOptions) (client.ContainerRestartResult, error) {

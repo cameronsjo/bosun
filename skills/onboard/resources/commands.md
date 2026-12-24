@@ -277,7 +277,7 @@ bosun daemon --poll-interval 0        # Disable polling (webhook-only)
 
 | Flag | Default | Description |
 |------|---------|-------------|
-| `-n`, `--dry-run` | `false` | Dry run mode: reconcile cycles deploy nothing and write no deploy state, and a polling dry-run daemon re-runs the whole pipeline every poll. The periodic drift check only observes: it saves no state, stops no container, triggers no self-heal, and sends no alert |
+| `-n`, `--dry-run` | `false` | Dry run mode: reconcile cycles deploy nothing and write no deploy state, and a polling dry-run daemon re-runs the whole pipeline every poll. The periodic drift check only observes: it saves no state, stops no container, triggers no self-heal, and sends no alert. `POST /api/containers/{id}/restart` is refused with `409` |
 | `-p`, `--port` | `8080` | HTTP server port |
 | `-i`, `--poll-interval` | `3600` | Poll interval in seconds (0 = disabled) |
 
@@ -665,7 +665,7 @@ BOSUN_BACKUP_DIR=/app/backups/unraid bosun restore -l   # A named target's backu
 |------|-------------|
 | `-l`, `--list` | List available backups |
 
-A backup name is required; there is no "restore latest" default. The name must be a `backup-*` directory in the backup directory, and its `configs.tar.gz` must be a regular file inside the backup directory. Symlinked backup directories and archives are refused. `--list` and shell completion show only `backup-YYYYMMDD-HHMMSS` directories, the same names retention keeps, so a named target's directory under a shared backup root (for example `backup-pi`) is not listed as a backup. In a multi-target deployment each named target backs up under `<BOSUN_BACKUP_DIR>/<target>`, so set `BOSUN_BACKUP_DIR` (legacy: `BACKUP_DIR`) to that directory to list or restore its backups; `restore` has no `--target` flag.
+A backup name is required; there is no "restore latest" default. The name must be a `backup-*` directory in the backup directory, and its `configs.tar.gz` must be a regular file inside the backup directory. Symlinked backup directories and archives are refused. `--list` and shell completion show only `backup-YYYYMMDD-HHMMSS` directories, the same names retention keeps, so a named target's directory under a shared backup root (for example `backup-pi`) is not listed as a backup. In a multi-target deployment each named target backs up under `<BOSUN_BACKUP_DIR>/<target>`, so set `BOSUN_BACKUP_DIR` (legacy: `BACKUP_DIR`) to that directory to list or restore its backups; `restore` has no `--target` flag. Files go back to the paths they were backed up from; a backup taken under an appdata path other than `BOSUN_LOCAL_APPDATA` (legacy: `LOCAL_APPDATA`) is refused before any live file changes.
 
 A restore stops with an error if a directory below appdata is a symlink that leaves appdata, or any absolute symlink; the appdata directory itself may be a symlink.
 
