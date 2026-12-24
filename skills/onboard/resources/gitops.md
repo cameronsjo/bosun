@@ -994,7 +994,11 @@ checking against the selected file; when no configured file exists they use
 OpenSSH's normal trust stores with `StrictHostKeyChecking=yes`, so an unpinned
 host is refused rather than accepted with TOFU. Every remote deploy `ssh`
 leg also passes `BatchMode=yes`, so a missing key fails fast instead of
-waiting on a password prompt. Set
+waiting on a password prompt. A refused host key is never retried, and when ssh
+itself reports it (exit status 255) the error names the known_hosts file to check.
+If the error says the host's key changed, investigate and verify the new
+fingerprint out of band, then replace the old entry; keeping the old key
+beside the new one makes ssh trust either. Set
 `BOSUN_SSH_INSECURE_HOST_KEY=true` only for an intentional bootstrap opt-out.
 
 ## Environment Variables
