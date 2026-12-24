@@ -781,7 +781,10 @@ func TestDoRestore_RestoresReconcileBackup(t *testing.T) {
 			require.NoError(t, os.WriteFile(live, []byte("new"), 0644))
 			require.NoError(t, os.WriteFile(private, []byte("new"), 0600))
 
-			require.NoError(t, doRestore(context.Background(), f.backupDir, name))
+			var restoreErr error
+			output := captureAllOutput(t, func() { restoreErr = doRestore(context.Background(), f.backupDir, name) })
+			require.NoError(t, restoreErr)
+			assert.Contains(t, output, "Use chown", "restore must say that owners are not restored")
 
 			for _, path := range []string{live, private} {
 				content, err := os.ReadFile(path)
