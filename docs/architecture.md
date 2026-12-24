@@ -66,6 +66,7 @@ internal/
 
   reconcile/            # GitOps reconciliation
     reconcile.go        # Orchestrates the workflow
+    stages.go           # The workflow's stages
     interfaces.go       # GitOperations, SecretsDecryptor
     git.go              # Clone, pull, detect changes (go-git library)
     sops.go             # SOPS decryption (go-sops library, in-process)
