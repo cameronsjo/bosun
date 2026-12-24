@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -108,4 +109,21 @@ func TestSwapDeletesSource_TargetCannotBeInspected(t *testing.T) {
 
 	require.ErrorContains(t, err, "inspect target")
 	assert.False(t, deletes)
+}
+
+func TestDeployOps_DeployLocal_SwapStopsWhenTargetCannotBeInspected(t *testing.T) {
+	base := evalSymlinks(t, t.TempDir())
+	source := filepath.Join(base, "source")
+	require.NoError(t, os.MkdirAll(source, 0o755))
+	// Longer than any supported filesystem allows for one name, so inspecting
+	// the target fails although its parent exists.
+	target := filepath.Join(base, strings.Repeat("a", 300))
+
+	deploy := &DeployOps{}
+	err := deploy.DeployLocal(context.Background(), source, target, nil, nil)
+
+	require.ErrorContains(t, err, "compare deploy source and target")
+	entries, readErr := os.ReadDir(base)
+	require.NoError(t, readErr)
+	assert.Len(t, entries, 1, "the deploy must stop before it creates a temp directory")
 }

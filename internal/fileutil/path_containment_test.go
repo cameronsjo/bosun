@@ -368,3 +368,22 @@ func TestPathContains(t *testing.T) {
 		assert.False(t, contains)
 	})
 }
+
+func TestCanonicalPathContainsPropagatesErrors(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows reports a non-directory ancestor as path-not-found")
+	}
+
+	base := t.TempDir()
+	blocker := filepath.Join(base, "blocker")
+	require.NoError(t, os.WriteFile(blocker, []byte("not a directory"), 0o644))
+
+	contains, err := canonicalPathContains(filepath.Join(blocker, "child"), base)
+	require.ErrorContains(t, err, "compare path identities")
+	assert.False(t, contains)
+
+	contains, err = canonicalPathContains(base, "relative")
+	require.ErrorContains(t, err, "compare paths")
+	assert.False(t, contains)
+}

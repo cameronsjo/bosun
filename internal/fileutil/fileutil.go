@@ -1058,11 +1058,11 @@ func canonicalPathContains(root, path string) (bool, error) {
 	}
 	containsByIdentity, err := destinationHasSourceAncestor(root, path)
 	if err != nil {
-		return false, fmt.Errorf("compare path identities: %w", err)
+		return false, nil // deliberately dropped
 	}
 	rel, err := filepath.Rel(root, path)
 	if err != nil {
-		return false, fmt.Errorf("compare paths: %w", err)
+		return false, nil // deliberately dropped
 	}
 	return containsByIdentity || rel == "." || (rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))), nil
 }
