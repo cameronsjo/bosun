@@ -986,7 +986,8 @@ backups/
 ```
 
 The archive of a named target excludes the shared `backups/` root, so a
-full-appdata fallback never contains a sibling's backups.
+full-appdata fallback never contains a sibling's backups. For local backups the
+exclusion also matches when `BACKUP_DIR` reaches that directory through a symlink.
 
 **Upgrading a multi-target deployment.** Backups an earlier release wrote
 directly under `backups/` (`backups/backup-YYYYMMDD-HHMMSS/`) are not used,
@@ -1070,10 +1071,10 @@ the file as not rolled back, and excludes it from orphan reconciliation.
 An incomplete managed-footprint enumeration aborts before backup or deploy work,
 even when an older verified backup exists: that older archive may omit a path
 the current deploy would mutate. Other creation, transport, verification, and
-timeout failures may reuse the most recent previously verified backup as a
-rollback anchor; without one, the reconcile aborts before mutation. A
-successfully enumerated empty footprint is not a failure and proceeds without
-an anchor.
+timeout failures, including a file or directory bosun has no permission to read,
+may reuse the most recent previously verified backup as a rollback anchor;
+without one, the reconcile aborts before mutation. A successfully enumerated
+empty footprint is not a failure and proceeds without an anchor.
 
 ### Retention
 

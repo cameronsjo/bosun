@@ -286,19 +286,22 @@ func (d *DeployOps) backupExcluding(ctx context.Context, excludeDir, backupDir s
 
 	tarFile := filepath.Join(backupPath, "configs.tar.gz")
 
-	// Filter to only existing paths.
+	// Filter to only existing paths. A path that cannot be examined may still
+	// hold live config: dropping it would record an incomplete archive as a
+	// fresh rollback anchor, or no anchor at all, so it fails the backup (#442).
+	// ENOTDIR means a parent is a file, so the path does not exist.
+	fs := d.backupFileSystem()
 	var existingPaths []string
 	for _, p := range paths {
-		_, err := d.backupFileSystem().stat(p)
-		if err == nil {
-			existingPaths = append(existingPaths, p)
-		}
-		// Deliberate break, reverted by the next commit: proves that
-		// TestBackup_PathUnderRegularFileIsAbsent can fail.
-		if errors.Is(err, syscall.ENOTDIR) {
+		if _, err := fs.stat(p); err != nil {
+			if errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
+				continue
+			}
 			removeFailedBackup()
-			return "", err
+			logger.Error().Err(err).Str(log.FieldPath, p).Msg("Failed to create backup. Reason: cannot examine path")
+			return "", fmt.Errorf("cannot examine %s for backup: %w", p, err)
 		}
+		existingPaths = append(existingPaths, p)
 	}
 
 	if len(existingPaths) == 0 {
@@ -367,7 +370,8 @@ func (d *DeployOps) backupFileSystem() backupArchiveFS {
 }
 
 // writeBackupArchive creates a gzip-compressed tar archive at tarFile containing
-// every path in paths (directories recursed), excluding the excludeDir subtree.
+// every path in paths (directories recursed), excluding the excludeDir subtree
+// under any path that reaches it. excludeDir must exist, or be empty for none.
 // Member names have the leading '/' stripped, matching what external tar produced,
 // so safeExtractBackup/resolveBackupFile keep working unchanged (#332/#335).
 //
@@ -389,6 +393,18 @@ func (d *DeployOps) backupFileSystem() backupArchiveFS {
 func (d *DeployOps) writeBackupArchive(ctx context.Context, tarFile string, paths []string, excludeDir string) (err error) {
 	logger := log.ComponentCtx(ctx, log.ComponentDeploy)
 	fs := d.backupFileSystem()
+
+	// Identify excludeDir by inode as well as by path: BACKUP_DIR may name the
+	// directory through a symlink the walk never follows, and then no walked
+	// path equals it (#442). Without the identity that alias would go unnoticed,
+	// so a failed stat is fatal.
+	var excludeInfo os.FileInfo
+	if excludeDir != "" {
+		excludeInfo, err = os.Stat(excludeDir)
+		if err != nil {
+			return fmt.Errorf("cannot stat backup destination for self-exclusion: %w", err)
+		}
+	}
 
 	f, err := os.Create(tarFile)
 	if err != nil {
@@ -424,7 +440,7 @@ func (d *DeployOps) writeBackupArchive(ctx context.Context, tarFile string, path
 				if aerr != nil {
 					return fmt.Errorf("cannot resolve walked directory %s: %w", path, aerr)
 				}
-				if absPath == excludeDir {
+				if absPath == excludeDir || (excludeInfo != nil && os.SameFile(info, excludeInfo)) {
 					return filepath.SkipDir
 				}
 			}
