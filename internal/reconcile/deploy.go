@@ -401,7 +401,7 @@ func (d *DeployOps) deployLocalManaged(ctx context.Context, sourceDir, targetDir
 	sourceInTarget, err := swapDeletesSource(targetDir, sourceDir)
 	if err != nil {
 		logger.Error().Err(err).Str("target", targetDir).Msg("Failed to deploy locally. Reason: cannot compare source and target paths")
-		// Deliberately not returned, to see the new test fail.
+		return fmt.Errorf("compare deploy source and target: %w", err)
 	}
 	if sourceInTarget {
 		logger.Error().Str(log.FieldPath, sourceDir).Str("target", targetDir).Msg("Failed to deploy locally. Reason: source is inside the target")
