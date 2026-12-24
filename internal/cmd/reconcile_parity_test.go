@@ -255,6 +255,35 @@ func TestReconcileConfigParityWithDaemon(t *testing.T) {
 	}
 }
 
+// BOSUN_BACKUP_DIR and BOSUN_LOCAL_APPDATA win over their unprefixed legacy
+// names. The daemon reads the backup directory only: its appdata paths are
+// fixed by the image.
+func TestReconcileConfigPrefixedPathsWinOverLegacy(t *testing.T) {
+	resetReconcileFlags(t)
+	t.Chdir(t.TempDir())
+	t.Setenv("BOSUN_REPO_URL", "https://example.invalid/infra.git")
+	t.Setenv("BACKUP_DIR", "/legacy/backups")
+	t.Setenv("LOCAL_APPDATA", "/legacy/appdata")
+
+	cli, err := buildReconcileConfigFromEnv()
+	require.NoError(t, err)
+	require.Equal(t, "/legacy/backups", cli.BackupDir)
+	require.Equal(t, "/legacy/appdata", cli.LocalAppdataPath)
+
+	t.Setenv("BOSUN_BACKUP_DIR", "/prefixed/backups")
+	t.Setenv("BOSUN_LOCAL_APPDATA", "/prefixed/appdata")
+
+	cli, err = buildReconcileConfigFromEnv()
+	require.NoError(t, err)
+	require.Equal(t, "/prefixed/backups", cli.BackupDir)
+	require.Equal(t, "/prefixed/appdata", cli.LocalAppdataPath)
+
+	daemonCfg := daemon.ConfigFromEnv().ReconcileConfig
+	require.NotNil(t, daemonCfg)
+	require.Equal(t, "/prefixed/backups", daemonCfg.BackupDir)
+	require.Equal(t, reconcile.DefaultConfig().LocalAppdataPath, daemonCfg.LocalAppdataPath)
+}
+
 // The precedence assertions are separate from the walk above: two paths that
 // both pick the wrong source are equal to each other and would pass it.
 func TestReconcileConfigParityPrecedence(t *testing.T) {

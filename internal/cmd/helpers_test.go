@@ -148,6 +148,12 @@ func TestGetBackupDir(t *testing.T) {
 		result := getBackupDir()
 		assert.Equal(t, "/custom/backups", result)
 	})
+
+	t.Run("BOSUN_BACKUP_DIR wins over BACKUP_DIR", func(t *testing.T) {
+		t.Setenv("BOSUN_BACKUP_DIR", "/prefixed/backups")
+		t.Setenv("BACKUP_DIR", "/custom/backups")
+		assert.Equal(t, "/prefixed/backups", getBackupDir())
+	})
 }
 
 func TestGetAppdataDir(t *testing.T) {
@@ -155,5 +161,11 @@ func TestGetAppdataDir(t *testing.T) {
 		t.Setenv("LOCAL_APPDATA", "/custom/appdata")
 		result := getAppdataDir()
 		assert.Equal(t, "/custom/appdata", result)
+	})
+
+	t.Run("BOSUN_LOCAL_APPDATA wins over LOCAL_APPDATA", func(t *testing.T) {
+		t.Setenv("BOSUN_LOCAL_APPDATA", "/prefixed/appdata")
+		t.Setenv("LOCAL_APPDATA", "/custom/appdata")
+		assert.Equal(t, "/prefixed/appdata", getAppdataDir())
 	})
 }

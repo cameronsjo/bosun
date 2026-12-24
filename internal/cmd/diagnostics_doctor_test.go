@@ -496,12 +496,23 @@ targets:
 		t.Run(tt.name, func(t *testing.T) {
 			t.Setenv("BOSUN_HOOK_SETTLE_DELAY", tt.envDelay)
 			t.Setenv("REMOTE_APPDATA", tt.remotePath)
+			t.Setenv("BOSUN_LOCAL_APPDATA", "")
 			t.Setenv("LOCAL_APPDATA", "")
 
 			cfg := loadBosunYAML(t, tt.bosunYAML)
 			assert.Equal(t, tt.want, checkHookSettleDelayFUSE(cfg))
 		})
 	}
+}
+
+func TestDeployTargetsUnderFUSE_LocalAppdataEnv(t *testing.T) {
+	cfg := loadBosunYAML(t, "")
+	t.Setenv("REMOTE_APPDATA", "")
+	t.Setenv("LOCAL_APPDATA", "/mnt/user/appdata")
+	assert.True(t, deployTargetsUnderFUSE(cfg), "legacy name still read")
+
+	t.Setenv("BOSUN_LOCAL_APPDATA", "/srv/appdata")
+	assert.False(t, deployTargetsUnderFUSE(cfg), "BOSUN_LOCAL_APPDATA wins over LOCAL_APPDATA")
 }
 
 func TestCheckRestartBreakerSampling(t *testing.T) {
