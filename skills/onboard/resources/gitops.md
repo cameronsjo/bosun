@@ -315,7 +315,7 @@ Both flags are re-read from `bosun.yaml` after each git pull, so changes take ef
 
 ### Orphan Container Cleanup
 
-During `docker compose up`, bosun passes `--remove-orphans` by default. This removes containers belonging to services that have been deleted from the compose file. In shared environments where Bosun does not own all containers on the Docker host, set `remove_orphans: false` in `bosun.yaml` or `BOSUN_REMOVE_ORPHANS=false` to disable this behavior. The environment variable takes precedence over the config file. Emergency restore (`bosun mayday`) always uses `--remove-orphans` regardless of this setting.
+During `docker compose up`, bosun passes `--remove-orphans` by default. This removes containers belonging to services that have been deleted from the compose file. In shared environments where Bosun does not own all containers on the Docker host, set `remove_orphans: false` in `bosun.yaml` or `BOSUN_REMOVE_ORPHANS=false` to disable this behavior. The environment variable takes precedence over the config file. `bosun restore` starts only `core.yml` and never passes `--remove-orphans`, whatever this setting says.
 
 ### Health Gate
 
@@ -378,6 +378,18 @@ staging-relative path samples. Absolute or traversal paths are redacted. A
 deploy with no changed paths is logged separately at info level and is not
 treated as a likely pattern mistake. Hook diagnostics never include file
 contents or hook command arguments.
+
+A deploy whose compose up fails runs no hooks in that cycle, but does not lose them. Bosun records
+the changed paths in the deploy state file (`owed_hook_paths`) and evaluates them
+with the next deploy's changes, even when that deploy finds the files unchanged.
+They stay owed until a hook pass runs to its end: a pass cut off by its deadline,
+a health-gate rollback, or a run without a Docker client (one-shot
+`bosun reconcile` has none) leaves them owed. A hook that ran and failed is not
+retried. A clean first deploy runs no hooks; a first deploy that failed owes its
+hooks to the retry. Owed hooks do not start a deploy; they wait for the next one.
+With `BOSUN_CONTENT_HASH_SYNC=false` bosun does not track the files it copies, and
+a retry uses the git diff from the last successful deploy instead; after a failed
+first deploy there is no such commit, so that retry runs no hooks.
 
 Two timing controls are available:
 - **`hook_settle_delay`** — global pause after deploy, before any hooks run (filesystem propagation)

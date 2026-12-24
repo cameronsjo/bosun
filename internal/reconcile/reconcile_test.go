@@ -2026,7 +2026,7 @@ func TestRunPostSyncHooksWithSpan(t *testing.T) {
 		r.dockerClientFn = func() *docker.Client { return client }
 
 		// Should not panic and should exercise the span wrapping.
-		require.NoError(t, r.runPostSyncHooksWithSpan(context.Background(), "aaa", "bbb", nil, true))
+		require.NoError(t, r.runPostSyncHooksWithSpan(context.Background(), &DeployState{LastDeployedCommit: "aaa"}, "bbb", nil, true))
 	})
 
 	t.Run("error path sets span error", func(t *testing.T) {
@@ -2046,7 +2046,7 @@ func TestRunPostSyncHooksWithSpan(t *testing.T) {
 
 		// Should not panic; exercises the SpanError branch. A hook error within
 		// the deadline stays non-fatal (CAM-2283).
-		require.NoError(t, r.runPostSyncHooksWithSpan(context.Background(), "aaa", "bbb", nil, true))
+		require.NoError(t, r.runPostSyncHooksWithSpan(context.Background(), &DeployState{LastDeployedCommit: "aaa"}, "bbb", nil, true))
 	})
 }
 

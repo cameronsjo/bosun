@@ -265,10 +265,15 @@ func (r *Reconciler) reloadProjectConfigChanged() (bool, error) {
 	isDefaultTarget := r.config.TargetName == "" || strings.EqualFold(r.config.TargetName, DefaultTargetName)
 	override, _ := matchingReloadTarget(r.config.TargetName, reloaded.Targets)
 	if isDefaultTarget && override.ProjectName == "" && !r.config.TargetsFromEnv && reloaded.ProjectName != nil && *reloaded.ProjectName != "" {
+		previous := r.config.ProjectName
 		if r.setProjectName(*reloaded.ProjectName) {
-			logger.Debug().
+			// Info, not Debug: this can move the whole stack to another project.
+			// An empty previous name proves no move, because startup never sets
+			// the root-level name: the first reload after a restart logs one too.
+			logger.Info().
+				Str("previous_project_name", previous).
 				Str("project_name", *reloaded.ProjectName).
-				Msg("Reloaded root-level project_name from bosun.yaml for default target deployment")
+				Msg("Default target now deploys under the root-level project_name from bosun.yaml")
 			changed = true
 		}
 	}
