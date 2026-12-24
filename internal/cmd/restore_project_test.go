@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"cmp"
 	"context"
 	"os"
 	"path/filepath"
@@ -10,6 +11,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/cameronsjo/bosun/internal/reconcile"
 )
 
 // TestDoRestore_ComposeProject pins that restore starts the stack under the
@@ -28,6 +31,8 @@ func TestDoRestore_ComposeProject(t *testing.T) {
 		noClone    bool   // the reconciler's clone does not exist
 		local      string // bosun.yaml in the working directory; "" = no file
 		envTargets string
+		state      string // project name in the deploy state; "" = no state file
+		stateFile  string // state file name; "" = the default one
 		want       string // "" = no -p
 	}{
 		{
@@ -100,6 +105,58 @@ func TestDoRestore_ComposeProject(t *testing.T) {
 		{
 			name: "no name configured",
 		},
+		{
+			name:  "daemon's name stands when the repo clone dropped the key",
+			repo:  "domain: example.com\n",
+			state: "homelab",
+			want:  "homelab",
+		},
+		{
+			name:  "daemon's name wins over the startup target name",
+			repo:  "domain: example.com\n",
+			local: "targets:\n  - name: default\n    project_name: startup\n",
+			state: "homelab",
+			want:  "homelab",
+		},
+		{
+			name:      "daemon's name comes from the default target's own state_file",
+			repo:      "domain: example.com\n",
+			local:     "targets:\n  - name: default\n    state_file: STATE_DIR/own.json\n",
+			state:     "homelab",
+			stateFile: "own.json",
+			want:      "homelab",
+		},
+		{
+			name:  "daemon's name stands when the clone config is malformed",
+			repo:  "project_name: [\n",
+			state: "homelab",
+			want:  "homelab",
+		},
+		{
+			name:  "daemon's name stands when a reload rejects the clone targets",
+			repo:  "targets:\n  - name: default\n  - name: unraid\n",
+			state: "homelab",
+			want:  "homelab",
+		},
+		{
+			name:    "daemon's name wins over the local root-level name without a repo clone",
+			noClone: true,
+			local:   "project_name: local\n",
+			state:   "homelab",
+			want:    "homelab",
+		},
+		{
+			name:  "repo clone wins over the daemon's name",
+			repo:  "project_name: renamed\n",
+			state: "homelab",
+			want:  "renamed",
+		},
+		{
+			name:       "BOSUN_TARGETS wins over the daemon's name",
+			envTargets: `[{"name":"default","project_name":"env"}]`,
+			state:      "homelab",
+			want:       "env",
+		},
 	}
 
 	for _, tt := range tests {
@@ -115,8 +172,10 @@ func TestDoRestore_ComposeProject(t *testing.T) {
 			if tt.repo != "" {
 				require.NoError(t, os.WriteFile(filepath.Join(repoDir, "bosun.yaml"), []byte(tt.repo), 0o644))
 			}
+			stateDir := t.TempDir()
 			if tt.local != "" {
-				require.NoError(t, os.WriteFile(filepath.Join(workDir, "bosun.yaml"), []byte(tt.local), 0o644))
+				local := strings.ReplaceAll(tt.local, "STATE_DIR", stateDir)
+				require.NoError(t, os.WriteFile(filepath.Join(workDir, "bosun.yaml"), []byte(local), 0o644))
 			}
 			argsFile := filepath.Join(binDir, "args")
 			require.NoError(t, os.WriteFile(filepath.Join(binDir, "docker"),
@@ -125,6 +184,11 @@ func TestDoRestore_ComposeProject(t *testing.T) {
 			t.Setenv("DOCKER_ARGS_FILE", argsFile)
 			t.Setenv("REPO_DIR", repoDir)
 			t.Setenv("BOSUN_TARGETS", tt.envTargets)
+			t.Setenv("BOSUN_STATE_DIR", stateDir)
+			if tt.state != "" {
+				require.NoError(t, reconcile.SaveState(filepath.Join(stateDir, cmp.Or(tt.stateFile, reconcile.DefaultStateFile)),
+					&reconcile.DeployState{ProjectName: tt.state}))
+			}
 			t.Chdir(workDir)
 
 			require.NoError(t, doRestore(context.Background(), f.location(), "backup-20240101-000000"))

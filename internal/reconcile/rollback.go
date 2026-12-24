@@ -48,6 +48,10 @@ type RollbackSet struct {
 	// a later legitimate deploy added, so deleting "missing" files against it
 	// would destroy real data (the #331 incident class).
 	DeleteMissing bool
+
+	// BeforeComposeUp, when set, is called just before ComposeFiles are
+	// re-applied, and not when the rollback cannot start.
+	BeforeComposeUp func()
 }
 
 // RollbackFromBackupSet restores a full managed tree from the backup archive at
@@ -134,6 +138,9 @@ func (d *DeployOps) RollbackFromBackupSet(ctx context.Context, set RollbackSet, 
 	// Step 3: re-apply the restored compose files LAST — they now hold the
 	// backed-up config, so compose up brings services back to the prior state.
 	if len(set.ComposeFiles) > 0 {
+		if set.BeforeComposeUp != nil {
+			set.BeforeComposeUp()
+		}
 		args := d.composeUpArgs(set.ComposeFiles)
 		cmd := dockerComposeCommandContext(rollbackCtx, args...)
 		stderr := newStderrTail()
