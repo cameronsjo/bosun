@@ -505,15 +505,28 @@ targets:
 	}
 }
 
+// TestDeployTargetsUnderFUSE_LocalAppdataEnv pins that LOCAL_APPDATA is still
+// read as a legacy fallback and that BOSUN_LOCAL_APPDATA wins over it.
 func TestDeployTargetsUnderFUSE_LocalAppdataEnv(t *testing.T) {
-	cfg := loadBosunYAML(t, "")
-	t.Setenv("REMOTE_APPDATA", "")
-	t.Setenv("BOSUN_LOCAL_APPDATA", "")
-	t.Setenv("LOCAL_APPDATA", "/mnt/user/appdata")
-	assert.True(t, deployTargetsUnderFUSE(cfg), "legacy name still read")
-
-	t.Setenv("BOSUN_LOCAL_APPDATA", "/srv/appdata")
-	assert.False(t, deployTargetsUnderFUSE(cfg), "BOSUN_LOCAL_APPDATA wins over LOCAL_APPDATA")
+	tests := []struct {
+		name     string
+		prefixed string
+		legacy   string
+		want     bool
+	}{
+		{name: "legacy FUSE path", legacy: "/mnt/user/appdata", want: true},
+		{name: "legacy non-FUSE path", legacy: "/srv/appdata", want: false},
+		{name: "prefixed non-FUSE path wins", prefixed: "/srv/appdata", legacy: "/mnt/user/appdata", want: false},
+		{name: "prefixed FUSE path wins", prefixed: "/mnt/user/appdata", legacy: "/srv/appdata", want: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Setenv("REMOTE_APPDATA", "")
+			t.Setenv("BOSUN_LOCAL_APPDATA", tt.prefixed)
+			t.Setenv("LOCAL_APPDATA", tt.legacy)
+			assert.Equal(t, tt.want, deployTargetsUnderFUSE(loadBosunYAML(t, "")))
+		})
+	}
 }
 
 func TestCheckRestartBreakerSampling(t *testing.T) {

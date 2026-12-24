@@ -362,7 +362,7 @@ Used by `bosun daemon` and `bosun reconcile`:
 | `STAGING_DIR` | `/app/staging` | Secret-bearing rendered staging and single-slot failure evidence directory; target-effective paths must be disjoint |
 | `BOSUN_BACKUP_DIR` | `/app/backups` | Backup directory; named targets back up under `<dir>/<target>` (legacy: `BACKUP_DIR`) |
 | `LOG_DIR` | `/app/logs` | Log directory |
-| `BOSUN_LOCAL_APPDATA` | `/mnt/appdata` | Local appdata path (legacy: `LOCAL_APPDATA`) |
+| `BOSUN_LOCAL_APPDATA` | `/mnt/appdata` | Local appdata path for `bosun reconcile`; the daemon does not read it (legacy: `LOCAL_APPDATA`) |
 | `REMOTE_APPDATA` | `/mnt/user/appdata` | Remote appdata path |
 | `DEPLOY_TARGET` | *(local)* | Target host (user@host for SSH) |
 | `SECRETS_FILES` | | Comma-separated SOPS files to decrypt |

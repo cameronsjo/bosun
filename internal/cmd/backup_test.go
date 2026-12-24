@@ -281,18 +281,30 @@ func TestBackupPrune_RemovalFailure(t *testing.T) {
 	assert.NoDirExists(t, filepath.Join(root, legacyBackupNew))
 }
 
-// The prefixed names win over the legacy ones here as they do in reconcile.
-func TestBackupPrune_PrefixedEnvWinsOverLegacy(t *testing.T) {
-	appdata := filepath.Join(evalSymlinks(t, t.TempDir()), "appdata")
-	root := newPruneRoot(t, `[{"name":"unraid","local_appdata_path":"`+filepath.ToSlash(filepath.Join(appdata, "unraid"))+`"}]`)
-	writePruneBackup(t, root, "unraid", freshBackup)
-	t.Setenv("BOSUN_BACKUP_DIR", root)
-	t.Setenv("BACKUP_DIR", t.TempDir())
-	t.Setenv("BOSUN_LOCAL_APPDATA", appdata)
-	t.Setenv("LOCAL_APPDATA", t.TempDir())
+// TestBackupPrune_PrefixedEnv pins that BOSUN_BACKUP_DIR and BOSUN_LOCAL_APPDATA
+// are read here, and win over the legacy names, as they do in reconcile.
+func TestBackupPrune_PrefixedEnv(t *testing.T) {
+	tests := []struct {
+		name   string
+		legacy string
+	}{
+		{name: "legacy names unset", legacy: ""},
+		{name: "legacy names set elsewhere", legacy: "/nonexistent/legacy"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			appdata := filepath.Join(evalSymlinks(t, t.TempDir()), "appdata")
+			root := newPruneRoot(t, `[{"name":"unraid","local_appdata_path":"`+filepath.ToSlash(filepath.Join(appdata, "unraid"))+`"}]`)
+			writePruneBackup(t, root, "unraid", freshBackup)
+			t.Setenv("BOSUN_BACKUP_DIR", root)
+			t.Setenv("BACKUP_DIR", tt.legacy)
+			t.Setenv("BOSUN_LOCAL_APPDATA", appdata)
+			t.Setenv("LOCAL_APPDATA", tt.legacy)
 
-	out, err := runPrune(t, "--legacy")
-	require.NoError(t, err)
-	assert.Contains(t, out, legacyBackupNew)
-	assert.Contains(t, out, "unraid: verified "+freshBackup)
+			out, err := runPrune(t, "--legacy")
+			require.NoError(t, err)
+			assert.Contains(t, out, legacyBackupNew)
+			assert.Contains(t, out, "unraid: verified "+freshBackup)
+		})
+	}
 }
