@@ -103,7 +103,7 @@ are replaced.
 | **Radio** | `radio test/status` | Webhook and tunnel connectivity |
 | **Alerts** | `alert status/test` | Deploy notification testing and status |
 | **Diagnostics** | `status`, `log`, `doctor`, `validate` | Health monitoring and debugging |
-| **Emergency** | `mayday`, `overboard`, `restore` | Error triage, rollback, force-remove, backup restore |
+| **Emergency** | `mayday`, `overboard`, `restore`, `backup prune` | Error triage, rollback, force-remove, backup restore and cleanup |
 | **Utilities** | `update`, `completion` | Self-update, shell completions |
 
 For complete command details with all flags and examples, see `@resources/commands.md`.

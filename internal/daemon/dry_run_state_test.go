@@ -12,9 +12,8 @@ import (
 )
 
 // TestExecuteReconcile_DryRunLeavesDeployStateUntouched pins that a daemon
-// started with --dry-run does not rewrite the production deploy state file. The
-// one-shot CLI hides this behind a temporary copy of the state; the daemon has
-// no such copy, so Reconciler.Run itself must not persist on a dry run.
+// started with --dry-run does not rewrite the production deploy state file:
+// Reconciler.Run itself must not persist on a dry run.
 //
 // It fails on the original code: the sync failure made recordSyncFailureAttempt
 // save AttemptCount 2 into the seeded state file.

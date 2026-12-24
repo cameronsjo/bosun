@@ -136,10 +136,10 @@ func TestRunFullDryRunWith_RunsEachTargetWithTheReconcileConfig(t *testing.T) {
 		assert.Equal(t, repo, run.cfg.RepoDir, "target %s", name)
 		assert.Equal(t, "infra", run.cfg.InfraSubDir, "target %s", name)
 		assert.True(t, strings.HasPrefix(run.cfg.StagingDir, staging), "target %s: staging %q is not under STAGING_DIR %q", name, run.cfg.StagingDir, staging)
-		assert.False(t, strings.HasPrefix(run.cfg.StateFile, state), "target %s: state file %q must be a scratch copy, not under BOSUN_STATE_DIR", name, run.cfg.StateFile)
+		assert.True(t, strings.HasPrefix(run.cfg.StateFile, state), "target %s: state file %q must be the configured one, under BOSUN_STATE_DIR %q", name, run.cfg.StateFile, state)
 		stateFiles[run.cfg.StateFile] = true
 	}
-	assert.Len(t, stateFiles, 2, "each target gets its own scratch state file")
+	assert.Len(t, stateFiles, 2, "each target reads its own state file")
 }
 
 // TestRunFullDryRunWith_TargetFailures covers the error returns: one failing

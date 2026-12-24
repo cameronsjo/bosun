@@ -251,7 +251,7 @@ regular template files. Directory rendering now refuses a symlinked template
 with its path and that remedy, preventing deployment or stale-file pruning from
 a partial render. Windows lock behavior is unchanged.
 
-The reconciler maintains persistent state in a JSON file at `/var/lib/bosun/deploy-state.json` (configurable via `BOSUN_STATE_DIR`). This state drives skip logic, circuit breaking, and drift detection. Both daemon and one-shot modes create the state file's parent directory before a real reconciliation; one-shot multi-target runs prepare and verify each target's state directory independently and fail that target before deployment if the directory cannot be written. Multi-target configuration is rejected when two effective state-file paths collide after path cleaning; case-only variants also collide on Windows and macOS. Daemon startup performs this validation before binding API listeners or announcing readiness. A dry run, in the daemon or the one-shot command, never writes this file: `Reconciler.Run` reads the state to make its skip and circuit-breaker decisions and drops every write, so the file is byte-identical afterwards (or still absent). The one-shot command also works against a temporary copy of existing state, as a second barrier. Because no dry run advances the state, a dry-run daemon re-runs the whole pipeline, including pre-deploy hooks, on every poll instead of skipping a commit it already rendered. The daemon's periodic drift check is observe-only under dry run too (see Drift Detection).
+The reconciler maintains persistent state in a JSON file at `/var/lib/bosun/deploy-state.json` (configurable via `BOSUN_STATE_DIR`). This state drives skip logic, circuit breaking, and drift detection. Both daemon and one-shot modes create the state file's parent directory before a real reconciliation; one-shot multi-target runs prepare and verify each target's state directory independently and fail that target before deployment if the directory cannot be written. Multi-target configuration is rejected when two effective state-file paths collide after path cleaning; case-only variants also collide on Windows and macOS. Daemon startup performs this validation before binding API listeners or announcing readiness. A dry run, in the daemon or the one-shot command, never writes this file: `Reconciler.Run` reads the state to make its skip and circuit-breaker decisions and drops every write, so the file is byte-identical afterwards (or still absent). Because no dry run advances the state, a dry-run daemon re-runs the whole pipeline, including pre-deploy hooks, on every poll instead of skipping a commit it already rendered. The daemon's periodic drift check is observe-only under dry run too (see Drift Detection).
 
 Container deployments must persist `/var/lib/bosun`. The shipped Compose and
 Unraid definitions bind that directory to `/mnt/user/appdata/bosun/state`; keep
@@ -376,7 +376,7 @@ In detailed status, the per-target `drift` record is `unknown` for a first deplo
 
 #### Restart Circuit Breaker
 
-The restart circuit breaker samples container identity and restart counts during each local target's drift check, reusing that check's container listing; every candidate is re-inspected before it is evaluated, and a container created after the listing is evaluated on the next drift check. A service with several replicas has every running or restarting container evaluated, each with its own baseline keyed by container ID, and each one that reaches the threshold is stopped; a container the breaker stopped stays tripped, with no resolved alert, while a sibling runs, and resolves only after that container, or the container that replaces it, runs stably. Once restart counts begin increasing, Bosun preserves the earliest unresolved baseline until a clean sample observes no new restarts, so sustained slow loops still accumulate toward `BOSUN_RESTART_THRESHOLD` even when checks are farther apart than `BOSUN_RESTART_WINDOW`. A deploy can recreate a container and reset Docker's restart count; Bosun treats the changed identity as recreation, keeps an existing trip active, and resolves it only after the same container identity has no additional restarts across the next drift-check interval. A tripped container that is stopped (including one the breaker stopped) or that was not observed in a sample retains the trip and restarts the stability grace when it runs again; a tripped container that no longer exists, and that no container with the same Compose container number replaced, clears its entry without a resolved alert and is logged at info level, so the next deploy starts from a fresh baseline; a service is reported resolved only when none of its containers is still tripped, and it is reported once: when the last tripped container recovers, or, when the last one instead goes away and clears quietly, if another container of the service recovered after the trip alert (remembered across drift checks as `recovered_since_alert` in the state file, and reset when the service trips again), while clearing every tripped container with no recovery reports nothing; transient inspect failures preserve the last persisted observation and cannot count as recovery. The breaker stops containers only within the effective Compose project for the target being checked. Each candidate must carry Compose labels naming that project and its service; a container matched only by a `<project>-` name prefix is never stopped. A named local target without `project_name` uses the existing `compose` fallback, and because any stack started from a directory named `compose` gets that name, the breaker then also requires the container's `com.docker.compose.project.working_dir` label to be the target's `<local appdata>/compose` directory (symlinks on either path are resolved before comparing); a trip stops the container by the ID that was inspected, not by name; an implicit default target with no project name fails closed before inspection or stopping and preserves its restart tracking. When the breaker is enabled in that unresolved implicit-default condition, daemon startup emits one warning and `bosun doctor` reports the same condition; set `project_name` on the implicit default target (a target named `default` in `bosun.yaml`) or in `BOSUN_TARGETS` to restore protection from startup. A root-level `project_name` in `bosun.yaml` scopes the breaker only after a reconcile loads it from the repository; until then the breaker stops nothing, and startup and `bosun doctor` still warn and say why. Multiple targets keep independent project scopes and state files. Keep `BOSUN_DRIFT_INTERVAL` at or below `BOSUN_RESTART_WINDOW` for timely detection; daemon configuration and `bosun doctor` warn when the sampling interval is longer.
+The restart circuit breaker samples container identity and restart counts during each local target's drift check, reusing that check's container listing; every candidate is re-inspected before it is evaluated, and a container created after the listing is evaluated on the next drift check. A service with several replicas has every running or restarting container evaluated, each with its own baseline keyed by container ID, and each one that reaches the threshold is stopped; a container the breaker stopped stays tripped, with no resolved alert, while a sibling runs, and resolves only after that container, or the container that replaces it, runs stably. Once restart counts begin increasing, Bosun preserves the earliest unresolved baseline until a clean sample observes no new restarts, so sustained slow loops still accumulate toward `BOSUN_RESTART_THRESHOLD` even when checks are farther apart than `BOSUN_RESTART_WINDOW`. A deploy can recreate a container and reset Docker's restart count; Bosun treats the changed identity as recreation, keeps an existing trip active, and resolves it only after the same container identity has no additional restarts across the next drift-check interval. A tripped container that is stopped (including one the breaker stopped) or that was not observed in a sample retains the trip and restarts the stability grace when it runs again; a tripped container that no longer exists, and that no container with the same Compose container number replaced, clears its entry without a resolved alert and is logged at info level, so the next deploy starts from a fresh baseline; a service is reported resolved only when none of its containers is still tripped, and it is reported once: when the last tripped container recovers, or, when the last one instead goes away and clears quietly, if another container of the service recovered after the trip alert (remembered across drift checks as `recovered_since_alert` in the state file, and reset when the service trips again, including by a trip in the same check as the recovery), while clearing every tripped container with no recovery reports nothing; transient inspect failures preserve the last persisted observation and cannot count as recovery. The breaker stops containers only within the effective Compose project for the target being checked. Each candidate must carry Compose labels naming that project and its service; a container matched only by a `<project>-` name prefix is never stopped. A named local target without `project_name` uses the existing `compose` fallback, and because any stack started from a directory named `compose` gets that name, the breaker then also requires the container's `com.docker.compose.project.working_dir` label to be the target's `<local appdata>/compose` directory (symlinks on either path are resolved before comparing); a trip stops the container by the ID that was inspected, not by name; an implicit default target with no project name fails closed before inspection or stopping and preserves its restart tracking. When the breaker is enabled in that unresolved implicit-default condition, daemon startup emits one warning and `bosun doctor` reports the same condition; set `project_name` on the implicit default target (a target named `default` in `bosun.yaml`) or in `BOSUN_TARGETS` to restore protection from startup. A root-level `project_name` in `bosun.yaml` scopes the breaker only after a reconcile loads it from the repository; until then the breaker stops nothing, and startup and `bosun doctor` still warn and say why. Multiple targets keep independent project scopes and state files. Keep `BOSUN_DRIFT_INTERVAL` at or below `BOSUN_RESTART_WINDOW` for timely detection; daemon configuration and `bosun doctor` warn when the sampling interval is longer.
 
 #### Drift Self-Heal Breaker
 
@@ -577,7 +577,7 @@ After each pull, bosun treats a successfully decoded project config as an author
 
 Root and per-target hooks validate before either hooks or delay change. An omitted target hook key inherits root, explicit `[]` clears inheritance, and removing a target descriptor drops its stale operational hook override while structural removal waits for daemon restart. Logs expose source, target, outcome, and counts, never hook command arguments.
 
-Hook globs use staging-relative paths such as `appdata/traefik/**`. An empty content-hash deploy result is authoritative no-change; standard-copy mode uses non-empty written or deleted path evidence directly and falls back to a diff from `DeployState.LastDeployedCommit` only when both lists are empty. Fallback paths have the infra-directory prefix stripped before matching. Remote deploys ignore both path lists and fire every configured hook. A failed pipeline cannot advance the hook diff base or silently lose its changes on retry.
+Hook globs use staging-relative paths such as `appdata/traefik/**`. An empty content-hash deploy result is authoritative no-change; standard-copy mode uses non-empty written or deleted path evidence directly and falls back to a diff from `DeployState.LastDeployedCommit` only when both lists are empty. Fallback paths have the infra-directory prefix stripped before matching. Remote deploys ignore both path lists and fire every configured hook. A failed pipeline cannot advance the hook diff base or silently lose its changes on retry. Paths still owed from an earlier deploy (see [Partial Failures](#partial-failures)) are evaluated as well, whichever source applies.
 
 `DeployState.DeployedFiles` remains a regular-file-only ownership manifest. Empty-directory ownership is not persisted, so the inverse transition from a previously managed empty directory to a file requires a separate ownership and rollback contract.
 
@@ -834,6 +834,12 @@ stale deletions are left untouched.
 In standard atomic-swap mode, cancellation after the existing target is moved
 aside restores that original target and removes the unpublished temp tree.
 
+Atomic-swap mode (`BOSUN_CONTENT_HASH_SYNC=false`) deletes the old target after
+the new one is in place, so a staging source that is the target or lies inside it
+fails the deploy before that target changes. Keep `STAGING_DIR`, and the host
+path mounted there, outside the directories bosun deploys to: bosun cannot detect
+an overlap that exists only through a bind mount.
+
 ### Remote Deployment
 
 Uses tar-over-SSH for directories and an SSH stream for individual files:
@@ -911,7 +917,7 @@ SSH and file sync operations retry on transient errors with exponential backoff:
 - Temporary failure
 - Broken pipe, connection closed, closed by remote host, server not responding
 
-**Not retried**: a failure reported by the remote command itself (any exit status other than SSH's own 255, for example a full disk or a permission error) fails on the first attempt, because re-sending the payload cannot fix it. A refused host key or a failed login also fails on the first attempt, even when ssh follows it with a transport message such as `Connection closed`; a refused host key comes back with guidance on pinning the key. A connection that the server closes before authentication (for example a TCP-wrapper or `MaxStartups` refusal) is treated as transient and retried, so such a permanent server-side refusal costs the full retry budget before it fails. Two transfer failures are the exception and are retried with a fresh staging directory: a checksum mismatch on the received payload, and a transfer whose ssh client ended without an exit status. A deploy target with no parent directory (`/`, `.`, an empty path, or `..`) is rejected before any SSH command runs; a trailing slash on the target is ignored.
+**Not retried**: a failure reported by the remote command itself (any exit status other than SSH's own 255, for example a full disk or a permission error) fails on the first attempt, because re-sending the payload cannot fix it. A refused host key or a failed login also fails on the first attempt, even when ssh follows it with a transport message such as `Connection closed`; a refused host key comes back with guidance on pinning the key, or, when the host's key changed, on investigating and replacing the old entry. This also holds when ssh refuses the key while verifying a finished transfer. The guidance appears only when ssh itself exits 255, not when a remote command prints similar text. A connection that the server closes before authentication (for example a TCP-wrapper or `MaxStartups` refusal) is treated as transient and retried, so such a permanent server-side refusal costs the full retry budget before it fails. Two transfer failures are the exception and are retried with a fresh staging directory: a checksum mismatch on the received payload, and a transfer whose ssh client ended without an exit status. A deploy target with no parent directory (`/`, `.`, an empty path, or `..`) is rejected before any SSH command runs; a trailing slash on the target is ignored.
 
 ## Locking
 
@@ -986,7 +992,8 @@ backups/
 ```
 
 The archive of a named target excludes the shared `backups/` root, so a
-full-appdata fallback never contains a sibling's backups.
+full-appdata fallback never contains a sibling's backups. For local backups the
+exclusion also matches when `BACKUP_DIR` reaches that directory through a symlink.
 
 **Upgrading a multi-target deployment.** Backups an earlier release wrote
 directly under `backups/` (`backups/backup-YYYYMMDD-HHMMSS/`) are not used,
@@ -996,19 +1003,24 @@ them. A named target's first failed backup after the upgrade aborts its deploy,
 because its new directory holds no verified anchor.
 
 Named targets live in subdirectories of `backups/`, and a target may be named
-`backup-pi`, so do not remove `backups/backup-*` with a bare glob. Once every
-target has a fresh verified backup, list only the legacy backups, directories
-that match the timestamp name and hold `configs.tar.gz` directly:
+`backup-pi`, so do not remove `backups/backup-*` with a bare glob. List only
+the legacy backups, directories that match the timestamp name and hold
+`configs.tar.gz` directly:
 
 ```bash
-find /app/backups -mindepth 1 -maxdepth 1 -type d -name 'backup-[0-9]*-[0-9]*' -exec test -f {}/configs.tar.gz \; -print
+bosun backup prune --legacy
 ```
 
 When the list holds only backups you no longer need, delete exactly those:
 
 ```bash
-find /app/backups -mindepth 1 -maxdepth 1 -type d -name 'backup-[0-9]*-[0-9]*' -exec test -f {}/configs.tar.gz \; -exec rm -r {} \;
+bosun backup prune --legacy --yes
 ```
+
+This deletes nothing until every configured target has a verified backup newer
+than the newest legacy one. A target gets one on its next deploy that replaces
+existing files. The command also refuses when no named target is configured,
+because `backups/` then holds the live backups.
 
 A target cannot be named like a backup directory (`backup-YYYYMMDD-HHMMSS`);
 Bosun rejects that name.
@@ -1017,6 +1029,8 @@ To list or restore a named target's backups, pass `--target`, for example
 `bosun restore --target unraid --list`. It reads that target's directory under
 `BACKUP_DIR` and restores into that target's own appdata. A remote target's
 backups can be listed but not restored from this host.
+Files go back under that appdata path (`LOCAL_APPDATA` without `--target`), which
+must be the path the backup was taken from; a backup from another path is refused.
 
 ### Backed Up Paths
 
@@ -1072,10 +1086,10 @@ the file as not rolled back, and excludes it from orphan reconciliation.
 An incomplete managed-footprint enumeration aborts before backup or deploy work,
 even when an older verified backup exists: that older archive may omit a path
 the current deploy would mutate. Other creation, transport, verification, and
-timeout failures may reuse the most recent previously verified backup as a
-rollback anchor; without one, the reconcile aborts before mutation. A
-successfully enumerated empty footprint is not a failure and proceeds without
-an anchor.
+timeout failures, including a file or directory bosun has no permission to read,
+may reuse the most recent previously verified backup as a rollback anchor;
+without one, the reconcile aborts before mutation. A successfully enumerated
+empty footprint is not a failure and proceeds without an anchor.
 
 ### Retention
 
@@ -1131,7 +1145,8 @@ cfg.BackupsToKeep = 5  // Default
 - SSH errors are parsed into actionable messages:
   - Permission denied: Check authorized_keys
   - Connection refused: Check SSH service
-  - Host key verification: Run ssh-keyscan
+  - Host key verification: Verify the fingerprint out of band, then pin the key;
+    a changed key gets its own message (investigate, then replace the old entry)
   - No route to host: Check network/host status
   - Connection timeout: Check firewall rules
   - DNS failure: Check hostname
@@ -1153,6 +1168,13 @@ Some operations log warnings but continue:
 - tailscale-gateway sync failure (warns, continues)
 - agentgateway reload failure (warns, continues)
 - Staging cleanup failure when owner-only retention succeeds (warns)
+
+A deploy whose compose up fails runs no post-sync hooks in that cycle. Bosun records the changed paths in the deploy state file
+(`owed_hook_paths`) and evaluates them in the next hook pass, even when that
+deploy finds the files unchanged. A pass that runs to its end clears them.
+This needs content-hash sync (the default). With `BOSUN_CONTENT_HASH_SYNC=false`
+copied files are not recorded: a retry uses the git diff from the last successful
+deploy, and the retry of a failed first deploy runs no hooks.
 
 ## Security Considerations
 

@@ -229,6 +229,85 @@ func TestBackupExcluding_ExcludesSharedRoot(t *testing.T) {
 	assert.True(t, foundService, "archive should still contain the real service config")
 }
 
+// TestBackupExcluding_ExcludesAliasedRoot covers a backup root and a backed-up
+// path that name the same tree differently, so no walked path equals the
+// exclusion path. A path-only comparison archives the backup root, including
+// the archive being written (#442).
+func TestBackupExcluding_ExcludesAliasedRoot(t *testing.T) {
+	tests := []struct {
+		name string
+		// alias creates a symlink under tmp and returns the backup root and the
+		// path to back up.
+		alias func(t *testing.T, tmp, appdata string) (root, source string)
+	}{
+		{
+			name: "backup root is a symlink",
+			alias: func(t *testing.T, tmp, appdata string) (string, string) {
+				link := filepath.Join(tmp, "backup-link")
+				require.NoError(t, os.Symlink(filepath.Join(appdata, "backups"), link))
+				return link, appdata
+			},
+		},
+		{
+			name: "backup root is under a symlinked parent",
+			alias: func(t *testing.T, tmp, appdata string) (string, string) {
+				link := filepath.Join(tmp, "appdata-link")
+				require.NoError(t, os.Symlink(appdata, link))
+				return filepath.Join(link, "backups"), appdata
+			},
+		},
+		{
+			name: "backed-up path is under a symlinked parent",
+			alias: func(t *testing.T, tmp, appdata string) (string, string) {
+				link := filepath.Join(tmp, "srv-link")
+				require.NoError(t, os.Symlink(filepath.Dir(appdata), link))
+				return filepath.Join(appdata, "backups"), filepath.Join(link, "appdata")
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			tmp := evalSymlinks(t, t.TempDir())
+			appdata := filepath.Join(tmp, "srv", "appdata")
+			service := filepath.Join(appdata, "service")
+			require.NoError(t, os.MkdirAll(service, 0o755))
+			require.NoError(t, os.WriteFile(filepath.Join(service, "conf.yml"), []byte("real config"), 0o644))
+			_ = mkBackupDir(t, filepath.Join(appdata, "backups", "b"), "backup-20240115-143022", true)
+
+			root, source := tt.alias(t, tmp, appdata)
+			backupDir := filepath.Join(root, "a")
+			d := NewDeployOps(false, "")
+			name, err := d.backupExcluding(context.Background(), root, backupDir, []string{source})
+			require.NoError(t, err)
+
+			archived := func(path string) string { return strings.TrimPrefix(filepath.ToSlash(path), "/") }
+			members := listArchiveMembers(t, filepath.Join(backupDir, name, "configs.tar.gz"))
+			for _, m := range members {
+				assert.False(t, strings.HasPrefix(m, archived(filepath.Join(source, "backups"))),
+					"archive must not contain the backup root (member: %s)", m)
+			}
+			assert.Contains(t, members, archived(filepath.Join(source, "service", "conf.yml")),
+				"archive should still contain the real service config")
+		})
+	}
+}
+
+// TestWriteBackupArchive_ExcludeStatFailureIsFatal pins that an exclusion path
+// that cannot be identified stops the backup before an archive is created,
+// instead of silently weakening the exclusion to a path comparison.
+func TestWriteBackupArchive_ExcludeStatFailureIsFatal(t *testing.T) {
+	tmp := evalSymlinks(t, t.TempDir())
+	source := filepath.Join(tmp, "source")
+	require.NoError(t, os.WriteFile(source, []byte("data"), 0o600))
+	archive := filepath.Join(tmp, "archive.tar.gz")
+
+	err := (&DeployOps{}).writeBackupArchive(context.Background(), archive, []string{source}, filepath.Join(tmp, "missing"))
+
+	require.ErrorIs(t, err, os.ErrNotExist)
+	assert.ErrorContains(t, err, "self-exclusion")
+	assert.NoFileExists(t, archive)
+}
+
 // TestBackupRemoteExcluding_ExcludeArgument asserts on the tar command the ssh
 // shim receives. The original BackupRemote emits only --exclude <backupDir>, so
 // a named target's remote archive would not exclude the shared root.
@@ -343,6 +422,26 @@ func TestLegacySharedBackupCount(t *testing.T) {
 	}
 }
 
+func TestLegacySharedBackups(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "backups")
+	names, err := LegacySharedBackups(root)
+	require.NoError(t, err, "a missing root holds no legacy backups")
+	assert.Empty(t, names)
+
+	mkBackupDir(t, root, "backup-20200102-000000", true)
+	mkBackupDir(t, root, "backup-20200101-000000", false)
+	mkBackupDir(t, root, "backup-pi/backup-20200103-000000", true)
+	names, err = LegacySharedBackups(root)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"backup-20200101-000000", "backup-20200102-000000"}, names, "oldest first")
+
+	notADir := filepath.Join(t.TempDir(), "file")
+	require.NoError(t, os.WriteFile(notADir, []byte("x"), 0o644))
+	_, err = LegacySharedBackups(notADir)
+	require.ErrorContains(t, err, "read backup root")
+	assert.Zero(t, legacySharedBackupCount(notADir))
+}
+
 func TestWarnLegacySharedBackups(t *testing.T) {
 	var logs bytes.Buffer
 	logger := zerolog.New(&logs).Level(zerolog.WarnLevel)
@@ -357,4 +456,5 @@ func TestWarnLegacySharedBackups(t *testing.T) {
 	warnLegacySharedBackups(ctx, root)
 	assert.Contains(t, logs.String(), "Legacy shared backups")
 	assert.Contains(t, logs.String(), `"legacy_backups":1`)
+	assert.Contains(t, logs.String(), "bosun backup prune --legacy")
 }

@@ -1,14 +1,13 @@
 package reconcile
 
 import (
-	"errors"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 )
 
 func TestParseSSHError(t *testing.T) {
-	baseErr := errors.New("exit status 255")
+	baseErr := exitError(t, sshTransportExit)
 
 	tests := []struct {
 		name     string

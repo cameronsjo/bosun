@@ -93,7 +93,7 @@ func TestWarnRestartBreakerScopePosture(t *testing.T) {
 			}
 			if tt.wantWarning {
 				assert.Contains(t, output.String(), "implicit default target")
-				assert.Contains(t, output.String(), "no project_name is configured")
+				assert.Contains(t, output.String(), "no usable project_name is configured")
 				if tt.wantProjectNameFix {
 					assert.Contains(t, output.String(), "Set project_name")
 				}

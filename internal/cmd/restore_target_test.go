@@ -36,16 +36,24 @@ func newTargetRestoreFixture(t *testing.T) targetRestoreFixture {
 		composeArgsFile: filepath.Join(dir, "compose-args"),
 	}
 	require.NoError(t, os.MkdirAll(f.unraidAppdata, 0755))
-	for owner, sub := range map[string]string{"shared": "", "unraid": "unraid", "pi": "pi", "nas": "nas"} {
-		writeTestTarGz(t, filepath.Join(f.backupRoot, sub, targetTestBackup, "configs.tar.gz"), map[string]string{
-			"compose/core.yml": "services: {}",
-			"configs/owner":    owner,
+	for _, b := range []struct{ owner, sub, appdata string }{
+		{"shared", "", f.baseAppdata},
+		{"unraid", "unraid", f.unraidAppdata},
+		{"pi", "pi", f.baseAppdata},
+		{"nas", "nas", f.baseAppdata},
+	} {
+		// Reconcile archives full paths without the leading '/'.
+		prefix := strings.TrimPrefix(b.appdata, "/")
+		writeTestTarGz(t, filepath.Join(f.backupRoot, b.sub, targetTestBackup, "configs.tar.gz"), map[string]string{
+			prefix + "/compose/core.yml": "services: {}",
+			prefix + "/configs/owner":    b.owner,
 		})
 	}
 
 	t.Chdir(dir) // no project config above the temp dir
 	t.Setenv("BACKUP_DIR", f.backupRoot)
 	t.Setenv("LOCAL_APPDATA", f.baseAppdata)
+	t.Setenv("REPO_DIR", filepath.Join(dir, "repo")) // no clone unless a test creates it
 	t.Setenv("BOSUN_DEPLOY_MODE", "")
 	t.Setenv("DEPLOY_TARGET", "")
 	t.Setenv("BOSUN_STATE_DIR", filepath.Join(dir, "state"))
@@ -144,13 +152,13 @@ func TestRestoreTarget_RestoresIntoTarget(t *testing.T) {
 		assert.Equal(t, "nas", restoredOwner(t, f.baseAppdata))
 	})
 
-	t.Run("without a target nothing changes", func(t *testing.T) {
+	t.Run("without a target the shared backup is restored", func(t *testing.T) {
 		f := newTargetRestoreFixture(t)
 		_, err := executeRestoreCLI(t, targetTestBackup)
 		require.NoError(t, err)
 		assert.Equal(t, "shared", restoredOwner(t, f.baseAppdata))
 		assert.Equal(t,
-			"compose -f "+filepath.Join(f.baseAppdata, "compose", "core.yml")+" up -d --remove-orphans",
+			"compose -f "+filepath.Join(f.baseAppdata, "compose", "core.yml")+" up -d",
 			f.composeArgs(t))
 	})
 }
@@ -235,22 +243,31 @@ func TestRestoreTarget_Refusals(t *testing.T) {
 	}
 }
 
-// The root-level project_name belongs to the default target, as in reconcile. A
-// lone default target's own project_name wins over it.
+// --target default restarts under the same project as restore without a target:
+// the root-level project_name belongs to the default target, a lone default
+// target's own project_name wins over it, and the repository clone wins over the
+// local config.
 func TestRestoreTarget_DefaultProjectName(t *testing.T) {
 	tests := []struct {
 		name string
 		yaml string
+		repo string // bosun.yaml in the reconciler's clone; "" = no clone
 		want string
 	}{
 		{name: "root-level", yaml: "project_name: homelab\n", want: "homelab"},
 		{name: "lone default target", yaml: "project_name: homelab\ntargets:\n  - name: default\n    project_name: mine\n", want: "mine"},
+		{name: "repository clone wins", yaml: "project_name: local\n", repo: "project_name: homelab\n", want: "homelab"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			f := newTargetRestoreFixture(t)
 			t.Setenv("BOSUN_TARGETS", "")
 			require.NoError(t, os.WriteFile("bosun.yaml", []byte(tt.yaml), 0644))
+			if tt.repo != "" {
+				repoDir := os.Getenv("REPO_DIR")
+				require.NoError(t, os.MkdirAll(repoDir, 0755))
+				require.NoError(t, os.WriteFile(filepath.Join(repoDir, "bosun.yaml"), []byte(tt.repo), 0644))
+			}
 			_, err := executeRestoreCLI(t, "--target", "default", targetTestBackup)
 			require.NoError(t, err)
 			assert.Equal(t,

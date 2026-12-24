@@ -1056,3 +1056,61 @@ func TestBackup_UnreadableDirIsFatal(t *testing.T) {
 	require.NoError(t, readErr)
 	assert.Empty(t, entries, "failed backup must not leave a partial backup directory behind")
 }
+
+// TestBackup_UnexaminablePathIsFatal pins that a path the pre-archive filter
+// cannot stat fails the backup, even beside a readable one. Dropping it would
+// record an archive that is missing live config as a fresh rollback anchor.
+func TestBackup_UnexaminablePathIsFatal(t *testing.T) {
+	tests := []struct {
+		name     string
+		readable bool
+	}{
+		{name: "beside a readable path", readable: true},
+		{name: "as the only path"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			tmpDir := evalSymlinks(t, t.TempDir())
+			hidden := filepath.Join(tmpDir, "locked", "hidden.yaml")
+			paths := []string{hidden}
+			if tt.readable {
+				readable := filepath.Join(tmpDir, "readable.yaml")
+				require.NoError(t, os.WriteFile(readable, []byte("key: value\n"), 0644))
+				paths = append(paths, readable)
+			}
+
+			backupDir := filepath.Join(tmpDir, "backups")
+			d := NewDeployOps(false, "")
+			d.backupFS = &backupArchiveFS{stat: func(name string) (os.FileInfo, error) {
+				if name == hidden {
+					return nil, &os.PathError{Op: "stat", Path: name, Err: fs.ErrPermission}
+				}
+				return os.Stat(name)
+			}}
+			_, err := d.Backup(context.Background(), backupDir, paths)
+			require.ErrorIs(t, err, fs.ErrPermission)
+			assert.ErrorContains(t, err, "hidden.yaml")
+
+			entries, readErr := os.ReadDir(backupDir)
+			require.NoError(t, readErr)
+			assert.Empty(t, entries, "failed backup must not leave a partial backup directory behind")
+		})
+	}
+}
+
+// TestBackup_PathUnderRegularFileIsAbsent pins that ENOTDIR counts as "does not
+// exist": a deploy that turns a file into a directory has no old file to save
+// at the new path, and must not fail its backup.
+func TestBackup_PathUnderRegularFileIsAbsent(t *testing.T) {
+	tmpDir := evalSymlinks(t, t.TempDir())
+	parent := filepath.Join(tmpDir, "service")
+	require.NoError(t, os.WriteFile(parent, []byte("still a file\n"), 0644))
+
+	backupDir := filepath.Join(tmpDir, "backups")
+	name, err := NewDeployOps(false, "").Backup(context.Background(), backupDir,
+		[]string{parent, filepath.Join(parent, "conf.yaml")})
+	require.NoError(t, err)
+
+	members := listArchiveMembers(t, filepath.Join(backupDir, name, "configs.tar.gz"))
+	assert.Equal(t, []string{strings.TrimPrefix(filepath.ToSlash(parent), "/")}, members)
+}

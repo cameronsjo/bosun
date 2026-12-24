@@ -318,6 +318,13 @@ func (d *Daemon) handleAPIContainerRestart(w http.ResponseWriter, r *http.Reques
 
 	logger.Info().Str(log.FieldContainer, containerID).Msg("Container restart requested via API")
 
+	// A dry-run daemon changes nothing, on request included (#863).
+	if d.config.ReconcileConfig.DryRun {
+		logger.Warn().Str(log.FieldContainer, containerID).Msg("Dry run: container restart refused")
+		http.Error(w, "Container restart refused: the daemon is in dry run mode (-n or DRY_RUN)", http.StatusConflict)
+		return
+	}
+
 	client, err := d.DockerClient()
 	if err != nil {
 		logger.Warn().Err(err).Str(log.FieldContainer, containerID).Msg("Docker unavailable for container restart")

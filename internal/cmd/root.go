@@ -102,6 +102,8 @@ UPGRADE
     --yes, -y           Apply all recommendations without prompting
 
 MAINTENANCE
+  backup prune --legacy List backups an earlier release left at the backup root
+    --yes, -y           Delete them
   update                Update bosun to the latest version
     --check             Only check for updates, don't install`,
 	Version: version,
