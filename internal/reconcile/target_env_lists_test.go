@@ -191,6 +191,54 @@ func TestConfigForTarget_EnvTargetListBeatsGlobalEnvList(t *testing.T) {
 	}
 }
 
+// The daemon does not call ConfigForTarget with the configured target. It takes
+// the target ResolveTargets returns, and for a lone `default` target that one
+// also carries every inherited global list. Ownership must survive that step.
+func TestResolveTargets_LoneDefaultKeepsEnvListOwnership(t *testing.T) {
+	for _, f := range envListFields {
+		t.Run(f.name, func(t *testing.T) {
+			for _, tt := range []struct {
+				name        string
+				targetsEnv  bool
+				targetList  []string
+				globalEnv   []string
+				wantStartup []string
+				wantEnv     bool
+				wantReload  []string
+			}{
+				{name: "a file target cannot replace the global env list", targetList: []string{"file"}, globalEnv: []string{"global"}, wantStartup: []string{"global"}, wantEnv: true, wantReload: []string{"global"}},
+				{name: "an empty file target list cannot clear the global env list", targetList: []string{}, globalEnv: []string{"global"}, wantStartup: []string{"global"}, wantEnv: true, wantReload: []string{"global"}},
+				{name: "a BOSUN_TARGETS list beats the global env list", targetsEnv: true, targetList: []string{"specific"}, globalEnv: []string{"global"}, wantStartup: []string{"specific"}, wantEnv: true, wantReload: []string{"specific"}},
+				{name: "an empty BOSUN_TARGETS list clears the global env list", targetsEnv: true, targetList: []string{}, globalEnv: []string{"global"}, wantStartup: []string{}, wantEnv: true, wantReload: []string{}},
+				{name: "a BOSUN_TARGETS target without the key keeps the global env list", targetsEnv: true, globalEnv: []string{"global"}, wantStartup: []string{"global"}, wantEnv: true, wantReload: []string{"global"}},
+				{name: "with no env list the repo stays in charge (control)", targetsEnv: true, wantStartup: nil, wantReload: []string{"repo-target"}},
+			} {
+				t.Run(tt.name, func(t *testing.T) {
+					target := Target{Name: "default"}
+					f.setTarget(&target, tt.targetList)
+					base := &Config{StagingDir: t.TempDir(), Targets: []Target{target}, TargetsFromEnv: tt.targetsEnv}
+					if tt.globalEnv != nil {
+						*f.field(base) = EnvConfigField(tt.globalEnv)
+					}
+
+					resolved, err := base.ResolveTargets()
+					require.NoError(t, err)
+					require.Len(t, resolved, 1)
+					effective := base.ConfigForTarget(resolved[0])
+					assert.Equal(t, tt.wantStartup, f.field(effective).Value)
+					assert.Equal(t, tt.wantEnv, f.field(effective).FromEnv())
+
+					reloaded := &ReloadedConfig{Targets: []Target{{Name: "default"}}}
+					f.setReloaded(reloaded, []string{"repo-root"})
+					f.setTarget(&reloaded.Targets[0], []string{"repo-target"})
+					r := reloadWith(t, effective, reloaded)
+					assert.Equal(t, tt.wantReload, f.field(r.config).Value)
+				})
+			}
+		})
+	}
+}
+
 // Consumer rows: the deploy path reads these exact fields, so assert what the
 // consumer receives, not only the ownership flag.
 
@@ -284,5 +332,136 @@ func TestEnvCriticalContainers_ReachHealthGate(t *testing.T) {
 
 		require.Error(t, err, "the gate must still watch authelia")
 		assert.Contains(t, err.Error(), "authelia")
+	})
+
+	// health_gate_scope is repo input too. With no BOSUN_HEALTH_GATE_SCOPE it must
+	// not switch off the gate an environment critical list relies on (#907).
+	t.Run("a repo scope of off cannot switch off the BOSUN_CRITICAL_CONTAINERS gate", func(t *testing.T) {
+		base := newBase(t, Target{Name: "nas"})
+		base.CriticalContainers = EnvConfigField([]string{"authelia"})
+		base.HealthGateScope = HealthGateScopeOff
+
+		r := reloadWith(t, base.ConfigForTarget(base.Targets[0]), &ReloadedConfig{}, dockerOpt)
+		_, err := r.runHealthGate(context.Background(), &DeployState{}, true, nil)
+
+		require.Error(t, err, "the gate must still watch authelia")
+		assert.Contains(t, err.Error(), "authelia")
+	})
+
+	t.Run("a repo scope of off cannot switch off a BOSUN_TARGETS gate", func(t *testing.T) {
+		envTarget := Target{Name: "nas", CriticalContainers: []string{"authelia"}}
+		base := newBase(t, envTarget)
+		base.TargetsFromEnv = true
+		base.HealthGateScope = HealthGateScopeOff
+
+		r := reloadWith(t, base.ConfigForTarget(envTarget), &ReloadedConfig{}, dockerOpt)
+		_, err := r.runHealthGate(context.Background(), &DeployState{}, true, nil)
+
+		require.Error(t, err, "the gate must still watch authelia")
+		assert.Contains(t, err.Error(), "authelia")
+	})
+
+	// authelia is not in the declared services, so "declared" alone never polls it.
+	t.Run("a repo scope of declared still polls the env critical list", func(t *testing.T) {
+		base := newBase(t, Target{Name: "nas"})
+		base.CriticalContainers = EnvConfigField([]string{"authelia"})
+		base.HealthGateScope = HealthGateScopeDeclared
+
+		r := reloadWith(t, base.ConfigForTarget(base.Targets[0]), &ReloadedConfig{}, dockerOpt)
+		_, err := r.runHealthGate(context.Background(), &DeployState{}, true, nil)
+
+		require.Error(t, err, "the gate must still watch authelia")
+		assert.Contains(t, err.Error(), "authelia")
+	})
+
+	t.Run("the operator's own scope of off is honored (control)", func(t *testing.T) {
+		base := newBase(t, Target{Name: "nas"})
+		base.CriticalContainers = EnvConfigField([]string{"authelia"})
+		base.HealthGateScope = HealthGateScopeOff
+		base.HealthGateScopeFromEnv = true
+
+		r := reloadWith(t, base.ConfigForTarget(base.Targets[0]), &ReloadedConfig{}, dockerOpt)
+		rolledBack, err := r.runHealthGate(context.Background(), &DeployState{}, true, nil)
+
+		require.NoError(t, err)
+		assert.False(t, rolledBack)
+	})
+
+	t.Run("a repo scope of off still applies to a repo critical list (control)", func(t *testing.T) {
+		base := newBase(t, Target{Name: "nas"})
+		base.CriticalContainers = FileConfigField([]string{"authelia"})
+		base.HealthGateScope = HealthGateScopeOff
+
+		r := reloadWith(t, base.ConfigForTarget(base.Targets[0]), &ReloadedConfig{}, dockerOpt)
+		rolledBack, err := r.runHealthGate(context.Background(), &DeployState{}, true, nil)
+
+		require.NoError(t, err)
+		assert.False(t, rolledBack)
+	})
+}
+
+// In production a deploy always has declared services, so under "declared" the
+// declared check runs first and the environment's list must be polled after it.
+func TestRepoDeclaredScope_PollsEnvCriticalAfterDeclaredServices(t *testing.T) {
+	newReconciler := func(t *testing.T, list func(context.Context, client.ContainerListOptions) (client.ContainerListResult, error), inspects *int) *Reconciler {
+		t.Helper()
+		mockAPI := newReconcileMockDockerAPI()
+		mockAPI.containerListFunc = list
+		mockAPI.containerInspectFunc = func(_ context.Context, name string, _ client.ContainerInspectOptions) (client.ContainerInspectResult, error) {
+			if name == "authelia" {
+				*inspects++
+			}
+			return makeInspectResponse(name, "running", &container.Health{Status: "unhealthy"}), nil
+		}
+		tmp := t.TempDir()
+		r := NewReconciler(&Config{
+			ProjectName:         "test", // The project dockerListHealthyStub reports.
+			StateFile:           filepath.Join(tmp, "state.json"),
+			LocalAppdataPath:    tmp,
+			HealthGateScope:     HealthGateScopeDeclared,
+			HealthGateTimeout:   100 * time.Millisecond,
+			HealthCheckInterval: 10 * time.Millisecond,
+			CriticalContainers:  EnvConfigField([]string{"authelia"}),
+		}, WithDockerClient(docker.NewClientWithAPI(mockAPI)))
+		r.declaredServices = []DeclaredService{{Name: "stub"}}
+		return r
+	}
+
+	t.Run("healthy declared services do not hide an unhealthy env critical container", func(t *testing.T) {
+		inspects := 0
+		r := newReconciler(t, dockerListHealthyStub, &inspects)
+
+		_, err := r.runHealthGate(context.Background(), &DeployState{}, true, nil)
+
+		require.ErrorContains(t, err, "authelia")
+		assert.NotContains(t, err.Error(), "declared health gate failed", "the declared check itself must pass")
+	})
+
+	t.Run("a declared check that used the whole timeout still leaves one look", func(t *testing.T) {
+		inspects := 0
+		slowList := func(ctx context.Context, o client.ContainerListOptions) (client.ContainerListResult, error) {
+			time.Sleep(150 * time.Millisecond)
+			return dockerListHealthyStub(ctx, o)
+		}
+		r := newReconciler(t, slowList, &inspects)
+
+		_, err := r.runHealthGate(context.Background(), &DeployState{}, true, nil)
+
+		require.ErrorContains(t, err, "authelia")
+		// One poll plus the final check. A second full timeout would poll about
+		// ten times at this interval.
+		assert.LessOrEqual(t, inspects, 3, "the critical check must not get a fresh timeout")
+	})
+
+	t.Run("an env critical container has no pre-existing casualty exemption", func(t *testing.T) {
+		inspects := 0
+		r := newReconciler(t, dockerListHealthyStub, &inspects)
+		r.declaredServices = append(r.declaredServices, DeclaredService{Name: "authelia"})
+		r.preDeployUnhealthy = map[string]bool{"authelia": true}
+
+		_, err := r.runHealthGate(context.Background(), &DeployState{}, true, nil)
+
+		require.ErrorContains(t, err, "authelia")
+		assert.NotContains(t, err.Error(), "declared health gate failed", "the declared check exempts it; the critical check must not")
 	})
 }

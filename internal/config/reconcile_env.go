@@ -28,8 +28,8 @@ type ReconcileEnvOptions struct {
 
 // ReconcileEnvResult is what BuildReconcileConfigFromEnv produced. The errors
 // are returned, not acted on: what to do with each is the caller's policy. The
-// one-shot command refuses to run; the daemon fails startup on the project,
-// secrets and alert gate errors and warns on the list errors.
+// one-shot command refuses to run; the daemon fails startup on an invalid hook
+// config, a secrets error, an alert gate error or a list error.
 type ReconcileEnvResult struct {
 	Config *reconcile.Config
 	// Project is the loaded project config, or nil when ProjectErr is set.
@@ -198,6 +198,7 @@ func BuildReconcileConfigFromEnv(opts ReconcileEnvOptions) *ReconcileEnvResult {
 	if v := os.Getenv("BOSUN_HEALTH_GATE_SCOPE"); v != "" {
 		if scope, err := reconcile.ResolveHealthGateScope(v); err == nil {
 			cfg.HealthGateScope = scope
+			cfg.HealthGateScopeFromEnv = true
 		} else {
 			log.Warn().Err(err).Str("value", v).Msg("Invalid BOSUN_HEALTH_GATE_SCOPE, ignoring")
 		}

@@ -2,6 +2,7 @@ package reconcile
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 )
 
@@ -12,6 +13,10 @@ const (
 	EnvCriticalContainers = "BOSUN_CRITICAL_CONTAINERS"
 	EnvDriftIgnore        = "BOSUN_DRIFT_IGNORE"
 )
+
+// errNullList rejects JSON null, which decodes without an error into a nil list
+// and would clear the repo's list. An explicit [] is how to clear it.
+var errNullList = errors.New("expected a JSON array, got null")
 
 // EnvParseError reports an environment variable that is set but does not
 // decode. Name is the variable; Err is the decoder's error. The value itself is
@@ -36,9 +41,8 @@ func (e *EnvParseError) Unwrap() error { return e.Err }
 // variables are still applied.
 //
 // The daemon and the one-shot reconcile command both call this, so the two
-// decode these variables the same way. What a caller does with a parse error
-// is its own policy: the daemon logs and ignores it, the one-shot command
-// refuses to run.
+// decode these variables the same way. Both refuse to start on a parse error:
+// carrying on would use the repo's list where the operator had set one.
 func ApplyListOverridesFromEnv(cfg *Config, getenv func(string) string) []*EnvParseError {
 	var errs []*EnvParseError
 	for _, s := range []struct {
@@ -58,6 +62,10 @@ func ApplyListOverridesFromEnv(cfg *Config, getenv func(string) string) []*EnvPa
 			errs = append(errs, &EnvParseError{Name: s.name, Err: err})
 			continue
 		}
+		if list == nil {
+			errs = append(errs, &EnvParseError{Name: s.name, Err: errNullList})
+			continue
+		}
 		s.field.SetFromEnv(list)
 	}
 
@@ -65,6 +73,8 @@ func ApplyListOverridesFromEnv(cfg *Config, getenv func(string) string) []*EnvPa
 		var rules []DriftIgnoreRule
 		if err := json.Unmarshal([]byte(v), &rules); err != nil {
 			errs = append(errs, &EnvParseError{Name: EnvDriftIgnore, Err: err})
+		} else if rules == nil {
+			errs = append(errs, &EnvParseError{Name: EnvDriftIgnore, Err: errNullList})
 		} else {
 			cfg.DriftIgnore.SetFromEnv(rules)
 		}

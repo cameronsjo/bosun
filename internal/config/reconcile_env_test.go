@@ -256,6 +256,27 @@ func TestBuildReconcileConfigFromEnv_ReportsErrors(t *testing.T) {
 	})
 }
 
+// A working directory inside the repo checkout is how repo content reaches the
+// startup config search (#907). The builder must then report the file's scope as
+// not environment-owned, which is what lets the health gate refuse its "off".
+func TestBuildReconcileConfigFromEnv_RepoScopeIsNotEnvOwned(t *testing.T) {
+	for _, scopeEnv := range []string{"", "bogus"} {
+		t.Run("BOSUN_HEALTH_GATE_SCOPE="+scopeEnv, func(t *testing.T) {
+			isolateReconcileEnv(t, "health_gate_scope: off\n")
+			require.NoError(t, os.MkdirAll("deploy/scripts", 0o755))
+			t.Chdir("deploy/scripts")
+			t.Setenv("BOSUN_CRITICAL_CONTAINERS", `["authelia"]`)
+			t.Setenv("BOSUN_HEALTH_GATE_SCOPE", scopeEnv)
+
+			cfg := BuildReconcileConfigFromEnv(ReconcileEnvOptions{}).Config
+
+			assert.Equal(t, reconcile.HealthGateScopeOff, cfg.HealthGateScope)
+			assert.False(t, cfg.HealthGateScopeFromEnv)
+			assert.Equal(t, reconcile.EnvConfigField([]string{"authelia"}), cfg.CriticalContainers)
+		})
+	}
+}
+
 const reconcileEnvProjectYAML = `
 alerts:
   on_failure: false
@@ -286,6 +307,7 @@ func TestBuildReconcileConfigFromEnv_ProjectFile(t *testing.T) {
 		assert.True(t, cfg.OnSuccess)
 		assert.False(t, cfg.OnRecovery)
 		assert.Equal(t, "declared", cfg.HealthGateScope)
+		assert.False(t, cfg.HealthGateScopeFromEnv)
 		assert.Equal(t, reconcile.FileConfigField(false), cfg.RemoveOrphans)
 		assert.Equal(t, "from-file/templates", cfg.TemplateIncludeDir)
 		assert.Equal(t, []string{"from-file/**"}, cfg.DeployPaths.Value)
@@ -307,6 +329,7 @@ func TestBuildReconcileConfigFromEnv_ProjectFile(t *testing.T) {
 		cfg := BuildReconcileConfigFromEnv(ReconcileEnvOptions{}).Config
 
 		assert.Equal(t, reconcile.HealthGateScopeOff, cfg.HealthGateScope)
+		assert.True(t, cfg.HealthGateScopeFromEnv)
 		assert.Equal(t, reconcile.EnvConfigField(true), cfg.RemoveOrphans)
 		assert.Equal(t, reconcile.EnvConfigField([]string{"from-env/**"}), cfg.DeploySyncPaths)
 		assert.Empty(t, cfg.Targets, "an explicit empty BOSUN_TARGETS clears the file's targets")

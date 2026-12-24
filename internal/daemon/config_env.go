@@ -131,9 +131,10 @@ func ConfigFromEnv() *Config {
 	// Reconcile config: the same builder the one-shot reconcile command calls
 	// (CAM-2198), so every reconcile setting read from the environment or the
 	// project config is honored by both paths. The daemon's policy on what the
-	// builder reports: an empty secrets list, an invalid hook config and an
-	// invalid alert gate fail startup (ValidateConfig); a list override that
-	// does not decode is logged and ignored.
+	// builder reports: an empty secrets list, an invalid hook config, an invalid
+	// alert gate and a list override that does not decode all fail startup
+	// (ValidateConfig). The list errors are also logged, for commands that read
+	// this config without validating it.
 	built := config.BuildReconcileConfigFromEnv(config.ReconcileEnvOptions{})
 	rcfg := built.Config
 	cfg.ReconcileConfig = rcfg
@@ -144,8 +145,9 @@ func ConfigFromEnv() *Config {
 		// config, but an invalid exec hook or pre-deploy hook must fail startup.
 		cfg.projectConfigError = built.ProjectErr
 	}
+	cfg.listEnvErrors = built.ListErrs
 	for _, perr := range built.ListErrs {
-		log.Warn().Err(perr.Err).Msg("Failed to parse " + perr.Name + ", ignoring")
+		log.Warn().Err(perr.Err).Msg("Failed to parse " + perr.Name)
 	}
 	cfg.ContentHashSync = rcfg.ContentHashSync
 	cfg.RemoveOrphans = rcfg.RemoveOrphans.Value
@@ -348,6 +350,9 @@ func ValidateConfig(cfg *Config) error {
 	}
 	if cfg.alertGateError != nil {
 		errs = append(errs, cfg.alertGateError.Error())
+	}
+	for _, perr := range cfg.listEnvErrors {
+		errs = append(errs, perr.Error())
 	}
 
 	if cfg.Port < 1 || cfg.Port > 65535 {

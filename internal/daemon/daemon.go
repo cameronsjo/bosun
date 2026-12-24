@@ -117,6 +117,11 @@ type Config struct {
 	// so ValidateConfig can fail startup instead of running on a default.
 	alertGateError error
 
+	// listEnvErrors retains the JSON list variables that were set but did not
+	// decode; ValidateConfig fails startup on them rather than letting the
+	// repo's list stand in for one the operator set (#907).
+	listEnvErrors []*reconcile.EnvParseError
+
 	// Timeout settings
 	ReconcileTimeout time.Duration // Cycle budget for a reconcile operation; paused during isolated compose up (default: 10m)
 	// ReconcileMaxTimeout is the hard cap on one reconcile cycle's wall-clock

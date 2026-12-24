@@ -1356,7 +1356,7 @@ func TestConfigFromEnv_CriticalContainers(t *testing.T) {
 		}
 	})
 
-	t.Run("invalid JSON ignored", func(t *testing.T) {
+	t.Run("invalid JSON leaves the list unset", func(t *testing.T) {
 		t.Setenv("BOSUN_CRITICAL_CONTAINERS", "not-json")
 
 		cfg := ConfigFromEnv()
@@ -1392,7 +1392,7 @@ func TestConfigFromEnv_DeploySyncPaths(t *testing.T) {
 		}
 	})
 
-	t.Run("invalid JSON ignored", func(t *testing.T) {
+	t.Run("invalid JSON leaves the list unset", func(t *testing.T) {
 		t.Setenv("BOSUN_DEPLOY_SYNC_PATHS", "not-json")
 
 		cfg := ConfigFromEnv()
@@ -1418,13 +1418,69 @@ func TestConfigFromEnv_DeploySyncExclude(t *testing.T) {
 		}
 	})
 
-	t.Run("invalid JSON ignored", func(t *testing.T) {
+	t.Run("invalid JSON leaves the list unset", func(t *testing.T) {
 		t.Setenv("BOSUN_DEPLOY_SYNC_EXCLUDE", "not-json")
 
 		cfg := ConfigFromEnv()
 
 		if len(cfg.ReconcileConfig.DeploySyncExclude.Value) != 0 {
 			t.Errorf("expected empty paths, got %v", cfg.ReconcileConfig.DeploySyncExclude.Value)
+		}
+	})
+}
+
+// A list variable that is set but not valid JSON must stop startup. Falling back
+// to the repo's list would hand it a setting the operator had claimed (#907).
+func TestValidateConfig_RefusesUndecodableListEnv(t *testing.T) {
+	names := []string{
+		reconcile.EnvDeploySyncPaths, reconcile.EnvDeploySyncExclude,
+		reconcile.EnvCriticalContainers, reconcile.EnvDriftIgnore,
+	}
+	setup := func(t *testing.T) {
+		t.Helper()
+		t.Chdir(t.TempDir())
+		t.Setenv("BOSUN_REPO_URL", "https://example.com/repo.git")
+		for _, name := range names {
+			t.Setenv(name, "")
+		}
+	}
+
+	for _, name := range names {
+		t.Run(name, func(t *testing.T) {
+			setup(t)
+			t.Setenv(name, `{"not":"a list"}`)
+
+			err := ValidateConfig(ConfigFromEnv())
+
+			require.ErrorContains(t, err, name)
+			assert.NotContains(t, err.Error(), "a list", "the value must not be echoed")
+		})
+
+		t.Run(name+" null", func(t *testing.T) {
+			setup(t)
+			t.Setenv(name, "null")
+
+			require.ErrorContains(t, ValidateConfig(ConfigFromEnv()), name)
+		})
+
+		t.Run(name+" empty array is valid (control)", func(t *testing.T) {
+			setup(t)
+			t.Setenv(name, `[]`)
+
+			require.NoError(t, ValidateConfig(ConfigFromEnv()))
+		})
+	}
+
+	t.Run("every bad variable is named", func(t *testing.T) {
+		setup(t)
+		for _, name := range names {
+			t.Setenv(name, "not-json")
+		}
+
+		err := ValidateConfig(ConfigFromEnv())
+
+		for _, name := range names {
+			require.ErrorContains(t, err, name)
 		}
 	})
 }

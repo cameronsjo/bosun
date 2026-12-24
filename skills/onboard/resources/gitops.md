@@ -334,6 +334,8 @@ After compose up, bosun polls container health via the Docker API and, on a fail
 - **`declared`**: polls all declared services, exempting any service that was already unhealthy *before* this deploy (a pre-existing casualty, per #392) — only a service this deploy made unhealthy triggers rollback. Opt-in, because it adds flapping-healthcheck rollback churn on top of the fail-retry-alert path a failed post-deploy verification already provides.
 - **`off`**: no health gate.
 
+Critical containers named by the environment (`BOSUN_CRITICAL_CONTAINERS` or a `BOSUN_TARGETS` list) are polled under any scope the project config sets: `off` acts as `critical`, with a warning, and `declared` polls them too, with no exemption for one that was already unhealthy before the deploy. Only `BOSUN_HEALTH_GATE_SCOPE` can scope them out.
+
 Containers must be running and healthy (or have no healthcheck defined) within the `HealthGateTimeout` (default 60s, `BOSUN_HEALTH_GATE_TIMEOUT`; set it to `0` to disable the gate). On failure, rollback reverts the **full managed tree** — every file this deploy wrote (appdata configs and compose files, from the deploy's `ManagedFiles`) is restored to its backed-up content, not just the compose files (#445) — then re-applies the restored compose files with `docker compose up`. Files the failed deploy *added* are removed only against a fresh backup anchor (this deploy's own pre-deploy backup), never a stale fallback anchor. A per-file restore failure does not abort the rest (errors are joined). Live files are written and deleted through a handle pinned to the appdata root, so a service directory swapped for a symlink that leaves appdata is refused. Post-sync hooks are still skipped when a rollback ran. A throttled failure alert fires on the `1/3/10/30` attempt-count schedule under every scope; **under `declared` scope only**, a rollback alert fires alongside it on the same window (critical mode sends no rollback alert — its alert surface is unchanged).
 
 The health gate is skipped regardless of scope when: dry run is active, the deploy is remote (`TargetHost` set — Docker API is local-only), or no Docker client is available.
@@ -873,7 +875,7 @@ Deploy targets are **auto-discovered** from the staging directory after template
 - All other top-level directories are synced as-is
 - Loose files at the top level of the infra directory are **not deployed** (each is named in a warning): a top-level target lands directly in the appdata root, so a file there would overwrite a same-named host file and never match hook globs like `appdata/**`. Put deployable files under `appdata/<service>/` or `compose/`; list a loose file in `deploy_sync_exclude` to silence its warning
 
-Use `deploy_sync_paths` (allowlist) and `deploy_sync_exclude` (blocklist) in `bosun.yaml` or via `BOSUN_DEPLOY_SYNC_PATHS`/`BOSUN_DEPLOY_SYNC_EXCLUDE` env vars to filter which targets are deployed. Exclude wins over include. The daemon and one-shot `bosun reconcile` read these, `BOSUN_CRITICAL_CONTAINERS`, and `BOSUN_DRIFT_IGNORE` with the same parser. A value that is set but is not a JSON array is handled differently: the daemon logs a warning and ignores it, while `bosun reconcile` refuses to run, so a manual run never deploys without a blocklist you meant to set.
+Use `deploy_sync_paths` (allowlist) and `deploy_sync_exclude` (blocklist) in `bosun.yaml` or via `BOSUN_DEPLOY_SYNC_PATHS`/`BOSUN_DEPLOY_SYNC_EXCLUDE` env vars to filter which targets are deployed. Exclude wins over include. The daemon and one-shot `bosun reconcile` read these, `BOSUN_CRITICAL_CONTAINERS`, and `BOSUN_DRIFT_IGNORE` with the same parser. A value that is set but is not a valid JSON array stops both: daemon startup fails and `bosun reconcile` refuses to run, with an error that names the variable, so neither deploys without a blocklist you meant to set.
 
 ### Local Deployment
 
@@ -1036,10 +1038,10 @@ The daemon and `bosun reconcile` build the pipeline configuration with one share
 | `BOSUN_POST_SYNC_HOOKS` | | JSON array of post-sync hooks (overrides config file) |
 | `BOSUN_HOOK_SETTLE_DELAY` | safe FUSE fallback when unset | Global pause before post-sync hooks run (e.g., `2s`); explicit `0s` disables it |
 | `BOSUN_DEPLOY_PATHS` | | JSON array of glob patterns for deploy-relevant paths (overrides config file) |
-| `BOSUN_DEPLOY_SYNC_PATHS` | | JSON array of glob patterns for deploy sync target allowlist (overrides config file, including `targets:` entries in it; a `BOSUN_TARGETS` list overrides it for that target) |
-| `BOSUN_DEPLOY_SYNC_EXCLUDE` | | JSON array of glob patterns for deploy sync target blocklist (overrides config file, including `targets:` entries in it; a `BOSUN_TARGETS` list overrides it for that target; exclude wins over include) |
-| `BOSUN_CRITICAL_CONTAINERS` | | JSON array of container names that must be healthy after deploy (overrides config file, including `targets:` entries in it; a `BOSUN_TARGETS` list overrides it for that target) |
-| `BOSUN_DRIFT_IGNORE` | | JSON array of `{"service","type"}` rules to suppress known drift noise (overrides config file) |
+| `BOSUN_DEPLOY_SYNC_PATHS` | | JSON array of glob patterns for deploy sync target allowlist (overrides config file, including `targets:` entries in it; a `BOSUN_TARGETS` list overrides it for that target). A set value that is not a valid JSON array fails startup |
+| `BOSUN_DEPLOY_SYNC_EXCLUDE` | | JSON array of glob patterns for deploy sync target blocklist (overrides config file, including `targets:` entries in it; a `BOSUN_TARGETS` list overrides it for that target; exclude wins over include). A set value that is not a valid JSON array fails startup |
+| `BOSUN_CRITICAL_CONTAINERS` | | JSON array of container names that must be healthy after deploy (overrides config file, including `targets:` entries in it; a `BOSUN_TARGETS` list overrides it for that target). A set value that is not a valid JSON array fails startup |
+| `BOSUN_DRIFT_IGNORE` | | JSON array of `{"service","type"}` rules to suppress known drift noise (overrides config file). A set value that is not a valid JSON array fails startup |
 | `BOSUN_DRIFT_SELF_HEAL_MAX_ATTEMPTS` | `3` | Positive attempt bound for one stable drift signature; persisted across daemon restarts |
 | `BOSUN_TARGETS` | | JSON array of target definitions (overrides `targets:` in config file) |
 | `BOSUN_HEALTH_GATE_TIMEOUT` | `60s` | Health gate polling timeout (`0` disables; accepts Go duration strings or bare seconds) |

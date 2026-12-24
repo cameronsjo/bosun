@@ -53,3 +53,22 @@ func TestApplyListOverridesFromEnv(t *testing.T) {
 		assert.Equal(t, EnvConfigField([]string{"a/**"}), cfg.DeploySyncPaths)
 	})
 }
+
+// JSON null decodes into a nil list without an error, so accepting it would
+// clear the repo's list for a value that is not an array.
+func TestApplyListOverridesFromEnv_RejectsNull(t *testing.T) {
+	names := []string{EnvDeploySyncPaths, EnvDeploySyncExclude, EnvCriticalContainers, EnvDriftIgnore}
+	cfg := DefaultConfig()
+	cfg.DeploySyncExclude.SetFromFile([]string{"file"})
+
+	errs := ApplyListOverridesFromEnv(cfg, func(string) string { return "null" })
+
+	require.Len(t, errs, len(names))
+	for i, name := range names {
+		assert.Equal(t, name, errs[i].Name)
+		require.ErrorIs(t, errs[i], errNullList)
+	}
+	assert.Equal(t, FileConfigField([]string{"file"}), cfg.DeploySyncExclude)
+	assert.False(t, cfg.CriticalContainers.FromEnv())
+	assert.False(t, cfg.DriftIgnore.FromEnv())
+}
