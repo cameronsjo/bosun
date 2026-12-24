@@ -7,8 +7,11 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/moby/moby/client"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/cameronsjo/bosun/internal/docker"
 )
 
 // #1033: bosun restore reads the daemon's project name from the deploy state. A
@@ -112,6 +115,13 @@ func TestRun_WithoutProjectNameKeepsRecordedNameUntilComposeUp(t *testing.T) {
 		recordHomelab(t, h.stateFile)
 		h.r.config.HealthGateScope = HealthGateScopeCritical
 		h.r.config.CriticalContainers = NewConfigField([]string{"absent"})
+		api := newReconcileMockDockerAPI()
+		api.containerListFunc = dockerListHealthyStub
+		api.containerInspectFunc = func(context.Context, string, client.ContainerInspectOptions) (client.ContainerInspectResult, error) {
+			return client.ContainerInspectResult{}, errors.New("no such container")
+		}
+		dockerClient := docker.NewClientWithAPI(api)
+		h.r.dockerClientFn = func() *docker.Client { return dockerClient }
 
 		_, state, err := h.deploy(t, "commit-c")
 
