@@ -10,8 +10,8 @@ Implementation starts only after this change is labelled `ready-to-build`.
 
 - [ ] 2.1 Give the extractor an optional scope; local callers pass none and keep today's behavior
 - [ ] 2.2 Clean the scope and classify bad symlinks as inside, parent, or outside
-- [ ] 2.3 Remember skipped paths; refuse members at or below them and hard links through them; skip or refuse hard links to them
-- [ ] 2.4 After extraction, refuse links in the scope that reach a skipped path
+- [ ] 2.3 Remember skipped paths; refuse members at or below them and hard links through them; skip or refuse hard links to them; stop at 10,000 skipped entries
+- [ ] 2.4 After extraction, if anything was skipped, refuse anything found at a skipped path and any link in the scope that does not resolve
 - [ ] 2.5 When anything was skipped, require the scope to be a real directory with no symlink on its path
 - [ ] 2.6 Log each skipped entry, and add the count to the success line and the missing-folder error
 

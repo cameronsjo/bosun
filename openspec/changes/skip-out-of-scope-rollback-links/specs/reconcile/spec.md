@@ -62,11 +62,10 @@ otherwise the rollback SHALL fail before the push.
 ### Requirement: Skipped Link Isolation
 
 A skipped entry SHALL never be written to disk or followed. Any other member at
-or below a skipped path SHALL fail the rollback in either order, except another
-skippable link at that path. A hard link to a skipped entry SHALL itself be
-skipped outside the restored folder and SHALL fail the rollback otherwise. A
-hard link whose target goes through a skipped path SHALL fail the rollback. So
-SHALL a link in the restored folder that resolves to or through one.
+or below a skipped path SHALL fail the rollback in either order. Two cases are
+exempt: another skippable link at that path, and an earlier member of a type the
+extractor ignores. After the whole archive is read, the rollback SHALL fail if
+anything exists at a skipped path in the extracted tree.
 
 #### Scenario: Later entry goes through a skipped link
 
@@ -83,6 +82,24 @@ SHALL a link in the restored folder that resolves to or through one.
 - **WHEN** two skippable links have the same path
 - **THEN** both are skipped and the rollback continues
 
+#### Scenario: Ignored member type at a skipped path
+
+- **WHEN** a FIFO or device entry comes after a skipped link and lies at or below its path
+- **THEN** the rollback fails
+
+#### Scenario: File written through a valid link to a skipped path
+
+- **WHEN** `certs/live` is skipped, `a/l` is a valid link to `../certs/live`, and a later regular file is also named `a/l`
+- **THEN** the rollback fails and pushes nothing
+
+### Requirement: Hard Links to Skipped Entries
+
+A hard link whose target is a skipped entry SHALL itself be skipped when it lies
+outside the restored folder, including when its own path is that entry's path.
+At or below the restored folder, or at a parent of it, such a hard link SHALL
+fail the rollback. A hard link whose target goes through a skipped path SHALL
+fail the rollback wherever it lies.
+
 #### Scenario: Hard link to a skipped entry outside the folder
 
 - **WHEN** a hard link outside the restored folder names a skipped entry as its target
@@ -94,10 +111,66 @@ SHALL a link in the restored folder that resolves to or through one.
 - **WHEN** a hard link in the restored folder names a skipped entry as its target
 - **THEN** the rollback fails
 
+#### Scenario: Hard link that names itself
+
+- **WHEN** `certs/live` is skipped and a later hard link has `certs/live` as both its name and its target
+- **THEN** the hard link is skipped with its own warning and the rollback continues
+
+#### Scenario: Hard link target goes through a skipped path
+
+- **WHEN** `certs/live` is skipped and a hard link names `certs/live/key.pem` as its target
+- **THEN** the rollback fails
+
+### Requirement: Restored Folder Links After a Skip
+
+If any entry was skipped, every symlink in the restored folder SHALL resolve to
+something that exists in the extracted tree. Otherwise the rollback SHALL fail
+before the push with an error that names the link. This includes a hard link
+whose file is a symlink, resolved from the hard link's own location. If nothing
+was skipped, a confined dangling link SHALL remain accepted.
+
 #### Scenario: Link in the folder leads to a skipped entry
 
 - **WHEN** a relative symlink in the restored folder reaches a skipped path, directly or through another link, whatever the archive order and whether or not the skipped path's parent exists
-- **THEN** the rollback fails instead of treating the link as dangling
+- **THEN** the rollback returns `ErrRollbackFailed` and pushes nothing
+
+#### Scenario: Skipped entry reached after a missing directory
+
+- **WHEN** `compose/c` points to `../gone/../alias/live`, `gone` is not in the archive, `alias` is a valid link to `certs`, and `certs/live` is skipped
+- **THEN** the rollback returns `ErrRollbackFailed` and pushes nothing
+
+#### Scenario: Hard-linked symlink dangles from its new location
+
+- **WHEN** a link was skipped, and a valid symlink outside the restored folder is hard-linked into it, where its relative target does not resolve
+- **THEN** the rollback returns `ErrRollbackFailed` and pushes nothing
+
+#### Scenario: Unrelated dangling link
+
+- **WHEN** a symlink in the restored folder points to a confined path that is not in the archive
+- **THEN** the rollback fails if any entry was skipped
+- **AND** the link is accepted if nothing was skipped
+
+#### Scenario: Link that resolves
+
+- **WHEN** a link was skipped and a symlink in the restored folder resolves to a file in the extracted tree
+- **THEN** the symlink is accepted
+
+### Requirement: Skipped Entry Limit
+
+Remote rollback SHALL skip at most 10,000 entries from one archive. The next
+entry that would be skipped SHALL fail the rollback with an error that gives the
+limit.
+
+#### Scenario: Limit exceeded
+
+- **WHEN** an archive holds 10,001 skippable links
+- **THEN** the first 10,000 are each named in a warning
+- **AND** the rollback returns `ErrRollbackFailed` and pushes nothing
+
+#### Scenario: Limit reached exactly
+
+- **WHEN** an archive holds 10,000 skippable links and a valid restored folder
+- **THEN** the rollback continues
 
 ### Requirement: Remote Rollback Skipped Link Reporting
 
