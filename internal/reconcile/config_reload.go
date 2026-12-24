@@ -225,13 +225,12 @@ func (r *Reconciler) reloadProjectConfigChanged() (bool, error) {
 	}
 	changed = reloadField(&r.config.DriftIgnore, cloneSlice(reloaded.DriftIgnore), func(v []DriftIgnoreRule) bool { return v != nil }) || changed
 
-	// The repo's bosun.yaml is authoritative for the alert gates, by design:
-	// "captain gives orders" -- the tracked config is the source of truth, so a
-	// reload overwriting the startup value is the intent, not an accident.
-	// These are plain assignments rather than reloadField because the gates
-	// have no environment variable to take precedence (#657); if one is ever
-	// added, they need reloadField's FromEnv handling the way RemoveOrphans
-	// does below.
+	// The repo's bosun.yaml is authoritative for an alert gate that has no
+	// BOSUN_ALERT_ON_* variable set: a reload overwriting the startup value is
+	// the intent, not an accident. These are plain assignments rather than
+	// reloadField because the snapshot already carries the environment's value:
+	// LoadReloadedConfig resolves the gates with the same environment-first
+	// resolver that startup uses (#657).
 	if reloaded.OnFailure != nil {
 		changed = changed || r.config.OnFailure != *reloaded.OnFailure
 		r.config.OnFailure = *reloaded.OnFailure

@@ -170,7 +170,7 @@ post_sync_hooks:
 | `infrastructure.containers` | `[traefik, authelia, gatus]` | Infrastructure container names |
 | `tunnel.provider` | `tailscale` | Tunnel provider: `tailscale` or `cloudflare` |
 | `alerts.on_success` | `false` | Send alerts on successful deploys |
-| `alerts.on_failure` | `true` | Send alerts on failed deploys. Defaults to true only when neither `on_success` nor `on_failure` is set — setting `on_success` alone leaves this false |
+| `alerts.on_failure` | `true` | Send alerts on failed deploys. Not coupled to the other two: setting `on_success` does not disable it |
 | `alerts.on_recovery` | `true` | Retract a failure alert once a run recovers. Not coupled to the other two: setting `on_success` does not disable it |
 | `remove_orphans` | `true` | Pass `--remove-orphans` to docker compose up |
 | `pre_deploy_hooks` | `[]` (disabled) | Validation commands (`name`, `command` argv, `timeout`, default `2m`) run against the rendered staging tree before backup, file sync, and compose up. Any non-zero exit, start failure, or timeout aborts the deploy with state unchanged and a failure alert. No shell, no templating, minimal environment (hygiene only: push access to the tracked branch is code execution on the bosun host with bosun's privileges, keys included; see the GitOps guide). Also run on dry runs, where a block sends no alert. Invalid hooks fail config load; older bosun releases reject the key. Per-target override supported (`[]` disables; a `BOSUN_TARGETS` list wins over the repo file) |
@@ -360,9 +360,9 @@ Used by `bosun daemon` and `bosun reconcile`:
 | `BOSUN_SSH_INSECURE_HOST_KEY` | `false` | Explicit bootstrap opt-out from SSH host-key verification; strict matching is otherwise fail closed |
 | `REPO_DIR` | `/app/repo` | Local clone directory |
 | `STAGING_DIR` | `/app/staging` | Secret-bearing rendered staging and single-slot failure evidence directory; target-effective paths must be disjoint |
-| `BACKUP_DIR` | `/app/backups` | Backup directory; named targets back up under `<dir>/<target>` |
+| `BOSUN_BACKUP_DIR` | `/app/backups` | Backup directory; named targets back up under `<dir>/<target>` (legacy: `BACKUP_DIR`) |
 | `LOG_DIR` | `/app/logs` | Log directory |
-| `LOCAL_APPDATA` | `/mnt/appdata` | Local appdata path |
+| `BOSUN_LOCAL_APPDATA` | `/mnt/appdata` | Local appdata path for `bosun reconcile`; the daemon does not read it (legacy: `LOCAL_APPDATA`) |
 | `REMOTE_APPDATA` | `/mnt/user/appdata` | Remote appdata path |
 | `DEPLOY_TARGET` | *(local)* | Target host (user@host for SSH) |
 | `SECRETS_FILES` | | Comma-separated SOPS files to decrypt |
@@ -413,13 +413,16 @@ it disables verification on both channels.
 | `BOSUN_RESTART_BREAKER` | Enable restart-loop protection (default: `true`) |
 | `BOSUN_RESTART_THRESHOLD` | Accumulated restart count that trips the breaker (default: `5`; must be positive) |
 | `BOSUN_RESTART_WINDOW` | Restart observation window (default: `10m`; must be positive). Keep this at least as long as `BOSUN_DRIFT_INTERVAL`; sustained restart increases retain their earliest baseline until a clean sample |
+| `BOSUN_ALERT_ON_SUCCESS` | Alert on successful deploys (default: `false`; overrides `alerts.on_success`, also across a config reload). Accepts `true`/`false`, `1`/`0`, `yes`/`no`, `on`/`off`; any other value fails daemon startup, `bosun reconcile` and `bosun validate` |
+| `BOSUN_ALERT_ON_FAILURE` | Alert on failed deploys (default: `true`; overrides `alerts.on_failure`). Same values and refusal as `BOSUN_ALERT_ON_SUCCESS`; each gate resolves on its own |
+| `BOSUN_ALERT_ON_RECOVERY` | Retract a failure alert once a run recovers (default: `true`; overrides `alerts.on_recovery`). Same values and refusal as `BOSUN_ALERT_ON_SUCCESS` |
 | `BOSUN_SECRETS_FILE` | Default secrets file for `bosun render` |
 | `BOSUN_ALLOW_EMPTY_DECLARED_STATE` | Allow reconcile to continue when the staging compose dir contains no declared services (default: `false` — strict). Set to `true` for genuinely empty repos. The dir-missing case is always fatal. |
 | `BOSUN_SKIP_DEPLOY_INVARIANT` | Bypass the post-deploy created/written path existence, type, fresh-mtime, and no-file-write content checks (default: `false`). Set to `true` for diagnostic deploys where silent-sync failures are acceptable. Logged at `Warn` with `override=true` when enabled. |
 | `WEBHOOK_SECRET` | HMAC secret for daemon webhook endpoints. Required for webhook triggers — with no secret the endpoints fail closed (reject with `403`). Read before `GITHUB_WEBHOOK_SECRET`; `change-me` counts as unset; if both are set to different values every trigger is rejected with `403`, even with the opt-out |
 | `BOSUN_ALLOW_UNAUTHENTICATED_WEBHOOK` | Opt out of fail-closed webhook auth (default: `false`; strict `== "true"` match). Applies to daemon HTTP endpoints and the standalone webhook receiver. Accepts unauthenticated triggers on trusted networks; logs a security warning at startup and per accepted request |
 | `BOSUN_LISTEN_ADDR` | Host/IP the daemon HTTP server binds to (default: empty = all interfaces, so container-side callers like Traefik and Prometheus can reach it over the docker bridge) |
-| `SOPS_AGE_KEY` | Inline Age identity content; takes precedence over the file settings. Checked with SOPS's rules for this variable: whitespace-separated keys, `#` comment lines. A value SOPS would reject fails startup (naming the variable, never its value) even beside a valid key file; a blank or comment-only value counts as unset; a passphrase-encrypted value is accepted with a warning |
+| `SOPS_AGE_KEY` | Inline Age identity content; takes precedence over the file settings. Checked with SOPS's rules for this variable: whitespace-separated keys, `#` comment lines. A value SOPS would reject fails startup (naming the variable, never its value) even beside a valid key file; a blank or comment-only value counts as unset; a passphrase-encrypted value is accepted with one warning at startup |
 | `SOPS_AGE_KEY_FILE` | Path to a regular, non-empty, parseable Age identity file (default: `~/.config/sops/age/keys.txt`); `SOPS_AGE_KEY` takes precedence. When secrets files are configured, daemon and one-shot startup validate the identity before Git, and the daemon binds no listeners on failure |
 
 ## Tunnel Configuration
@@ -482,7 +485,7 @@ alerts:
 
 Alerts include: deploy status, commit hash, changed files, error details (on failure), and duration.
 
-**Which source wins.** Every alert setting resolves the same way in the daemon, `bosun reconcile`, `bosun alert status` and `bosun alert test`: the `BOSUN_` environment variable (`BOSUN_SENDGRID_API_KEY`), then the legacy variable (`SENDGRID_API_KEY`), then `bosun.yaml`. Credentials, senders and recipients resolve on their own, so a key from the environment is used with the recipients in `bosun.yaml`. Recipient variables (`SENDGRID_TO_EMAILS`, `TWILIO_TO_NUMBERS` and their `BOSUN_` forms) are comma-separated; a value with no address in it counts as unset and falls through to the next source. `BOSUN_WEBHOOK_HEADERS` (a JSON object) applies only together with `BOSUN_WEBHOOK_URL`; with the URL from `bosun.yaml`, the headers come from `bosun.yaml` too, and Bosun logs a warning naming the variable when it drops them. An environment-only `BOSUN_WEBHOOK_HEADERS` used with a `bosun.yaml` URL is therefore no longer sent; set `BOSUN_WEBHOOK_URL` too, or move the headers into `webhook_headers`.
+**Which source wins.** Every alert setting resolves the same way in the daemon, `bosun reconcile`, `bosun alert status` and `bosun alert test`: the `BOSUN_` environment variable (`BOSUN_SENDGRID_API_KEY`), then the legacy variable (`SENDGRID_API_KEY`), then `bosun.yaml`. Credentials, senders and recipients resolve on their own, so a key from the environment is used with the recipients in `bosun.yaml`. Recipient variables (`SENDGRID_TO_EMAILS`, `TWILIO_TO_NUMBERS` and their `BOSUN_` forms) are comma-separated; a value with no address in it counts as unset and falls through to the next source. `BOSUN_WEBHOOK_HEADERS` (a JSON object) applies only together with `BOSUN_WEBHOOK_URL`; with the URL from `bosun.yaml`, the headers come from `bosun.yaml` too, and Bosun logs a warning naming the variable when it drops them. An environment-only `BOSUN_WEBHOOK_HEADERS` used with a `bosun.yaml` URL is therefore no longer sent; set `BOSUN_WEBHOOK_URL` too, or move the headers into `webhook_headers`. The alert gates have only a `BOSUN_` name (`BOSUN_ALERT_ON_SUCCESS`, `BOSUN_ALERT_ON_FAILURE`, `BOSUN_ALERT_ON_RECOVERY`), and a value that is not a boolean is refused rather than ignored.
 
 Discord embeds are bounded to the provider's component limits and 6000-unit
 aggregate so verbose deploy errors remain deliverable. Twilio sends only error

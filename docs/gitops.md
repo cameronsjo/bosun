@@ -450,9 +450,9 @@ Status values: `clean` (no drift), `drifted` (items detected), `unknown` (no dep
 | `BOSUN_SSH_KEY` | No | conventional SSH paths | Private key fallback for SSH Git URLs; the SSH agent takes precedence |
 | `REPO_DIR` | No | `/app/repo` | Local clone directory |
 | `STAGING_DIR` | No | `/app/staging` | Secret-bearing rendered staging and single-slot failure evidence directory |
-| `BACKUP_DIR` | No | `/app/backups` | Configuration backups; named targets use `<dir>/<target>` |
+| `BOSUN_BACKUP_DIR` | No | `/app/backups` | Configuration backups; named targets use `<dir>/<target>` (legacy: `BACKUP_DIR`) |
 | `LOG_DIR` | No | `/app/logs` | Log files directory |
-| `LOCAL_APPDATA` | No | `/mnt/appdata` | Local appdata path |
+| `BOSUN_LOCAL_APPDATA` | No | `/mnt/appdata` | Local appdata path (legacy: `LOCAL_APPDATA`) |
 | `REMOTE_APPDATA` | No | `/mnt/user/appdata` | Remote appdata path |
 | `DEPLOY_TARGET` | No | - | SSH target (e.g., `root@192.168.1.8`) |
 | `SECRETS_FILES` | No | - | Comma-separated SOPS files |
@@ -628,9 +628,11 @@ only) is treated as unset, so the file sources below are checked, as SOPS does.
 A passphrase-encrypted identity (a value starting with `age-encryption` or
 `-----BEGIN AGE`) is read the way SOPS reads it before asking for the
 passphrase: armored text through the age armor decoder, at most 16 MiB. A value
-that fails that read, such as malformed armor, fails startup. A well-formed one
-cannot be checked further without its passphrase, so Bosun accepts it and logs
-a warning, because a headless daemon cannot prompt for the passphrase.
+that fails that read, such as malformed armor, fails startup. Bosun checks
+nothing further, as SOPS does not until it first decrypts: a value whose armor
+decodes to something other than an encrypted identity passes startup and fails
+at decryption. An accepted value logs one warning at startup, because a headless
+daemon cannot prompt for the passphrase.
 Neither the value nor the parse error is ever logged or returned.
 
 When Bosun resolves a
@@ -993,7 +995,7 @@ backups/
 
 The archive of a named target excludes the shared `backups/` root, so a
 full-appdata fallback never contains a sibling's backups. For local backups the
-exclusion also matches when `BACKUP_DIR` reaches that directory through a symlink.
+exclusion also matches when `BOSUN_BACKUP_DIR` reaches that directory through a symlink.
 
 **Upgrading a multi-target deployment.** Backups an earlier release wrote
 directly under `backups/` (`backups/backup-YYYYMMDD-HHMMSS/`) are not used,
@@ -1027,9 +1029,9 @@ Bosun rejects that name.
 
 To list or restore a named target's backups, pass `--target`, for example
 `bosun restore --target unraid --list`. It reads that target's directory under
-`BACKUP_DIR` and restores into that target's own appdata. A remote target's
+`BOSUN_BACKUP_DIR` and restores into that target's own appdata. A remote target's
 backups can be listed but not restored from this host.
-Files go back under that appdata path (`LOCAL_APPDATA` without `--target`), which
+Files go back under that appdata path (`BOSUN_LOCAL_APPDATA` without `--target`), which
 must be the path the backup was taken from; a backup from another path is refused.
 
 ### Backed Up Paths
@@ -1055,7 +1057,8 @@ After creation, backups are verified:
 3. Bosun reads the archive in one in-process gzip and tar pass, with no `tar`
    subprocess: it must contain at least one entry, and every member must
    decompress and read to EOF under the caller deadline and the total 10 GiB
-   verification bound
+   verification bound, which counts the whole decompressed stream as rollback
+   extraction does
 
 ### Rollback Archive Admission
 

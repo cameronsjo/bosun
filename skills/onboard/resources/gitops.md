@@ -149,7 +149,7 @@ checked with SOPS's own rules for that variable (whitespace-separated keys,
 `#` comment lines): a value SOPS would reject fails with an error naming
 `SOPS_AGE_KEY`, even beside a valid key file; a blank or comment-only value
 counts as unset and falls through; a passphrase-encrypted value is accepted with
-a warning. The value is never logged or echoed. A resolved
+one warning at startup, and a bad header or passphrase fails at decryption. The value is never logged or echoed. A resolved
 file must be regular, non-empty, and contain at least one parseable Age
 identity; Bosun rejects missing, directory, empty, and malformed mounts before
 decryption. Pre-create container file-bind sources because Docker can create a
@@ -184,7 +184,7 @@ Before deploying new configs, bosun tars the **deployed config footprint** —
 the files it renders into staging, mapped onto their appdata destinations — into
 a timestamped `backup-YYYYMMDD-HHMMSS/configs.tar.gz` under `BackupDir`, verifies
 that the archive lists and that every member reads to EOF under the caller
-deadline and total 10 GiB decompression bound. After the deploy clears its
+deadline and total 10 GiB decompressed-stream bound. After the deploy clears its
 health checks, post-sync hooks, and post-deploy verification gates, bosun prunes
 to the most recent `BackupsToKeep` **valid** backups (default 5). With
 `BackupsToKeep: 1`, the prior known-good remains alongside the fresh snapshot
@@ -320,7 +320,7 @@ alerts:
   on_success: false  # Send alerts on successful deploys and recoveries (opt-in)
 ```
 
-Both flags are re-read from `bosun.yaml` after each git pull, so changes take effect on the next reconciliation without restarting the daemon. Other reload-eligible fields include hooks, settle delay, deploy paths, and remove_orphans.
+Both flags are re-read from `bosun.yaml` after each git pull, so changes take effect on the next reconciliation without restarting the daemon. A gate set with `BOSUN_ALERT_ON_SUCCESS`, `BOSUN_ALERT_ON_FAILURE` or `BOSUN_ALERT_ON_RECOVERY` keeps the environment's value instead. Other reload-eligible fields include hooks, settle delay, deploy paths, and remove_orphans.
 
 ### Orphan Container Cleanup
 
@@ -1014,7 +1014,7 @@ beside the new one makes ssh trust either. Set
 
 These configure the reconciliation pipeline (used by daemon and one-shot modes):
 
-The daemon and `bosun reconcile` build the pipeline configuration with one shared builder, so every reconciliation setting below, and the deploy mode, health gate and health check, compose-up and backup timeouts, restart breaker, content-hash sync, remove-orphans and safety-override variables, means the same on both. Only `LOCAL_APPDATA`, `REMOTE_APPDATA`, `FORCE` and the command's flags are the one-shot's own. `--local` wins over `BOSUN_DEPLOY_MODE`. `--remote` overrides `BOSUN_DEPLOY_MODE=local` with a warning, so the named host is used; `--local --remote` still forces local.
+The daemon and `bosun reconcile` build the pipeline configuration with one shared builder, so every reconciliation setting below, and the deploy mode, health gate and health check, compose-up and backup timeouts, restart breaker, content-hash sync, remove-orphans and safety-override variables, means the same on both. Only `BOSUN_LOCAL_APPDATA`, `REMOTE_APPDATA`, `FORCE` and the command's flags are the one-shot's own. `--local` wins over `BOSUN_DEPLOY_MODE`. `--remote` overrides `BOSUN_DEPLOY_MODE=local` with a warning, so the named host is used; `--local --remote` still forces local.
 
 | Variable | Default | Description |
 |----------|---------|-------------|
@@ -1025,9 +1025,9 @@ The daemon and `bosun reconcile` build the pipeline configuration with one share
 | `BOSUN_SSH_KEY` | conventional SSH paths | Private key fallback for SSH Git URLs; `SSH_AUTH_SOCK` takes precedence |
 | `REPO_DIR` | `/app/repo` | Local clone directory |
 | `STAGING_DIR` | `/app/staging` | Secret-bearing rendered staging and single-slot failure evidence directory |
-| `BACKUP_DIR` | `/app/backups` | Backup directory; named targets use `<dir>/<target>` |
+| `BOSUN_BACKUP_DIR` | `/app/backups` | Backup directory; named targets use `<dir>/<target>` (legacy: `BACKUP_DIR`) |
 | `LOG_DIR` | `/app/logs` | Log directory |
-| `LOCAL_APPDATA` | `/mnt/appdata` | Local appdata path |
+| `BOSUN_LOCAL_APPDATA` | `/mnt/appdata` | Local appdata path (legacy: `LOCAL_APPDATA`) |
 | `REMOTE_APPDATA` | `/mnt/user/appdata` | Remote appdata path |
 | `DEPLOY_TARGET` | *(local)* | Target host for remote deployment |
 | `SECRETS_FILES` | | Comma-separated SOPS encrypted files |

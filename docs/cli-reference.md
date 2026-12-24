@@ -1348,11 +1348,13 @@ Restores infrastructure configs from a previous backup created by the reconcile 
 
 The backup name must be a `backup-*` directory in the backup directory, and its `configs.tar.gz` must be a regular file inside the backup directory. Path separators, `..`, unprefixed names, and symlinked backup directories or archives are refused. `--list` and shell completion show only `backup-YYYYMMDD-HHMMSS` directories, the same names retention keeps, so a named target's directory under a shared backup root (for example `backup-pi`) is not listed as a backup.
 
-`--target <name>` selects a target from `bosun.yaml` or `BOSUN_TARGETS`, matched without regard to case. It reads backups from `<BACKUP_DIR>/<name>` (the `default` target uses `<BACKUP_DIR>` itself), restores into that target's `local_appdata_path`, or `LOCAL_APPDATA` (default `/mnt/appdata`) when it sets none, and restarts `core.yml` under its `project_name` without `--remove-orphans`, so the target's other stacks keep running. As in reconcile, a named target's `local_appdata_path` must lie under `LOCAL_APPDATA`. An unknown or empty name is refused, and so is an appdata directory that does not exist. A remote target's backups can be listed but not restored, because restore writes only local files; `BOSUN_DEPLOY_MODE` overrides which targets count as remote, as it does for reconcile.
+`--target <name>` selects a target from `bosun.yaml` or `BOSUN_TARGETS`, matched without regard to case. It reads backups from `<BOSUN_BACKUP_DIR>/<name>` (the `default` target uses `<BOSUN_BACKUP_DIR>` itself), restores into that target's `local_appdata_path`, or `BOSUN_LOCAL_APPDATA` (default `/mnt/appdata`) when it sets none, and restarts `core.yml` under its `project_name` without `--remove-orphans`, so the target's other stacks keep running. As in reconcile, a named target's `local_appdata_path` must lie under `BOSUN_LOCAL_APPDATA`. An unknown or empty name is refused, and so is an appdata directory that does not exist. A remote target's backups can be listed but not restored, because restore writes only local files; `BOSUN_DEPLOY_MODE` overrides which targets count as remote, as it does for reconcile.
 
-Files go back to the paths they were backed up from, with the permissions they had. The backup must have been taken under the same appdata path as the restore target (`LOCAL_APPDATA`, or the selected target's appdata path with `--target`). If it holds a file outside that path, the restore stops with an error before it changes any live file. Run it where appdata has the original path, for example inside the bosun container, with `LOCAL_APPDATA` set to that path. A target that sets `local_appdata_path` ignores `LOCAL_APPDATA`, so change that key instead. Files created after the backup are not removed. File ownership is not restored: restored files belong to the user that runs bosun, so a service that needs another owner may need a `chown` afterwards.
+Files go back to the paths they were backed up from, with the permissions they had. The backup must have been taken under the same appdata path as the restore target (`BOSUN_LOCAL_APPDATA`, or the selected target's appdata path with `--target`). If it holds a file outside that path, the restore stops with an error before it changes any live file. Run it where appdata has the original path, for example inside the bosun container, with `BOSUN_LOCAL_APPDATA` set to that path. A target that sets `local_appdata_path` ignores `BOSUN_LOCAL_APPDATA`, so change that key instead. Files created after the backup are not removed. File ownership is not restored: restored files belong to the user that runs bosun, so a service that needs another owner may need a `chown` afterwards.
 
 A restore stops with an error if a directory below appdata is a symlink that leaves appdata, or any absolute symlink; the appdata directory itself may be a symlink.
+
+The whole archive is read, including its gzip checksum, before anything is written to appdata. A damaged or truncated archive is refused.
 
 If `compose/core.yml` is present after the restore, restore runs `docker compose up -d`. With `--target` naming a named target, it uses that target's `project_name`, from `BOSUN_TARGETS` when it is set, else from `bosun.yaml` in the repository clone (`REPO_DIR`), else from the local `bosun.yaml`. Otherwise it uses the Compose project the default target deploys to. That name comes from `BOSUN_TARGETS` when it is set, else from `bosun.yaml` in the repository clone (`REPO_DIR`), else from a local target named `default`. A root-level name in the local `bosun.yaml` counts only when there is no clone. Restore starts only `core.yml` and leaves other containers in the project alone. With named targets and no `--target`, restore cannot tell which project applies: it warns and lets Compose use the directory name (`compose`).
 
@@ -1373,8 +1375,8 @@ If `compose/core.yml` is present after the restore, restore runs `docker compose
 
 | Variable | Description |
 |----------|-------------|
-| `BACKUP_DIR` | Custom backup directory location. A named target in a multi-target deployment backs up under `<dir>/<target>`; leave this at the shared root and select the target with `--target` |
-| `LOCAL_APPDATA` | Local appdata path for restore target |
+| `BOSUN_BACKUP_DIR` | Custom backup directory location (legacy: `BACKUP_DIR`). A named target in a multi-target deployment backs up under `<dir>/<target>`; leave this at the shared root and select the target with `--target` |
+| `BOSUN_LOCAL_APPDATA` | Local appdata path for restore target (legacy: `LOCAL_APPDATA`) |
 | `REPO_DIR` | Repository clone whose `bosun.yaml` names the Compose project (default: `/app/repo`) |
 
 **Examples:**
@@ -1418,13 +1420,13 @@ bosun backup prune --legacy [--yes]
 
 **Description:**
 
-Named targets back up under `<BACKUP_DIR>/<target>` and never use or prune the backups that an earlier release wrote directly under `BACKUP_DIR`. This command lists those legacy backups: `backup-YYYYMMDD-HHMMSS` directories directly under `BACKUP_DIR` that hold `configs.tar.gz`. Target directories and other names are never touched.
+Named targets back up under `<BOSUN_BACKUP_DIR>/<target>` and never use or prune the backups that an earlier release wrote directly under `BOSUN_BACKUP_DIR`. This command lists those legacy backups: `backup-YYYYMMDD-HHMMSS` directories directly under `BOSUN_BACKUP_DIR` that hold `configs.tar.gz`. Target directories and other names are never touched.
 
 `--yes` deletes the listed backups. Nothing is deleted unless every configured target has a verified backup newer than the newest legacy one. The command refuses to run when no named target is configured, because the root then holds the default target's live backups.
 
-Run the command with the daemon's environment (`BACKUP_DIR`, `BOSUN_TARGETS`, `bosun.yaml`): it checks only the targets it can see, and prints them. If another bosun still runs without named targets on the same root, its live backups look like legacy ones.
+Run the command with the daemon's environment (`BOSUN_BACKUP_DIR`, `BOSUN_TARGETS`, `bosun.yaml`): it checks only the targets it can see, and prints them. If another bosun still runs without named targets on the same root, its live backups look like legacy ones.
 
-Set `BACKUP_DIR` to the shared root, not to one target's directory. The command refuses a root whose last path element is a target's name; if that really is the shared root (a target named `backups` under `/app/backups`), remove the legacy `backup-YYYYMMDD-HHMMSS` directories by hand.
+Set `BOSUN_BACKUP_DIR` to the shared root, not to one target's directory. The command refuses a root whose last path element is a target's name; if that really is the shared root (a target named `backups` under `/app/backups`), remove the legacy `backup-YYYYMMDD-HHMMSS` directories by hand.
 
 **Flags:**
 
@@ -1437,7 +1439,8 @@ Set `BACKUP_DIR` to the shared root, not to one target's directory. The command 
 
 | Variable | Description |
 |----------|-------------|
-| `BACKUP_DIR` | Shared backup root (default: `/app/backups`), not one target's directory |
+| `BOSUN_BACKUP_DIR` | Shared backup root (default: `/app/backups`; legacy: `BACKUP_DIR`), not one target's directory |
+| `BOSUN_LOCAL_APPDATA` | Appdata root that target paths must be under (default: `/mnt/appdata`; legacy: `LOCAL_APPDATA`) |
 | `BOSUN_TARGETS` | Targets, overriding `bosun.yaml` |
 | `DRY_RUN` | When true, `--yes` only lists |
 
@@ -1494,9 +1497,9 @@ Executes the complete GitOps reconciliation workflow:
 | `SECRETS_FILES` | `""` | Comma-separated list of SOPS secret files |
 | `REPO_DIR` | `/app/repo` | Local repo directory |
 | `STAGING_DIR` | `/app/staging` | Staging directory |
-| `BACKUP_DIR` | `/app/backups` | Backup directory; named targets use `<dir>/<target>` |
+| `BOSUN_BACKUP_DIR` | `/app/backups` | Backup directory; named targets use `<dir>/<target>` (legacy: `BACKUP_DIR`) |
 | `LOG_DIR` | `/app/logs` | Log directory |
-| `LOCAL_APPDATA` | `/mnt/appdata` | Local appdata path |
+| `BOSUN_LOCAL_APPDATA` | `/mnt/appdata` | Local appdata path (legacy: `LOCAL_APPDATA`) |
 | `REMOTE_APPDATA` | `/mnt/user/appdata` | Remote appdata path |
 | `DRY_RUN` | `false` | Dry run mode |
 | `FORCE` | `false` | Force deployment |

@@ -113,6 +113,10 @@ type Config struct {
 	// no secrets at all.
 	secretsFilesError error
 
+	// alertGateError retains a BOSUN_ALERT_ON_* variable that is not a boolean,
+	// so ValidateConfig can fail startup instead of running on a default.
+	alertGateError error
+
 	// Timeout settings
 	ReconcileTimeout time.Duration // Cycle budget for a reconcile operation; paused during isolated compose up (default: 10m)
 	// ReconcileMaxTimeout is the hard cap on one reconcile cycle's wall-clock

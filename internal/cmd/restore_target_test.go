@@ -51,8 +51,8 @@ func newTargetRestoreFixture(t *testing.T) targetRestoreFixture {
 	}
 
 	t.Chdir(dir) // no project config above the temp dir
-	t.Setenv("BACKUP_DIR", f.backupRoot)
-	t.Setenv("LOCAL_APPDATA", f.baseAppdata)
+	t.Setenv("BOSUN_BACKUP_DIR", f.backupRoot)
+	t.Setenv("BOSUN_LOCAL_APPDATA", f.baseAppdata)
 	t.Setenv("REPO_DIR", filepath.Join(dir, "repo")) // no clone unless a test creates it
 	t.Setenv("BOSUN_DEPLOY_MODE", "")
 	t.Setenv("DEPLOY_TARGET", "")
@@ -319,14 +319,14 @@ func TestRestoreTarget_NamedProjectNameFromClone(t *testing.T) {
 }
 
 // A backup from another appdata path is refused with the setting that decides
-// the path: a target's own local_appdata_path overrides LOCAL_APPDATA.
+// the path: a target's own local_appdata_path overrides BOSUN_LOCAL_APPDATA.
 func TestRestoreTarget_ForeignBackupAdvice(t *testing.T) {
 	tests := []struct {
 		target string
 		want   string
 	}{
 		{target: "unraid", want: `with local_appdata_path of target "unraid" set to that path`},
-		{target: "pi", want: "with LOCAL_APPDATA set to that path"},
+		{target: "pi", want: "with BOSUN_LOCAL_APPDATA set to that path"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.target, func(t *testing.T) {

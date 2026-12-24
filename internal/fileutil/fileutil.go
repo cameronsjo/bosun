@@ -33,6 +33,10 @@ var ErrUnsupportedFileType = errors.New("unsupported file type")
 // change tracking while still surfacing the error.
 var ErrPostWriteVerification = errors.New("post-write verification failed")
 
+// errSourceChanged reports a source path that no longer names the file that was
+// hashed.
+var errSourceChanged = errors.New("source changed while comparing")
+
 // warnSymlinkSkipped emits a structured warning when a symlink is encountered
 // during a file copy operation and will be skipped.
 func warnSymlinkSkipped(path string) {
@@ -628,13 +632,21 @@ func filesEqualContext(ctx context.Context, aPath, bPath string) (bool, error) {
 
 // sourceFilesEqualContext is filesEqualContext for a copy source and its
 // destination: the source (aPath) is opened without following a
-// final-component symlink, the destination keeps filesEqualContext's
+// final-component symlink and refused with errSourceChanged when it is not the
+// file identified by hashed; the destination keeps filesEqualContext's
 // path-resolved open.
-func sourceFilesEqualContext(ctx context.Context, srcPath, dstPath string) (bool, error) {
+func sourceFilesEqualContext(ctx context.Context, srcPath, dstPath string, hashed fs.FileInfo) (bool, error) {
 	return filesEqualContextWithOpen(ctx, srcPath, dstPath, func(path string) (io.ReadCloser, error) {
-		follow := path != srcPath
-		file, _, err := openRegularSource(path, follow)
-		return file, err
+		isSource := path == srcPath
+		file, opened, err := openRegularSource(path, !isSource)
+		if err != nil {
+			return nil, err
+		}
+		if isSource && !os.SameFile(hashed, opened) {
+			_ = file.Close()
+			return nil, fmt.Errorf("%w %s", errSourceChanged, path)
+		}
+		return file, nil
 	})
 }
 
@@ -746,16 +758,34 @@ func copyFileIfChangedDeferredWithoutDirSync(ctx context.Context, src, dst strin
 	return copyFileIfChangedDeferredWithCopy(ctx, src, dst, fileHashContext, copyFileWithoutDirSyncContext)
 }
 
-// copyFileIfChangedDeferredWithCopy hashes the source with sourceHashContext,
-// which never follows a source symlink; hashFile covers only the destination
-// comparison and the post-write verification.
+// copyFileIfChangedDeferredWithCopy hashes the source without following a
+// source symlink and refuses, before the destination changes, a source that has
+// since been replaced; hashFile covers only the destination comparison and the
+// post-write verification.
 func copyFileIfChangedDeferredWithCopy(
 	ctx context.Context,
 	src, dst string,
 	hashFile func(context.Context, string) ([sha256.Size]byte, error),
 	copyFile func(context.Context, string, string) error,
 ) (bool, postWriteVerification, error) {
-	return copyFileIfChangedDeferredWithOps(ctx, src, dst, sourceHashContext, hashFile, sourceFilesEqualContext, copyFile)
+	var hashed fs.FileInfo
+	hashSource := func(ctx context.Context, path string) ([sha256.Size]byte, error) {
+		sum, info, err := sourceHashIdentityWithOps(ctx, path, defaultSourceHashOps())
+		hashed = info
+		return sum, err
+	}
+	filesEqual := func(ctx context.Context, src, dst string) (bool, error) {
+		return sourceFilesEqualContext(ctx, src, dst, hashed)
+	}
+	copyHashed := func(ctx context.Context, src, dst string) error {
+		// copyFile itself handles a missing, symlinked, or special source.
+		info, err := os.Lstat(src)
+		if err == nil && info.Mode().IsRegular() && !os.SameFile(hashed, info) {
+			return fmt.Errorf("%w %s", errSourceChanged, src)
+		}
+		return copyFile(ctx, src, dst)
+	}
+	return copyFileIfChangedDeferredWithOps(ctx, src, dst, hashSource, hashFile, filesEqual, copyHashed)
 }
 
 // checkIfChangedSource refuses a source the copy path never deploys before any
@@ -840,7 +870,7 @@ func copyFileIfChangedDeferredWithOps(
 	// Capture source size once for the "wrote" log; src and dst sizes match
 	// after a successful hash-verified copy, so an extra stat(dst) is wasteful.
 	var srcSize int64 = -1
-	if info, statErr := os.Stat(src); statErr == nil {
+	if info, statErr := os.Lstat(src); statErr == nil {
 		srcSize = info.Size()
 	}
 
@@ -918,18 +948,20 @@ func skipAfterHashMatch(src, dst string, sizeMismatch, bytesEqual bool, compareE
 	return true
 }
 
-// sizesDiffer returns true if the two files have different sizes.
-// Returns false if either file cannot be stat'd (caller falls through to byte comparison).
-func sizesDiffer(a, b string) bool {
-	aInfo, err := os.Stat(a)
+// sizesDiffer returns true if the source and destination have different sizes.
+// A source link is never followed. Returns false if the source is not a regular
+// file or either path cannot be stat'd (caller falls through to byte
+// comparison, which refuses a source link).
+func sizesDiffer(src, dst string) bool {
+	srcInfo, err := os.Lstat(src)
+	if err != nil || !srcInfo.Mode().IsRegular() {
+		return false
+	}
+	dstInfo, err := os.Stat(dst)
 	if err != nil {
 		return false
 	}
-	bInfo, err := os.Stat(b)
-	if err != nil {
-		return false
-	}
-	return aInfo.Size() != bInfo.Size()
+	return srcInfo.Size() != dstInfo.Size()
 }
 
 var errCopyDestinationWithinSource = errors.New("copy destination must not be the source or its descendant")

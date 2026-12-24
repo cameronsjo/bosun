@@ -70,6 +70,7 @@ func TestSystemdUnit_WorkDirsInsideReadWritePaths(t *testing.T) {
 	// config: setting the variables is pointless if the loader ignores them.
 	t.Run("daemon honours the unit environment", func(t *testing.T) {
 		t.Setenv("BOSUN_REPO_URL", "https://example.invalid/infra.git")
+		t.Setenv("BOSUN_BACKUP_DIR", "")
 		for k, v := range env {
 			t.Setenv(k, v)
 		}

@@ -13,6 +13,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"testing/iotest"
 
 	"github.com/moby/moby/client"
 	"github.com/stretchr/testify/assert"
@@ -578,6 +579,57 @@ func TestExtractTarGzFrom(t *testing.T) {
 	})
 }
 
+// damagedTrailers are archives whose tar entries read cleanly but whose gzip
+// trailer does not: only reading the gzip stream to its end notices.
+var damagedTrailers = []struct {
+	name   string
+	damage func(archive []byte) []byte
+	wantIs error
+}{
+	{
+		name: "bad CRC-32",
+		damage: func(archive []byte) []byte {
+			archive[len(archive)-8] ^= 0xff
+			return archive
+		},
+		wantIs: gzip.ErrChecksum,
+	},
+	{
+		name:   "cut trailer",
+		damage: func(archive []byte) []byte { return archive[:len(archive)-4] },
+		wantIs: io.ErrUnexpectedEOF,
+	},
+}
+
+// TestDoRestore_RejectsDamagedGzipTrailer pins that restore checks the gzip
+// checksum before it writes anything to live appdata.
+func TestDoRestore_RejectsDamagedGzipTrailer(t *testing.T) {
+	for _, tt := range damagedTrailers {
+		t.Run(tt.name, func(t *testing.T) {
+			f := newRestoreFixture(t)
+			archivePath := filepath.Join(f.backupDir, "backup-20240101-000000", "configs.tar.gz")
+			writeTestTarGz(t, archivePath, map[string]string{"configs/x.yml": "restored"})
+			archive, err := os.ReadFile(archivePath)
+			require.NoError(t, err)
+			require.Greater(t, len(archive), 8)
+			require.NoError(t, os.WriteFile(archivePath, tt.damage(archive), 0644))
+
+			err = doRestore(context.Background(), f.location(), "backup-20240101-000000")
+
+			require.ErrorIs(t, err, tt.wantIs)
+			assert.ErrorContains(t, err, "failed to extract backup")
+			assert.NoFileExists(t, f.restoredFile())
+		})
+	}
+}
+
+func TestDrainArchive(t *testing.T) {
+	require.NoError(t, drainArchive(strings.NewReader("1234"), 4), "a tail at the limit is accepted")
+	require.ErrorContains(t, drainArchive(strings.NewReader("12345"), 4), "exceeds limit")
+	readErr := errors.New("injected read failure")
+	require.ErrorIs(t, drainArchive(io.MultiReader(strings.NewReader("1"), iotest.ErrReader(readErr)), 4), readErr)
+}
+
 // restoreFixture is a backup directory, an outside directory, and an appdata
 // target.
 type restoreFixture struct {
@@ -604,7 +656,7 @@ func newRestoreFixture(t *testing.T) restoreFixture {
 }
 
 func (f restoreFixture) location() restoreLocation {
-	return restoreLocation{backupDir: f.backupDir, appdataDir: f.appdata, appdataSetting: "LOCAL_APPDATA"}
+	return restoreLocation{backupDir: f.backupDir, appdataDir: f.appdata, appdataSetting: "BOSUN_LOCAL_APPDATA"}
 }
 
 // backupOf returns archive content laid out as reconcile writes it for an

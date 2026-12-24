@@ -435,7 +435,7 @@ func runRestore(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("backup name required. Use --list to see available backups")
 	}
 
-	loc := restoreLocation{backupDir: getBackupDir(), appdataDir: getAppdataDir(), appdataSetting: "LOCAL_APPDATA"}
+	loc := restoreLocation{backupDir: getBackupDir(), appdataDir: getAppdataDir(), appdataSetting: "BOSUN_LOCAL_APPDATA"}
 	if targeted {
 		cfg, err := resolveRestoreTarget(restoreTarget)
 		if err != nil {
@@ -472,7 +472,7 @@ func resolveRestoreTarget(name string) (*reconcile.Config, error) {
 	}
 	cfg := res.Config
 	cfg.BackupDir = getBackupDir()
-	if dir := os.Getenv("LOCAL_APPDATA"); dir != "" {
+	if dir := config.BosunEnv("LOCAL_APPDATA"); dir != "" {
 		cfg.LocalAppdataPath = dir
 	}
 
@@ -517,7 +517,7 @@ func targetRestoreLocation(cfg *reconcile.Config) (restoreLocation, error) {
 	loc := restoreLocation{
 		backupDir:      cfg.BackupDir,
 		appdataDir:     cfg.LocalAppdataPath,
-		appdataSetting: "LOCAL_APPDATA",
+		appdataSetting: "BOSUN_LOCAL_APPDATA",
 	}
 	if slices.ContainsFunc(cfg.Targets, func(t reconcile.Target) bool {
 		return strings.EqualFold(t.Name, cfg.TargetName) && t.LocalAppdataPath != ""
@@ -562,7 +562,7 @@ func namedTargetProjectName(cfg *reconcile.Config) string {
 // getBackupDir returns the backup directory path.
 func getBackupDir() string {
 	// Check environment variable first
-	if dir := os.Getenv("BACKUP_DIR"); dir != "" {
+	if dir := config.BosunEnv("BACKUP_DIR"); dir != "" {
 		return dir
 	}
 
@@ -847,7 +847,7 @@ func restorePayload(stagingDir, targetDir, appdataSetting string) (string, []str
 
 func getAppdataDir() string {
 	// Check environment variable
-	if dir := os.Getenv("LOCAL_APPDATA"); dir != "" {
+	if dir := config.BosunEnv("LOCAL_APPDATA"); dir != "" {
 		return dir
 	}
 
@@ -942,6 +942,24 @@ func extractTarGzFrom(r io.Reader, destDir string) error {
 		}
 	}
 
+	// tar.Reader stops at the end-of-archive blocks, before gzip has checked its
+	// checksum and size trailer.
+	if err := drainArchive(gzr, MaxExtractTotalSize-totalSize); err != nil {
+		return fmt.Errorf("finish archive stream: %w", err)
+	}
+	return nil
+}
+
+// drainArchive reads r to its end, which makes a gzip reader check its trailer.
+// It fails when more than limit bytes remain.
+func drainArchive(r io.Reader, limit int64) error {
+	n, err := io.Copy(io.Discard, io.LimitReader(r, limit+1))
+	if err != nil {
+		return err
+	}
+	if n > limit {
+		return fmt.Errorf("archive total size exceeds limit (%d bytes)", int64(MaxExtractTotalSize))
+	}
 	return nil
 }
 

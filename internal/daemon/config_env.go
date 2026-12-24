@@ -131,13 +131,14 @@ func ConfigFromEnv() *Config {
 	// Reconcile config: the same builder the one-shot reconcile command calls
 	// (CAM-2198), so every reconcile setting read from the environment or the
 	// project config is honored by both paths. The daemon's policy on what the
-	// builder reports: an empty secrets list and an invalid hook config fail
-	// startup (ValidateConfig); a list override that does not decode is logged
-	// and ignored.
+	// builder reports: an empty secrets list, an invalid hook config and an
+	// invalid alert gate fail startup (ValidateConfig); a list override that
+	// does not decode is logged and ignored.
 	built := config.BuildReconcileConfigFromEnv(config.ReconcileEnvOptions{})
 	rcfg := built.Config
 	cfg.ReconcileConfig = rcfg
 	cfg.secretsFilesError = built.SecretsErr
+	cfg.alertGateError = built.AlertGateErr
 	if built.InvalidProjectConfig() {
 		// Preserve graceful degradation for a missing or otherwise unreadable
 		// config, but an invalid exec hook or pre-deploy hook must fail startup.
@@ -344,6 +345,9 @@ func ValidateConfig(cfg *Config) error {
 	}
 	if cfg.secretsFilesError != nil {
 		errs = append(errs, cfg.secretsFilesError.Error())
+	}
+	if cfg.alertGateError != nil {
+		errs = append(errs, cfg.alertGateError.Error())
 	}
 
 	if cfg.Port < 1 || cfg.Port > 65535 {

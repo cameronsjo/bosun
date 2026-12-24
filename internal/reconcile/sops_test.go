@@ -942,6 +942,37 @@ func TestSOPSOps_CheckAgeKeyInlineValue(t *testing.T) {
 	}
 }
 
+// TestEncryptedInlineAgeKeyWarnsOnlyAtStartup pins that the passphrase warning
+// comes from the startup check and is not repeated for each decrypted file.
+func TestEncryptedInlineAgeKeyWarnsOnlyAtStartup(t *testing.T) {
+	const warning = "passphrase-encrypted Age identity"
+	armored, _ := armorForTest(t, []byte("test-only payload, not an encrypted identity"))
+	files := []string{
+		writeSOPSFixture(t, encryptedAgeFixture(t)),
+		writeSOPSFixture(t, encryptedAgeFixture(t)),
+	}
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("SOPS_AGE_KEY_FILE", "")
+	t.Setenv("SOPS_AGE_KEY", armored)
+
+	startup := captureSOPSDebugLogs(t, func() {
+		require.NoError(t, ValidateAgeIdentityForSecrets(files))
+	})
+	assert.Equal(t, 1, strings.Count(startup, warning))
+	assert.Contains(t, startup, `"level":"warn"`)
+
+	sops := &SOPSOps{decryptFile: func(context.Context, string, string) ([]byte, error) {
+		return []byte(`{"key":"value"}`), nil
+	}}
+	decrypt := captureSOPSDebugLogs(t, func() {
+		for _, file := range files {
+			_, err := sops.Decrypt(context.Background(), file)
+			require.NoError(t, err)
+		}
+	})
+	assert.NotContains(t, decrypt, `"level":"warn"`)
+}
+
 // TestClassifyInlineAgeKey_OverlongLineIsInvalid pins the one deliberate
 // difference from SOPS: a line longer than the scanner's 64 KiB token limit is
 // reported invalid instead of being silently cut short. The line is a comment,

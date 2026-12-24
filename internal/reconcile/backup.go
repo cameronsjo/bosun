@@ -109,13 +109,14 @@ var errBackupNoEntries = errors.New("backup archive contains no entries")
 // silently accepted (#240). An archive with no entries returns errBackupNoEntries.
 //
 // Two bounds keep a malicious archive from wedging verification (#240):
-//   - a TOTAL decompressed-byte budget (maxBytes): each entry is read through an
-//     io.LimitReader sized to the remaining budget, so a decompression bomb is
-//     stopped just past the cap rather than expanded in full. Overflow returns
-//     ErrBackupTooLarge.
-//   - context awareness DOWN TO the byte stream: the copy runs in bounded chunks
-//     checking ctx between them (copyCtx), so a caller deadline/cancellation
-//     interrupts a long member mid-read, not only at entry boundaries.
+//   - a TOTAL decompressed-byte budget (maxBytes) over the whole stream: headers,
+//     padding, bodies, and trailing data, exactly as safeExtractBackup counts
+//     them, so an archive that verifies is not refused as too large at rollback.
+//     A decompression bomb is stopped just past the cap rather than expanded in
+//     full. Overflow returns ErrBackupTooLarge.
+//   - context awareness DOWN TO the byte stream: every read checks ctx, so a
+//     caller deadline/cancellation interrupts a long member mid-read, not only
+//     at entry boundaries.
 func verifyArchiveIntegrity(ctx context.Context, tarFile string, maxBytes int64) error {
 	f, err := os.Open(tarFile)
 	if err != nil {
@@ -129,8 +130,17 @@ func verifyArchiveIntegrity(ctx context.Context, tarFile string, maxBytes int64)
 	}
 	defer func() { _ = gz.Close() }()
 
-	tr := tar.NewReader(gz)
-	remaining := maxBytes
+	// readErr names the archive and limit on a budget overflow, which can surface
+	// from any read below.
+	readErr := func(action string, err error) error {
+		if errors.Is(err, ErrBackupTooLarge) {
+			return fmt.Errorf("%s: %w: %s (limit %d bytes)", action, ErrBackupTooLarge, tarFile, maxBytes)
+		}
+		return fmt.Errorf("%s: %w", action, err)
+	}
+
+	stream := &boundedContextReader{ctx: ctx, reader: gz, remaining: maxBytes}
+	tr := tar.NewReader(stream)
 	entries := 0
 	for {
 		if ctx.Err() != nil {
@@ -141,36 +151,22 @@ func verifyArchiveIntegrity(ctx context.Context, tarFile string, maxBytes int64)
 			break
 		}
 		if err != nil {
-			return fmt.Errorf("cannot read archive entry header: %w", err)
+			return readErr("cannot read archive entry header", err)
 		}
 		entries++
 		// Consume the entry body to force decompression; a truncated stream fails
-		// here rather than being skipped over by a header-only listing. Cap the
-		// read at remaining+1 so a bomb is halted one byte past budget instead of
-		// decompressed whole, and copy in ctx-checked chunks so the deadline bites
-		// mid-member.
-		n, err := copyCtx(ctx, io.Discard, io.LimitReader(tr, remaining+1))
-		if err != nil {
-			return fmt.Errorf("cannot read archive entry body: %w", err)
-		}
-		remaining -= n
-		if remaining < 0 {
-			return fmt.Errorf("%w: %s (limit %d bytes)", ErrBackupTooLarge, tarFile, maxBytes)
+		// here rather than being skipped over by a header-only listing.
+		if _, err := copyCtx(ctx, io.Discard, tr); err != nil {
+			return readErr("cannot read archive entry body", err)
 		}
 	}
 	// tar.Reader stops at the two end-of-archive blocks, and gzip validates its
 	// CRC-32 and size trailer only when it is read to its true EOF, an error the
 	// tar reader drops when it arrives with a full block. Drain the rest of the
-	// gzip stream so a bad checksum or a cut trailer fails here, as it does in
-	// safeExtractBackup. The drain is charged to the same budget and checks ctx
-	// per chunk.
-	n, err := copyCtx(ctx, io.Discard, io.LimitReader(gz, remaining+1))
-	if err != nil {
-		return fmt.Errorf("cannot finish archive stream: %w", err)
-	}
-	remaining -= n
-	if remaining < 0 {
-		return fmt.Errorf("%w: %s (limit %d bytes)", ErrBackupTooLarge, tarFile, maxBytes)
+	// stream so a bad checksum or a cut trailer fails here, as it does in
+	// safeExtractBackup.
+	if _, err := copyCtx(ctx, io.Discard, stream); err != nil {
+		return readErr("cannot finish archive stream", err)
 	}
 	if entries == 0 {
 		return errBackupNoEntries
