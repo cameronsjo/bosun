@@ -8,12 +8,14 @@ Implementation starts only after this change is labelled `ready-to-build`.
 
 ## 2. Implementation
 
-- [ ] 2.1 Give the extractor an optional scope; local callers pass none and keep today's behavior
-- [ ] 2.2 Clean the scope and classify bad symlinks as inside, parent, or outside
-- [ ] 2.3 Remember skipped paths; refuse members at or below them and hard links through them; skip or refuse hard links to them; stop at 10,000 skipped entries
-- [ ] 2.4 After extraction, if anything was skipped, refuse anything found at a skipped path and any link in the scope that does not resolve
-- [ ] 2.5 When anything was skipped, require the scope to be a real directory with no symlink on its path
-- [ ] 2.6 Log each skipped entry, and add the count to the success line and the missing-folder error
+- [ ] 2.1 Give the extractor an optional scope; with none, it keeps today's behavior
+- [ ] 2.2 Remote consumer: `RollbackRemoteCompose` passes the folder it pushes as the scope
+- [ ] 2.3 Local consumers: `RollbackFromBackupSet` and `ComposeUpIsolated` pass no scope and refuse the same archives as today
+- [ ] 2.4 Clean the scope and classify bad symlinks as inside, parent, or outside
+- [ ] 2.5 Remember skipped paths; refuse members at or below them and hard links through them; skip or refuse hard links to them; stop at 10,000 skipped entries
+- [ ] 2.6 After extraction, if anything was skipped, refuse anything found at a skipped path and any link in the scope that does not resolve
+- [ ] 2.7 When anything was skipped, require the scope to be a real directory with no symlink on its path
+- [ ] 2.8 Log each skipped entry, and add the count to the success line and the missing-folder error
 
 ## 3. Docs and checks
 
