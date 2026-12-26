@@ -89,16 +89,16 @@ Each refusal test also asserts that nothing is pushed, the temporary tree is rem
 | --- | --- |
 | Outside is skipped | absolute and climbing targets; the rollback succeeds; the link is absent from the tree |
 | Inside fails | bad link below the scope, at the scope, and at a parent of it |
-| Path comparison | sibling with a shared prefix; `./`, `//`, `..` and trailing `/` in the scope or member name; empty and root scopes skip nothing |
+| Path comparison | sibling with a shared prefix; `./`, `//`, `..` and trailing `/` in the scope or member name; empty, root and escaping scopes skip nothing |
 | Pushed folder is real | scope is a symlink to a sibling that held a skipped link |
 | Nothing through a skipped path | file, directory, symlink, hard link and FIFO at or below it; member before and after the link; repeated bad link accepted; an earlier FIFO ignored; a valid link to the skipped path followed by a file with that link's name |
-| Hard links | each cell of the table above; a chain of two hard links; a hard link that names itself at a skipped path |
+| Hard links | each cell of the table above; a chain of two hard links; a hard link that names itself at a skipped path; a hard link below a skipped path that targets it fails |
 | Links that lead to a skipped one | direct; through another link; link before its target; skipped link's parent directory missing; `../gone/../alias/live` with `gone` missing and `alias` a link; a valid link outside the scope, hard-linked into it, that dangles only from there |
 | Dangling links in the scope | unrelated dangling link fails after a skip and is accepted when nothing was skipped; a resolving link is accepted after a skip; a dangling link outside the scope is accepted |
 | Limit | exactly 10,000 skipped entries succeed; one more fails |
 | Everything skipped | `ErrRollbackFailed` with the count, and no SSH command |
 | Other refusals kept | traversal, escaping hard link, link chain that escapes, truncated gzip and size bound, each after a skipped link |
-| Operator output | one warning per link with its fields; the count on success; warnings still present after a later failure |
+| Operator output | one warning per link with its fields and the statement that the live path was not changed; the count on success; warnings still present after a later failure |
 | Local rollbacks unchanged | both local callers refuse an archive that the remote path accepts |
 
 ## Risks / Trade-offs
