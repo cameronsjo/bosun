@@ -12,10 +12,12 @@ Implementation starts only after this change is labelled `ready-to-build`.
 - [ ] 2.2 Remote consumer: `RollbackRemoteCompose` passes the folder it pushes as the scope
 - [ ] 2.3 Local consumers: `RollbackFromBackupSet` and `ComposeUpIsolated` pass no scope and refuse the same archives as today
 - [ ] 2.4 Clean the scope and classify bad symlinks as inside, parent, or outside
-- [ ] 2.5 Remember skipped paths; refuse members at or below them and hard links through them; skip or refuse hard links to them; stop at 10,000 skipped entries
-- [ ] 2.6 After extraction, if anything was skipped, refuse anything found at a skipped path and any link in the scope that does not resolve
-- [ ] 2.7 When anything was skipped, require the scope to be a real directory with no symlink on its path
-- [ ] 2.8 Log each skipped entry, and add the count to the success line and the missing-folder error
+- [ ] 2.5 Remember skipped paths and refuse any other member at or below them, before or after the skip. Three cases continue: a second skippable link at the same path, a hard link that 2.6 skips, and an earlier FIFO or device
+- [ ] 2.6 Hard links whose target is a skipped entry: outside the scope, skip with a warning and remember the path, even when it names itself; in the scope or at a parent of it, refuse. Refuse a hard link whose target goes through a skipped path anywhere
+- [ ] 2.7 Fail at the 10,001st skipped entry with an error that gives the limit
+- [ ] 2.8 After extraction, if anything was skipped, refuse anything found at a skipped path and any link in the scope that does not resolve
+- [ ] 2.9 When anything was skipped, require the scope to be a real directory with no symlink on its path
+- [ ] 2.10 Log each skipped entry, and add the count to the success line and the missing-folder error
 
 ## 3. Docs and checks
 

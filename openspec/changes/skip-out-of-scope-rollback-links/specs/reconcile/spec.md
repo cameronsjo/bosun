@@ -63,8 +63,9 @@ otherwise the rollback SHALL fail before the push.
 
 A skipped entry SHALL never be written to disk or followed. Any other member at
 or below a skipped path SHALL fail the rollback in either order. Two cases are
-exempt: another skippable link at that path, and an earlier member of a type the
-extractor ignores. After the whole archive is read, the rollback SHALL fail if
+exempt: another skippable link at that path, including a hard link to a skipped
+entry that is itself skipped, and an earlier member of a type the extractor
+ignores. After the whole archive is read, the rollback SHALL fail if
 anything exists at a skipped path in the extracted tree.
 
 #### Scenario: Later entry goes through a skipped link

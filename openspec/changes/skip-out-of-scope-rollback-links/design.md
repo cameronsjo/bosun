@@ -32,7 +32,7 @@ Lexical comparison is only sound if the pushed folder really is at that path. If
 3. Path goes through a skipped path: fail. Today's check looks for links on disk, so it cannot see this. The extractor must remember skipped paths.
 4. Only then decide whether a link is bad and whether it is outside.
 
-A skipped path must hold nothing. If a member already exists at that path, or a later member uses the same path, the rollback fails. The one exception is another skippable link at the same path, which overlapping backup paths can produce. Skipping does not create parent directories.
+A skipped path must hold nothing. If a member already exists at that path, or a later member uses the same path, the rollback fails. The one exception is another skippable link at the same path, which overlapping backup paths can produce. That includes a hard link that the first row of the hard-link table skips. Skipping does not create parent directories.
 
 Check 3 comes before the member type is read, so a later FIFO or device there also fails. One that comes earlier leaves nothing on disk and is ignored, as today.
 
